@@ -1,0 +1,48 @@
+{
+  "codebase": {
+    "repo_files": 319,
+    "repo_bytes": 3389144,
+    "non_test_total_loc": 33701,
+    "non_test_py_loc": 23436,
+    "non_test_frontend_loc": 8814,
+    "test_loc": 9308,
+    "static_files": 42,
+    "static_bytes": 461513,
+    "my_first_load_asset_count": 4,
+    "my_first_load_local_bytes": 132812,
+    "my_first_load_external_assets": 0
+  },
+  "microbenchmarks": {
+    "safe_eval_10k": {
+      "iterations": 10000,
+      "seconds": 0.0102,
+      "ops_per_sec": 982442.96
+    },
+    "jinja_render_10k": {
+      "iterations": 10000,
+      "seconds": 0.1117,
+      "ops_per_sec": 89546.73
+    },
+    "mcrypto_roundtrip_10k": {
+      "iterations": 10000,
+      "seconds": 0.644,
+      "ops_per_sec": 15528.83
+    },
+    "har_redaction_10k": {
+      "iterations": 10000,
+      "seconds": 0.8121,
+      "ops_per_sec": 12313.67
+    }
+  },
+  "task_pipeline": {
+    "num_tasks": 1000,
+    "success": 1000,
+    "failed": 0,
+    "http_requests_served": 1000,
+    "tasklog_rows": 1000,
+    "seconds": 0.8689,
+    "tasks_per_sec": 1150.84,
+    "task_p50_ms": 20.724,
+    "task_p99_ms": 88.51
+  }
+}

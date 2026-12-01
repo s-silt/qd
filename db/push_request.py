@@ -7,7 +7,7 @@
 
 import time
 
-from sqlalchemy import INTEGER, Column, Integer, String, select, text, update
+from sqlalchemy import INTEGER, Column, Integer, String, text
 from sqlalchemy.dialects.mysql import TINYINT
 
 from db.basedb import AlchemyMixin, BaseDB
@@ -42,7 +42,6 @@ class PushRequest(BaseDB, AlchemyMixin):
 
     def add(self, from_tplid, from_userid, to_tplid, to_userid, msg='', sql_session=None):
         now = time.time()
-
         insert = dict(
             from_tplid=from_tplid,
             from_userid=from_userid,
@@ -59,39 +58,18 @@ class PushRequest(BaseDB, AlchemyMixin):
     def mod(self, id, sql_session=None, **kwargs):
         for each in ('id', 'from_tplid', 'from_userid', 'to_userid', 'ctime'):
             assert each not in kwargs, f'{each} not modifiable'
-
         kwargs['mtime'] = time.time()
-        return self._update(update(PushRequest).where(PushRequest.id == id).values(**kwargs), sql_session=sql_session)
+        return self._crud_mod(PushRequest, PushRequest.id == id, sql_session=sql_session, **kwargs)
 
-    async def get(self, id, fields=None, one_or_none=False, first=True, to_dict=True, sql_session=None):
+    def get(self, id, fields=None, one_or_none=False, first=True, to_dict=True, sql_session=None):
         assert id, 'need id'
-        if fields is None:
-            _fields = [PushRequest]
-        else:
-            _fields = [getattr(PushRequest, field) for field in fields]
+        return self._crud_get(
+            PushRequest, PushRequest.id == id, fields=fields, one_or_none=one_or_none,
+            first=first, to_dict=to_dict, sql_session=sql_session,
+        )
 
-        smtm = select(*_fields).where(PushRequest.id == id)
-
-        result = await self._get(smtm, one_or_none=one_or_none, first=first, sql_session=sql_session)
-        if to_dict and result is not None:
-            return self.to_dict(result, fields)
-        return result
-
-    async def list(self, fields=None, limit=1000, to_dict=True, sql_session=None, **kwargs):
-        if fields is None:
-            _fields = [PushRequest]
-        else:
-            _fields = [getattr(PushRequest, field) for field in fields]
-
-        smtm = select(*_fields)
-
-        for key, value in kwargs.items():
-            smtm = smtm.where(getattr(PushRequest, key) == value)
-
-        if limit:
-            smtm = smtm.limit(limit)
-
-        result = await self._get(smtm.order_by(PushRequest.mtime.desc()), sql_session=sql_session)
-        if to_dict and result is not None:
-            return [self.to_dict(row, fields) for row in result]
-        return result
+    def list(self, fields=None, limit=1000, to_dict=True, sql_session=None, **kwargs):
+        return self._crud_list(
+            PushRequest, fields=fields, limit=limit, to_dict=to_dict,
+            order_by=PushRequest.mtime.desc(), sql_session=sql_session, **kwargs,
+        )

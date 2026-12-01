@@ -6,7 +6,9 @@
 # Created on 2014-08-06 11:55:41
 # pylint: disable=broad-exception-raised
 
+import asyncio
 import base64
+import functools
 import json
 import os
 import random
@@ -14,9 +16,11 @@ import re
 import time
 import traceback
 import urllib.parse as urlparse
+import zlib
 from datetime import datetime
 from io import BytesIO
-from typing import Dict, Iterable, Tuple
+from typing import Any, Dict, Iterable, Tuple
+from weakref import WeakKeyDictionary
 
 from jinja2.sandbox import SandboxedEnvironment as Environment
 from tornado import httpclient, simple_httpclient
@@ -27,6 +31,13 @@ import config
 from libs import cookie_utils, utils
 from libs.log import Log
 from libs.parse_url import parse_url
+from libs.rolling_session import (
+    _GLOBAL_AUTH_COORDINATOR,
+    SigninStatus,
+    classify_signin_outcome,
+    compute_session_expires_at,
+    merge_rfc6265_cookies,
+)
 from libs.safe_eval import safe_eval
 from libs.security import resolve_blocked_reason
 from libs.signin_receipt import receipt_log, site_signin_receipt
@@ -46,6 +57,7 @@ else:
     pycurl = None  # pylint: disable=invalid-name
 local_host = f"http://{config.bind}:{config.port}".replace("0.0.0.0", "localhost")
 NOT_RETRY_CODE = config.not_retry_code
+_SLASH_RE = re.compile(r"^/(.*?)/([gimsu]*)$")
 
 
 def _env_bool(name, default):
@@ -65,6 +77,30 @@ DEFAULT_VALIDATE_CERT = bool(DEFAULT_VALIDATE_CERT)
 
 # [D #38] _proxy 注入防护: 仅允许的代理 scheme 白名单。
 ALLOWED_PROXY_SCHEMES = ("http", "https", "socks5", "socks5h")
+_EMPTY_COOKIES = cookie_utils.CookieSession()
+_MISSING = object()
+_RESERVED_JINJA_NAMES = frozenset(
+    {"_cookies", "loop", "true", "false", "none", "True", "False", "None", "self"}
+)
+_SHARED_AIO_SESSIONS: WeakKeyDictionary = WeakKeyDictionary()
+_AIOHTTP_MOD = None
+_DEFAULT_AIO_TIMEOUT = None
+
+
+def _aiohttp():
+    global _AIOHTTP_MOD, _DEFAULT_AIO_TIMEOUT
+    if _AIOHTTP_MOD is None:
+        import aiohttp as _aio
+        _AIOHTTP_MOD = _aio
+        _DEFAULT_AIO_TIMEOUT = _aio.ClientTimeout(
+            connect=config.connect_timeout, total=config.request_timeout
+        )
+    return _AIOHTTP_MOD
+
+
+@functools.lru_cache(maxsize=2048)
+def _compile_regex(pattern: str, flags: int = 0):
+    return re.compile(pattern, flags)
 
 
 class Fetcher(object):
@@ -73,34 +109,228 @@ class Fetcher(object):
             httpclient.AsyncHTTPClient.configure(
                 "tornado.curl_httpclient.CurlAsyncHTTPClient"
             )
+        else:
+            httpclient.AsyncHTTPClient.configure(
+                "tornado.simple_httpclient.SimpleAsyncHTTPClient",
+                max_clients=512,
+            )
         self.client = httpclient.AsyncHTTPClient()
         self.download_size_limit = download_size_limit
         self.jinja_env = Environment()
         self.jinja_env.globals = utils.jinja_globals
         self.jinja_env.globals.update(utils.jinja_inner_globals)
         self.jinja_env.filters.update(utils.jinja_globals)
+        self._tpl_cache: Dict[str, Any] = {}
+        self._aio_sessions = _SHARED_AIO_SESSIONS
+
+    async def close(self) -> None:
+        for sess in list(_SHARED_AIO_SESSIONS.values()):
+            if not sess.closed:
+                await sess.close()
+        _SHARED_AIO_SESSIONS.clear()
+
+    def _can_use_aiohttp(self, req, proxy) -> bool:
+        return (
+            not pycurl
+            and not proxy
+            and isinstance(self.client, simple_httpclient.SimpleAsyncHTTPClient)
+            and 'fetch' not in self.client.__dict__
+            and str(req.url).startswith(('http://', 'https://'))
+        )
+
+    def _get_aio_session(self):
+        aio = _aiohttp()
+        loop = asyncio.get_running_loop()
+        sess = _SHARED_AIO_SESSIONS.get(loop)
+        if sess is None or sess.closed:
+            sess = aio.ClientSession(
+                connector=aio.TCPConnector(limit=512, enable_cleanup_closed=True),
+                auto_decompress=True,
+                cookie_jar=aio.DummyCookieJar(),
+            )
+            _SHARED_AIO_SESSIONS[loop] = sess
+        return sess
+
+    async def _fetch_aiohttp(self, req: httpclient.HTTPRequest) -> httpclient.HTTPResponse:
+        aio = _aiohttp()
+        sess = self._get_aio_session()
+
+        t0 = time.perf_counter()
+        if (
+            req.connect_timeout == config.connect_timeout
+            and req.request_timeout == config.request_timeout
+        ):
+            timeout = _DEFAULT_AIO_TIMEOUT
+        else:
+            timeout = aio.ClientTimeout(connect=req.connect_timeout, total=req.request_timeout)
+        ssl_opt = None if req.validate_cert else False
+        try:
+            async with sess.request(
+                req.method,
+                req.url,
+                headers=dict(req.headers) if req.headers else None,
+                data=req.body,
+                allow_redirects=False,
+                ssl=ssl_opt,
+                timeout=timeout,
+            ) as resp:
+                limit = self.download_size_limit or 0
+                clen = resp.content_length
+                # Reject uncompressed responses whose declared length exceeds limit; always stream when limit > 0
+                # so compressed responses (e.g. gzip bombs) or lying Content-Length headers are halted per-chunk.
+                if limit and clen is not None and not resp.headers.get("Content-Encoding") and clen > limit:
+                    raise httpclient.HTTPError(599, message="Response body exceeds download_size_limit")
+                if not limit:
+                    body = await resp.read()
+                else:
+                    chunks = []
+                    total = 0
+                    async for chunk in resp.content.iter_chunked(65536):
+                        total += len(chunk)
+                        if total > limit:
+                            raise httpclient.HTTPError(599, message="Response body exceeds download_size_limit")
+                        chunks.append(chunk)
+                    body = b"".join(chunks)
+                hdrs = HTTPHeaders(resp.raw_headers and ((k.decode('latin-1'), v.decode('latin-1')) for k, v in resp.raw_headers) or resp.headers.items())
+                response = httpclient.HTTPResponse(
+                    request=req,
+                    code=resp.status,
+                    headers=hdrs,
+                    buffer=BytesIO(body),
+                    reason=resp.reason,
+                    request_time=time.perf_counter() - t0,
+                )
+                if resp.status >= 300:
+                    err = httpclient.HTTPError(resp.status, message=resp.reason, response=response)
+                    response.error = err
+                    raise err
+                return response
+        except httpclient.HTTPError:
+            raise
+        except (aio.ClientPayloadError, zlib.error, asyncio.TimeoutError, OSError) as exc:
+            raise httpclient.HTTPError(599, message=str(exc) or type(exc).__name__) from exc
+        except Exception as exc:
+            raise httpclient.HTTPError(599, message=str(exc) or type(exc).__name__) from exc
+
+    async def _fetch_websocket(self, req: httpclient.HTTPRequest) -> httpclient.HTTPResponse:
+        aio = _aiohttp()
+        parsed = parse_url(req.url)
+        host = (parsed or {}).get("host") or ""
+        blocked = resolve_blocked_reason(host)
+        if blocked:
+            raise httpclient.HTTPError(403, message=blocked)
+        sess = self._get_aio_session()
+        t0 = time.perf_counter()
+        ws_timeout = min(float(req.request_timeout or config.request_timeout), 10.0)
+        try:
+            async with sess.ws_connect(
+                req.url,
+                headers=dict(req.headers) if req.headers else None,
+                timeout=aio.ClientWSTimeout(ws_close=ws_timeout),
+            ) as ws:
+                if req.body:
+                    payload = req.body.decode("utf-8", "replace") if isinstance(req.body, (bytes, bytearray)) else str(req.body)
+                    await ws.send_str(payload)
+                first = await asyncio.wait_for(ws.receive(), timeout=ws_timeout)
+                if first.type == aio.WSMsgType.TEXT:
+                    body_bytes = first.data.encode("utf-8")[:65536]
+                elif first.type == aio.WSMsgType.BINARY:
+                    body_bytes = bytes(first.data)[:65536]
+                else:
+                    body_bytes = b""
+            return httpclient.HTTPResponse(
+                request=req,
+                code=200,
+                headers=HTTPHeaders({"Content-Type": "application/json"}),
+                buffer=BytesIO(body_bytes),
+                reason="OK",
+                request_time=time.perf_counter() - t0,
+            )
+        except httpclient.HTTPError:
+            raise
+        except Exception as exc:
+            raise httpclient.HTTPError(599, message=str(exc) or type(exc).__name__) from exc
+
+    def _render_str(self, s: str, env: Dict, _cookies) -> str:
+        if not s or ("{{" not in s and "{%" not in s and "{#" not in s):
+            return s
+        # Fast pure-Python interpolation for plain {{ident}} or {{ident | upper/lower/trim}}.
+        if "{%" not in s and "{#" not in s:
+            parts = s.split("{{")
+            out = [parts[0]]
+            jinja_globals = self.jinja_env.globals
+            fast_ok = True
+            for seg in parts[1:]:
+                end = seg.find("}}")
+                if end == -1:
+                    fast_ok = False
+                    break
+                inner = seg[:end].strip()
+                flt = None
+                if "|" in inner:
+                    pipe_parts = inner.split("|")
+                    if len(pipe_parts) != 2:
+                        fast_ok = False
+                        break
+                    ident = pipe_parts[0].strip()
+                    flt = pipe_parts[1].strip()
+                    if flt not in ("upper", "lower", "trim"):
+                        fast_ok = False
+                        break
+                else:
+                    ident = inner
+                if (
+                    not ident
+                    or not ident.isidentifier()
+                    or ident in _RESERVED_JINJA_NAMES
+                    or ident in jinja_globals
+                ):
+                    fast_ok = False
+                    break
+                val = env.get(ident, _MISSING)
+                rendered_val = "" if val is _MISSING else str(val)
+                if flt == "upper":
+                    rendered_val = rendered_val.upper()
+                elif flt == "lower":
+                    rendered_val = rendered_val.lower()
+                elif flt == "trim":
+                    rendered_val = rendered_val.strip()
+                out.append(rendered_val)
+                out.append(seg[end + 2 :])
+            if fast_ok:
+                return "".join(out)
+        tpl_obj = self._tpl_cache.get(s)
+        if tpl_obj is None:
+            tpl_obj = self.jinja_env.from_string(s)
+            if len(self._tpl_cache) >= 512:
+                self._tpl_cache.pop(next(iter(self._tpl_cache)))
+            self._tpl_cache[s] = tpl_obj
+        return tpl_obj.render(_cookies=_cookies, **env)
 
     def render(self, request, env, session=None):
-        if session is None:
-            session = []
-
-        request = dict(request)
-        if isinstance(session, cookie_utils.CookieSession):
+        if not session:
+            _cookies = _EMPTY_COOKIES
+        elif isinstance(session, cookie_utils.CookieSession):
             _cookies = session
         else:
             _cookies = cookie_utils.CookieSession()
             _cookies.from_json(session)
 
+        request = dict(request)
+        headers_in = request.get("headers") or []
+        cookies_in = request.get("cookies") or []
+        request["headers"] = [dict(h) for h in headers_in]
+        request["cookies"] = [dict(c) for c in cookies_in]
+
         def _render(obj, key):
-            if not obj.get(key):
+            val = obj.get(key)
+            if not val:
                 return
             try:
-                obj[key] = self.jinja_env.from_string(obj[key]).render(
-                    _cookies=_cookies, **env
-                )
+                obj[key] = self._render_str(val, env, _cookies)
                 return True
             except Exception as e:
-                log_error = f"The error occurred when rendering template {key}: {obj[key]} \\r\\n {repr(e)}"
+                log_error = f"The error occurred when rendering template {key}: {val} \\r\\n {repr(e)}"
                 raise httpclient.HTTPError(500, log_error)
 
         _render(request, "method")
@@ -110,12 +340,35 @@ class Fetcher(object):
             if pycurl and header["name"] and header["name"][0] == ":":
                 header["name"] = header["name"][1:]
             _render(header, "value")
-            header["value"] = utils.quote_chinese(header["value"])
+            hval = header["value"]
+            if hval and not hval.isascii():
+                header["value"] = utils.quote_chinese(hval)
         for cookie in request["cookies"]:
             _render(cookie, "name")
             _render(cookie, "value")
-            cookie["value"] = utils.quote_chinese(cookie["value"])
+            cval = cookie["value"]
+            if cval and not cval.isascii():
+                cookie["value"] = utils.quote_chinese(cval)
         _render(request, "data")
+        if isinstance(request.get("graphql"), dict):
+            gql = request["graphql"]
+            def _render_gql(val):
+                if isinstance(val, str):
+                    return self._render_str(val, env, _cookies)
+                if isinstance(val, dict):
+                    return {k: _render_gql(v) for k, v in val.items()}
+                if isinstance(val, list):
+                    return [_render_gql(v) for v in val]
+                return val
+            payload = {"query": _render_gql(gql.get("query") or "")}
+            if "variables" in gql and gql["variables"] is not None:
+                payload["variables"] = _render_gql(gql["variables"])
+            if gql.get("operationName"):
+                payload["operationName"] = _render_gql(gql["operationName"])
+            request["method"] = "POST"
+            request["data"] = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            if not any(h.get("name", "").lower() == "content-type" for h in request["headers"]):
+                request["headers"].append({"name": "Content-Type", "value": "application/json"})
         return request
 
     def build_request(
@@ -152,7 +405,7 @@ class Fetcher(object):
         headers = dict((e["name"], e["value"]) for e in request["headers"])
         cookies = dict((e["name"], e["value"]) for e in request["cookies"])
         data = request.get("data")
-        if method == "GET":
+        if method == "GET" and not str(url).startswith(("ws://", "wss://")):
             data = None
         elif method == "POST":
             data = request.get("data", "")
@@ -215,25 +468,32 @@ class Fetcher(object):
             request_timeout=request_timeout,
         )
 
-        session = cookie_utils.CookieSession()
         if req.headers.get("cookie"):
             req.headers["Cookie"] = req.headers.pop("cookie")
-        if req.headers.get("Cookie"):
-            session.update(
-                dict(
-                    x.strip().split("=", 1)
-                    for x in req.headers["Cookie"].split(";")
-                    if "=" in x
-                )
-            )
-        if isinstance(env["session"], cookie_utils.CookieSession):
-            session.from_json(env["session"].to_json())
+        has_header_cookie = bool(req.headers.get("Cookie"))
+        has_env_session = bool(env["session"])
+        if not has_header_cookie and not has_env_session and not cookies:
+            env["session"] = _EMPTY_COOKIES
         else:
-            session.from_json(env["session"])
-        session.update(cookies)
-        cookie_header = session.get_cookie_header(req)
-        if cookie_header:
-            req.headers["Cookie"] = cookie_header
+            session = cookie_utils.CookieSession()
+            if has_header_cookie:
+                session.update(
+                    dict(
+                        x.strip().split("=", 1)
+                        for x in req.headers["Cookie"].split(";")
+                        if "=" in x
+                    )
+                )
+            if isinstance(env["session"], cookie_utils.CookieSession):
+                session.from_json(env["session"].to_json())
+            elif has_env_session:
+                session.from_json(env["session"])
+            if cookies:
+                session.update(cookies)
+            cookie_header = session.get_cookie_header(req)
+            if cookie_header:
+                req.headers["Cookie"] = cookie_header
+            env["session"] = session
 
         if proxy and pycurl:
             if not config.proxy_direct_mode:
@@ -250,8 +510,6 @@ class Fetcher(object):
                     for key in proxy:
                         if key != "scheme":
                             setattr(req, f"proxy_{key}", proxy[key])
-
-        env["session"] = session
 
         return req, rule, env
 
@@ -377,6 +635,11 @@ class Fetcher(object):
                             decoded = (response.body or b"").decode("latin-1", "replace")
                         except Exception:
                             decoded = ""
+                    ctype = (response.headers.get("Content-Type") or "").lower()
+                    if "text/event-stream" in ctype and "data:" in decoded:
+                        events = [ln[5:].lstrip() for ln in decoded.splitlines() if ln.startswith("data:")]
+                        if events:
+                            decoded = decoded + "\n" + "\n".join(events)
                     content[0] = decoded
                 if "content-type" in response.headers:
                     if "image" in response.headers.get("content-type"):
@@ -420,31 +683,25 @@ class Fetcher(object):
             return ""
 
         session = env["session"]
-        if isinstance(session, cookie_utils.CookieSession):
+        if not session:
+            _cookies = _EMPTY_COOKIES
+        elif isinstance(session, cookie_utils.CookieSession):
             _cookies = session
         else:
             _cookies = cookie_utils.CookieSession()
             _cookies.from_json(session)
 
         def _match_one(r):
-            # 渲染并求值单条断言: 命中 True / 未命中 False; 求值失败会向上抛(由调用方决定 fail-open/closed)。
-            # 修复点:
-            #  1) 渲染到局部不回写 r['re'], 修 for/while 循环里同一规则第 2 轮起被"冻结"成首轮值;
-            #  2) from 缺省为 'content'(缺失/拼错 from 不再静默按空串求值)。
-            # 注意: 断言侧刻意不解析 /.../flags 分隔符(那是 extract_variables 的约定), 保持与 master
-            # 一致的字面量匹配语义, 避免把存量斜杠包裹断言(如 /login/)静默重解释为正则。
             raw = r.get("re")
             if not raw:
                 return False
-            rendered = self.jinja_env.from_string(raw).render(
-                _cookies=_cookies, **env["variables"]
-            )
+            rendered = self._render_str(raw, env["variables"], _cookies)
             if not rendered:
                 return False
             data = getdata(r.get("from") or "content")
             if data is None:
                 data = ""
-            return bool(re.search(rendered, data))
+            return bool(_compile_regex(rendered).search(data))
 
         def _eval_assert(r):
             # 成功断言用: 求值失败 -> 视为未命中(fail-closed: 无法确认成功即不算成功, 不误报)。
@@ -534,9 +791,7 @@ class Fetcher(object):
                 # 命中的内容(如 {{err}} -> "service unavailable"), 否则会漏判瞬时错误(Codex#4)。
                 try:
                     shown = dict(r)
-                    shown["re"] = self.jinja_env.from_string(r.get("re", "")).render(
-                        _cookies=_cookies, **env["variables"]
-                    )
+                    shown["re"] = self._render_str(r.get("re", ""), env["variables"], _cookies)
                 except Exception:
                     shown = r
                 msg = f"Fail assert: {json.dumps(shown, ensure_ascii=False)} from failed_asserts"
@@ -573,7 +828,7 @@ class Fetcher(object):
             flags = 0
             find_all = False
 
-            re_m = re.match(r"^/(.*?)/([gimsu]*)$", r["re"])
+            re_m = _SLASH_RE.match(pattern) if pattern.startswith("/") else None
             if re_m:
                 pattern = re_m.group(1)
                 if "g" in re_m.group(2):
@@ -594,7 +849,7 @@ class Fetcher(object):
             _from = r.get("from") or "content"
             if find_all:
                 try:
-                    env["variables"][r["name"]] = re.compile(pattern, flags).findall(
+                    env["variables"][r["name"]] = _compile_regex(pattern, flags).findall(
                         getdata(_from)
                     )
                 except Exception as e:
@@ -607,7 +862,7 @@ class Fetcher(object):
                     )
             else:
                 try:
-                    m = re.compile(pattern, flags).search(getdata(_from))
+                    m = _compile_regex(pattern, flags).search(getdata(_from))
                     if m:
                         if m.groups():
                             m = m.groups()[0]
@@ -717,7 +972,12 @@ class Fetcher(object):
                 curl_encoding=curl_encoding,
                 curl_content_length=curl_content_length,
             )
-            response = await self.client.fetch(req)
+            if str(req.url).startswith(("ws://", "wss://")):
+                response = await self._fetch_websocket(req)
+            elif self._can_use_aiohttp(req, proxy):
+                response = await self._fetch_aiohttp(req)
+            else:
+                response = await self.client.fetch(req)
             logger_fetcher.debug(
                 "%d %s %s %.2fms",
                 response.code,
@@ -878,11 +1138,33 @@ class Fetcher(object):
             obj, proxy, curl_encoding, curl_content_length, empty_retry
         )
 
-        env["session"].extract_cookies_to_jar(response.request, response)
+        if env["session"] is _EMPTY_COOKIES and (
+            "Set-Cookie" in response.headers or "Set-Cookie2" in response.headers
+        ):
+            env["session"] = cookie_utils.CookieSession()
+        raw_set_cookies = (
+            list(response.headers.get_list("Set-Cookie"))
+            if hasattr(response.headers, "get_list")
+            else []
+        )
+        if raw_set_cookies and isinstance(env, dict):
+            env["_last_set_cookies"] = list(env.get("_last_set_cookies") or []) + raw_set_cookies
+        if env["session"] is not _EMPTY_COOKIES:
+            env["session"].extract_cookies_to_jar(response.request, response)
+            if raw_set_cookies:
+                cleaned = merge_rfc6265_cookies(
+                    env["session"].to_json() if hasattr(env["session"], "to_json") else env["session"],
+                    set_cookie_headers=raw_set_cookies,
+                    request_url=str(response.request.url),
+                )
+                rebuilt = cookie_utils.CookieSession()
+                rebuilt.from_json(cleaned)
+                env["session"] = rebuilt
         if assertion_result is None:
             success, msg = self.run_rule(response, rule, env)
         else:
             success, msg = self.run_rule(response, rule, env, assertion_result=assertion_result)
+        receipt = None
         if success and rule.get("signin_receipt") is True and not any(
             item.get("name") == "__log__" for item in rule.get("extract_variables") or []
         ):
@@ -893,8 +1175,26 @@ class Fetcher(object):
             elif receipt["outcome"] in ("signed_in", "already_signed") or not env["variables"].get("__log__"):
                 env["variables"]["__log__"] = receipt_log(receipt)
 
+        body_preview = ""
+        try:
+            body_preview = (response.body or b"")[:8192].decode("utf-8", "ignore")
+        except Exception:
+            pass
+        signin_status = classify_signin_outcome(
+            success,
+            getattr(response, "code", None),
+            msg or "",
+            body_preview,
+            receipt=receipt,
+        )
+        if not success and signin_status == SigninStatus.ALREADY_SIGNED and rule.get("allow_already_signed", False):
+            success = True
+            msg = "今日已签到（幂等通过）"
+            env["variables"].setdefault("__log__", msg)
+
         return {
             "success": success,
+            "status": signin_status,
             "response": response,
             "env": env,
             "msg": msg,
@@ -993,6 +1293,7 @@ class Fetcher(object):
         tpl_length=0,
         *,
         observe_step=None,
+        _refresh_attempted=False,
     ) -> Tuple[Dict, int]:
         """
         do a fetch of hole tpl
@@ -1007,6 +1308,72 @@ class Fetcher(object):
         # 故不再要求 len(tpl)>0。
         top_level = tpl_length == 0
         start_limit = request_limit
+
+        def _scope_key(cur_env: Dict) -> str:
+            v = cur_env.get("variables") if isinstance(cur_env, dict) else {}
+            if not isinstance(v, dict):
+                return f"anon:{id(cur_env)}"
+            uid = v.get("_userid") or "0"
+            if v.get("_account_group"):
+                return f"{uid}:{v['_account_group']}"
+            if v.get("_task_id"):
+                return f"{uid}:task:{v['_task_id']}"
+            return f"anon:{id(cur_env)}"
+
+        async def _run_lifecycle_recovery(cur_env: Dict, *, force: bool = False) -> Tuple[Dict, int]:
+            nonlocal request_limit
+            p_list = [proxy] if proxy else proxies
+
+            async def _do_refresh(cand_env: Dict) -> Dict:
+                nonlocal request_limit
+                ref_env, request_limit = await self.do_fetch(
+                    cand_env["refresh_flow"],
+                    cand_env,
+                    proxies=p_list,
+                    request_limit=request_limit,
+                    tpl_length=0,
+                    _refresh_attempted=True,
+                )
+                return ref_env
+
+            async def _do_relogin(cand_env: Dict) -> Dict:
+                nonlocal request_limit
+                rel_env, request_limit = await self.do_fetch(
+                    cand_env["relogin_flow"],
+                    cand_env,
+                    proxies=p_list,
+                    request_limit=request_limit,
+                    tpl_length=0,
+                    _refresh_attempted=True,
+                )
+                return rel_env
+
+            updated_env, _ = await _GLOBAL_AUTH_COORDINATOR.refresh_or_relogin(
+                _scope_key(cur_env),
+                cur_env,
+                run_refresh=_do_refresh if cur_env.get("refresh_flow") else None,
+                run_relogin=_do_relogin if cur_env.get("relogin_flow") else None,
+                skew_window=float((cur_env.get("variables") or {}).get("_skew_window", 300)),
+                force=force,
+            )
+            return updated_env, request_limit
+
+        if (
+            top_level
+            and not _refresh_attempted
+            and isinstance(env, dict)
+            and (env.get("refresh_flow") or env.get("relogin_flow"))
+        ):
+            vmap = env.get("variables") or {}
+            sess_list = (
+                env["session"].to_json()
+                if hasattr(env.get("session"), "to_json")
+                else (env.get("session") or [])
+            )
+            exp_ts = compute_session_expires_at(vmap, sess_list)
+            skew = float(vmap.get("_skew_window", 300))
+            if exp_ts is not None and time.time() >= exp_ts - skew:
+                env, request_limit = await _run_lifecycle_recovery(env, force=True)
 
         if tpl_length == 0 and len(tpl) > 0:
             tpl_length = len(tpl)
@@ -1241,6 +1608,23 @@ class Fetcher(object):
                 if observe_step:
                     observe_step(entry, result["response"], result["success"], assertions)
                 if not result["success"]:
+                    status = result.get("status")
+                    if (
+                        status == SigninStatus.AUTH_EXPIRED
+                        and not _refresh_attempted
+                        and isinstance(env, dict)
+                        and (env.get("refresh_flow") or env.get("relogin_flow"))
+                    ):
+                        ref_env, request_limit = await _run_lifecycle_recovery(env, force=True)
+                        return await self.do_fetch(
+                            tpl,
+                            ref_env,
+                            proxies=[proxy] if proxy else proxies,
+                            request_limit=request_limit,
+                            tpl_length=0,
+                            observe_step=observe_step,
+                            _refresh_attempted=True,
+                        )
                     raise Exception(
                         f"Failed at {entry['idx']}/{tpl_length} request, \\r\\n{result['msg']}, \\r\\nRequest URL: {entry['request']['url']}"
                     )

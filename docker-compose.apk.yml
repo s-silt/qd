@@ -1,0 +1,51 @@
+# Optional compliant developer QA sandbox sidecar for debuggable Android apps & MITM HAR capture.
+# NOTE: No root/APEX CA injection, Frida, SSL-pinning bypass, or retail device spoofing is included.
+services:
+  apk-sandbox:
+    image: ${REDROID_IMAGE:-redroid/redroid:12.0.0-latest}
+    container_name: qd-apk-sandbox
+    restart: unless-stopped
+    privileged: true
+    environment:
+      - ANDROID_HTTP_PROXY=mitm-gateway:8080
+      - REDROID_NDK_TRANSLATION=${REDROID_NDK_TRANSLATION:-0}
+      - MITM_HOST_IP=172.28.0.10
+      - MITM_PORT=8081
+    volumes:
+      - ./services/apk-sandbox:/opt/qd-sandbox:ro
+    healthcheck:
+      test: ["CMD", "python3", "/opt/qd-sandbox/sandbox_ctl.py", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - qd-sandbox-egress
+    depends_on:
+      - mitm-gateway
+
+  mitm-gateway:
+    image: mitmproxy/mitmproxy:10.4.2
+    container_name: qd-mitm-gateway
+    restart: unless-stopped
+    command: >
+      mitmdump
+      --mode regular@8080
+      --mode transparent@8081
+      --listen-host 0.0.0.0
+      -s /app/mitm_addon.py
+    environment:
+      - QD_STUDIO_INGEST_URL=${QD_STUDIO_INGEST_URL:-}
+      - QD_SANDBOX_TOKEN=${QD_SANDBOX_TOKEN:-}
+      - QD_ALLOWED_PACKAGES=${QD_ALLOWED_PACKAGES:-}
+    volumes:
+      - ./services/apk-sandbox/mitm_addon.py:/app/mitm_addon.py:ro
+    networks:
+      qd-sandbox-egress:
+        ipv4_address: 172.28.0.10
+
+networks:
+  qd-sandbox-egress:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24

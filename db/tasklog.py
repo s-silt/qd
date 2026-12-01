@@ -7,7 +7,7 @@
 
 import time
 
-from sqlalchemy import INTEGER, Column, Integer, Text, delete, select
+from sqlalchemy import INTEGER, Column, Integer, Text
 from sqlalchemy.dialects.mysql import TINYINT
 
 from db.basedb import AlchemyMixin, BaseDB
@@ -28,45 +28,21 @@ class Tasklog(BaseDB, AlchemyMixin):
     msg = Column(Text)
 
     def add(self, taskid, success, msg='', sql_session=None):
-        now = time.time()
-
-        insert = dict(
-            taskid=taskid,
-            success=success,
-            msg=msg,
-            ctime=now,
+        return self._insert(
+            Tasklog(taskid=taskid, success=success, msg=msg, ctime=time.time()),
+            sql_session=sql_session,
         )
-        return self._insert(Tasklog(**insert), sql_session=sql_session)
 
-    async def list(self, fields=None, limit=1000, to_dict=True, sql_session=None, **kwargs):
-        if fields is None:
-            _fields = [Tasklog]
-        else:
-            _fields = [getattr(Tasklog, field) for field in fields]
-
-        smtm = select(*_fields)
-
-        for key, value in kwargs.items():
-            col = getattr(Tasklog, key)
-            if isinstance(value, (list, tuple, set)):
-                smtm = smtm.where(col.in_(list(value)))
-            else:
-                smtm = smtm.where(col == value)
-
-        if limit:
-            smtm = smtm.limit(limit)
-
-        result = await self._get(smtm.order_by(Tasklog.ctime.desc()), sql_session=sql_session)
-        if to_dict and result is not None:
-            return [self.to_dict(row, fields) for row in result]
-        return result
+    def list(self, fields=None, limit=1000, to_dict=True, sql_session=None, **kwargs):
+        return self._crud_list(
+            Tasklog, fields=fields, limit=limit, to_dict=to_dict,
+            order_by=Tasklog.ctime.desc(), sql_session=sql_session, **kwargs,
+        )
 
     def delete(self, id, sql_session=None):
         if isinstance(id, (list, tuple, set)):
             ids = list(id)
             if not ids:
                 return None
-            return self._delete(
-                delete(Tasklog).where(Tasklog.id.in_(ids)), sql_session=sql_session
-            )
-        return self._delete(delete(Tasklog).where(Tasklog.id == id), sql_session=sql_session)
+            return self._crud_delete(Tasklog, Tasklog.id.in_(ids), sql_session=sql_session)
+        return self._crud_delete(Tasklog, Tasklog.id == id, sql_session=sql_session)

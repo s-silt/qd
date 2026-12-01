@@ -8,6 +8,8 @@ import json
 import logging
 import os
 import platform
+import signal
+import sqlite3
 import sys
 
 import tornado.log
@@ -16,11 +18,9 @@ from tornado.ioloop import IOLoop, PeriodicCallback
 from tornado.process import task_id
 
 import config
-from db import DB, db_converter
-from db.basedb import engine
+from db import DB
 from libs.log import Log
 from web.app import Application
-from worker import BatchWorker, QueueWorker
 
 if sys.getdefaultencoding() != 'utf-8':
     import importlib
@@ -63,6 +63,37 @@ def _check_default_secrets(logger):
         )
 
 
+_EXPECTED_SQLITE_COLS = {
+    'user': {'id', 'email', 'nickname', 'password_md5'},
+    'tpl': {'id', '_groups', 'browser', 'init_env', 'tplurl'},
+    'task': {'id', '_groups', 'newontime', 'browser_state', 'browser_session'},
+    'tasklog': {'id', 'taskid', 'success', 'msg', 'ctime'},
+    'site': {'id', 'regEn', 'MustVerifyEmail', 'logDay', 'repos'},
+    'pubtpl': {'id', 'reponame', 'name'},
+    'notepad': {'id', 'userid', 'notepadid', 'content'},
+    'push_request': {'id', 'from_userid', 'to_userid', 'status'},
+}
+
+
+def _sqlite_schema_is_current(path: str) -> bool:
+    if not path or path == ':memory:' or not os.path.isfile(path) or os.path.getsize(path) == 0:
+        return False
+    conn = None
+    try:
+        conn = sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=1.0)
+        for tbl, req_cols in _EXPECTED_SQLITE_COLS.items():
+            cols = {row[1] for row in conn.execute(f'PRAGMA table_info(`{tbl}`)')}
+            if not req_cols.issubset(cols):
+                return False
+        idxs = {row[1] for row in conn.execute('PRAGMA index_list(`user`)')}
+        return {'ix_user_email', 'ix_user_nickname'}.issubset(idxs)
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 async def _init_database(logger):
     """初始化数据库并执行 schema 迁移, 对"数据库尚未就绪"做有限退避重试。
 
@@ -71,9 +102,14 @@ async def _init_database(logger):
     抛出 OperationalError, 导致容器一启动就退出(表现为"构建成功但起不来")。
     重试次数与间隔可通过 DB_CONNECT_MAX_RETRY / DB_CONNECT_RETRY_INTERVAL 调整。
     """
+    database = DB()
+    if config.db_type == 'sqlite3' and _sqlite_schema_is_current(config.sqlite3.path):
+        return database
+
+    from db import db_converter
+    from db.basedb import engine
     from sqlalchemy.exc import InterfaceError, OperationalError
 
-    database = DB()
     converter = db_converter.DBconverter()
     max_retry = config.db_connect_max_retry
     interval = config.db_connect_retry_interval
@@ -97,6 +133,27 @@ async def _init_database(logger):
             )
             await engine.dispose()  # 释放本次失败的连接, 下次重试用全新连接
             await asyncio.sleep(wait)
+
+
+async def graceful_shutdown(
+    http_server=None,
+    app=None,
+    database=None,
+    worker=None,
+    drain_timeout: float = 5.0,
+) -> None:
+    """Drain HTTP/worker/WriteBatcher gracefully before process exit."""
+    if http_server is not None and hasattr(http_server, 'stop'):
+        http_server.stop()
+    if worker is not None and hasattr(worker, 'stop'):
+        await worker.stop(drain_timeout=drain_timeout)
+    elif database is not None and hasattr(database, 'flush'):
+        await database.flush()
+    if app is not None and 'fetcher' in getattr(app, '__dict__', {}):
+        await app.__dict__['fetcher'].close()
+    basedb_mod = sys.modules.get('db.basedb')
+    if basedb_mod is not None and hasattr(basedb_mod, 'engine'):
+        await basedb_mod.engine.dispose()
 
 
 def start_server():
@@ -129,6 +186,10 @@ def start_server():
     _check_default_secrets(logger_qd)
     _check_ai_config(logger_qd)
 
+    database = None
+    app = None
+    http_server = None
+    worker_obj = None
     try:
         database = asyncio.run(_init_database(logger_qd))
 
@@ -142,18 +203,11 @@ def start_server():
         else:
             http_server.start()
 
-        # [reliability] 定时 worker 必须单例。MULTI_PROCESS=True 时 start(num_processes=0) 会 fork
-        # 出 N 个进程, 每个都各自持有内存 task_lock —— 若都启动 worker, 同一到期任务会被并发签到 N 次
-        # (重复签到、竞态写 next/last_*、统计翻倍)。仅在 fork 后的 0 号进程(或未 fork 时 task_id()==None)
-        # 启动 worker。注意: 多"容器"共用一个 DB 仍会重复(各容器 task_id 均为 None), 那需要 DB 级
-        # 任务租约, 属更大改动, 此处仅消除单机多进程重复。
         worker_task_id = task_id()
         run_worker = worker_task_id in (None, 0)
 
         io_loop = IOLoop.instance()
         try:
-            # worker_method 合法性校验放在单例门控之前, 让配置写错在任何进程都响亮失败,
-            # 而非仅 0 号进程退出、其余进程"HTTP 端口在跑但永不签到"的静默失败。
             method = config.worker_method.upper()
             if method not in ('QUEUE', 'BATCH'):
                 raise RuntimeError('worker_method must be Queue or Batch, please check config!')
@@ -162,20 +216,36 @@ def start_server():
                     "本进程(task_id=%s)不启动定时 worker, 仅 0 号进程运行以避免重复签到", worker_task_id
                 )
             elif method == 'QUEUE':
-                worker = QueueWorker(database)
-                io_loop.add_callback(worker)
+                from worker import QueueWorker
+                worker_obj = QueueWorker(database)
+                io_loop.add_callback(worker_obj)
             elif method == 'BATCH':
-                worker = BatchWorker(database)
-                PeriodicCallback(worker, config.check_task_loop).start()
+                from worker import BatchWorker
+                worker_obj = BatchWorker(database)
+                PeriodicCallback(worker_obj, config.check_task_loop).start()
         except Exception as e:
             logger.exception('worker start error: %s', e)
             raise KeyboardInterrupt() from e
 
+        def _request_shutdown(_signum=None, _frame=None):
+            io_loop.add_callback_from_signal(io_loop.stop)
+
+        for sig_name in ('SIGINT', 'SIGTERM'):
+            sig = getattr(signal, sig_name, None)
+            if sig is not None:
+                try:
+                    signal.signal(sig, _request_shutdown)
+                except ValueError:
+                    pass
+
         logger_qd.info("Http Server started on %s:%s", config.bind, port)
         io_loop.start()
-    except KeyboardInterrupt :
+        logger_qd.info("Http Server draining workers and buffers...")
+        asyncio.run(graceful_shutdown(http_server=http_server, app=app, database=database, worker=worker_obj))
+        logger_qd.info("Http Server is ended.")
+    except KeyboardInterrupt:
         logger_qd.info("Http Server is being manually interrupted... ")
-        asyncio.run(engine.dispose())
+        asyncio.run(graceful_shutdown(http_server=http_server, app=app, database=database, worker=worker_obj))
         logger_qd.info("Http Server is ended. ")
 
 

@@ -1,148 +1,84 @@
 {% extends "base.html" %}
-{% import "signin_header.html" as signin %}
 
 {% block title %}任务执行日志 · QD{% endblock %}
-{% block viewport %}width=device-width, initial-scale=1{% endblock %}
-
-{% block head %}
-{{ super() }}
-<link href="{{ static_url('css/signin_shell.css') }}" rel="stylesheet">
-<link href="{{ static_url('css/tasklog.css') }}" rel="stylesheet">
-{% endblock %}
 
 {% block body %}
-<a class="qd-skip" href="#qd-main">跳到主要内容</a>
-<div class="qd-shell qd-tasklog">
-  {{ signin.header("任务执行日志") }}
-  <main id="qd-main" class="panel qd-panel" tabindex="-1">
-    <div class="qd-panel-head">
-      <h2 id="log-title">任务记录</h2>
-      <a class="btn btn-danger btn-sm" data-method="POST" data-confirm="确定清空该任务的所有日志吗？" href="/task/{{ task.id }}/log/del" title="清空任务日志">
-        <i class="fa fa-trash-o" aria-hidden="true"></i> 清空全量日志
-      </a>
+{{ utils.header(current_user, title="任务执行日志") }}
+<main class="qd-container py-6 space-y-5" data-tasklog-root>
+  <div class="qd-card overflow-hidden">
+    <div class="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">任务执行记录 #{{ task.id }}</h2>
+        <p class="text-xs text-slate-500 dark:text-slate-400">查看历史执行回执、筛选通过/失败记录或按保留天数清理</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <a href="/my/" class="qd-btn qd-btn-ghost text-xs">← 返回任务面板</a>
+        <a class="qd-btn qd-btn-danger text-xs" data-method="POST" data-confirm="确定清空该任务的所有日志吗？" href="/task/{{ task.id }}/log/del">清空全量日志</a>
+      </div>
     </div>
+
     {% if task.browser_state == browser_verify %}
-    <p class="alert alert-warning">站点要求重新验证。<a class="alert-link" href="/ai-workbench/?task={{ task.id }}">打开工作台恢复任务</a></p>
+    <div class="m-4 qd-alert qd-alert-warning flex items-center justify-between gap-3">
+      <span>站点要求重新验证。</span>
+      <a class="qd-btn qd-btn-primary text-xs" href="/ai-workbench/?task={{ task.id }}">打开工作台恢复任务</a>
+    </div>
     {% endif %}
 
-    <div class="log-filter-bar well well-sm">
-      <div class="form-inline">
-        <div class="input-group input-group-sm">
-          <label for="day" class="input-group-addon">保留最近</label>
-          <input type="number" min="1" id="day" class="form-control" placeholder="天数" oninput="value=value.replace(/[^\d]/g,'')">
-          <span class="input-group-addon">天</span>
-          <span class="input-group-btn">
-            <button type="button" class="btn btn-warning" onclick="deldaylog()" title="删除指定天数之前的日志">清理历史</button>
-          </span>
-        </div>
+    <div class="p-4 bg-slate-50/70 dark:bg-slate-900/40 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2">
+        <label for="day" class="text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">保留最近</label>
+        <input type="number" min="1" id="day" class="qd-input w-24 text-xs" placeholder="天数">
+        <span class="text-xs text-slate-500 dark:text-slate-400">天</span>
+        <button type="button" class="qd-btn qd-btn-warning text-xs" data-log-trim="/task/{{ task.id }}/log/del">清理历史</button>
       </div>
-
-      <div class="qd-actions" id="log-filter-group" role="group" aria-label="按执行状态筛选">
-        <button type="button" class="btn btn-default active" onclick="filterLogs('all', this)">全部 (<span id="count-all">0</span>)</button>
-        <button type="button" class="btn btn-default" onclick="filterLogs('success', this)">通过 (<span id="count-success">0</span>)</button>
-        <button type="button" class="btn btn-default" onclick="filterLogs('fail', this)">未通过 (<span id="count-fail">0</span>)</button>
+      <div class="flex items-center gap-1.5" role="group" aria-label="按执行状态筛选">
+        <button type="button" class="qd-pill is-active" data-log-filter="all" aria-pressed="true">全部 (<span id="count-all">0</span>)</button>
+        <button type="button" class="qd-pill" data-log-filter="success">通过 (<span id="count-success">0</span>)</button>
+        <button type="button" class="qd-pill" data-log-filter="fail">未通过 (<span id="count-fail">0</span>)</button>
       </div>
     </div>
 
-    <div id="run-result" role="status" style="display: none;"></div>
+    <div id="run-result" class="m-4" hidden></div>
 
-    <div class="qd-log-table" role="region" aria-labelledby="log-title" tabindex="0">
-    <table class="table table-hover" id="log-table">
-      <thead>
-        <tr>
-          <th scope="col">时间</th>
-          <th scope="col">执行状态</th>
-          <th scope="col">签到回执与日志</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for log in tasklog | sort(reverse=True, attribute="ctime") %}
-        <tr class="log-entry log-entry-{{ 'success' if log.success else 'fail' }} {{ 'log-row-success' if log.success else 'log-row-fail' }}">
-          <td class="qd-log-time">{{ format_date(log.ctime) }}</td>
-          <td>
-            {% if log.success %}
-            <span class="label label-success">执行通过</span>
-            {% else %}
-            <span class="label label-danger">执行未通过</span>
-            {% endif %}
-          </td>
-          <td class="autowrap showbut" id="log{{loop.index}}">
-            {% if log.msg %}
-            {% for _log in log.msg.split('\\r\\n') %}
-              {{ _log }}<br>
-            {% endfor %}
-            <button class="btn hljs-button" data-clipboard-target="#log{{ loop.index }}">复制</button>
-            {% else %}
-            {{ log.msg }}
-            <button class="btn hljs-button" data-clipboard-target="#log{{ loop.index }}">复制</button>
-            {% endif %}
-          </td>
-        </tr>
-        {% else %}
-        <tr id="empty-row">
-          <td colspan="3" class="text-center text-muted" style="padding: 30px;">暂无任务执行日志</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    <div class="overflow-x-auto">
+      <table class="qd-table" id="log-table">
+        <thead>
+          <tr>
+            <th scope="col">时间</th>
+            <th scope="col">执行状态</th>
+            <th scope="col">签到回执与日志</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for log in tasklog | sort(reverse=True, attribute="ctime") %}
+          <tr class="log-entry log-entry-{{ 'success' if log.success else 'fail' }}">
+            <td class="whitespace-nowrap text-xs text-slate-500 dark:text-slate-400 tabular-nums">{{ format_date(log.ctime) }}</td>
+            <td class="whitespace-nowrap">
+              {% if log.success %}
+              <span class="qd-badge qd-badge-success">执行通过</span>
+              {% else %}
+              <span class="qd-badge qd-badge-danger">执行未通过</span>
+              {% endif %}
+            </td>
+            <td class="text-xs break-all" id="log{{ loop.index }}">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  {% if log.msg %}
+                  {% for _log in log.msg.split('\\r\\n') %}{{ _log }}<br>{% endfor %}
+                  {% endif %}
+                </div>
+                <button type="button" class="qd-btn qd-btn-ghost text-xs shrink-0" data-copy-target="#log{{ loop.index }}">复制</button>
+              </div>
+            </td>
+          </tr>
+          {% else %}
+          <tr id="empty-row">
+            <td colspan="3" class="text-center py-8 text-sm text-slate-500 dark:text-slate-400">暂无任务执行日志</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
-    <p class="qd-actions qd-log-links"><a href="/about/">常用 API 和过滤器</a><a href="/logout">登出</a></p>
-  </main>
-</div>
-
-<script>
-function updateLogCounts() {
-  var total = $('#log-table tbody tr.log-entry').length;
-  var success = $('#log-table tbody tr.log-entry-success').length;
-  var fail = $('#log-table tbody tr.log-entry-fail').length;
-  $('#count-all').text(total);
-  $('#count-success').text(success);
-  $('#count-fail').text(fail);
-}
-
-function filterLogs(type, btn) {
-  $('#log-filter-group .btn').removeClass('active');
-  $(btn).addClass('active');
-
-  if (type === 'all') {
-    $('#log-table tbody tr.log-entry').show();
-  } else if (type === 'success') {
-    $('#log-table tbody tr.log-entry-success').show();
-    $('#log-table tbody tr.log-entry-fail').hide();
-  } else if (type === 'fail') {
-    $('#log-table tbody tr.log-entry-fail').show();
-    $('#log-table tbody tr.log-entry-success').hide();
-  }
-}
-
-function deldaylog(){
-  var dayVal = document.getElementById("day").value;
-  if (!dayVal || parseInt(dayVal, 10) <= 0) {
-    alert("请输入合法的保留天数");
-    return false;
-  }
-  var data = { day: dayVal };
-  $.ajax("/task/{{ task.id }}/log/del", {
-    type: 'POST',
-    data: data,
-  })
-  .done(function() {
-    window.location.replace("/task/{{ task.id }}/log");
-  })
-  .fail(function(jxhr) {
-    $('#run-result').html('<h3 class="alert alert-danger text-center">清理失败</h3><div class="well"></div>').show().find('div').text(jxhr.responseText);
-  })
-  .always(function(jqXHR, textStatus) {
-    if (textStatus === "timeout" || jqXHR.status === 504) {
-      $('#run-result').html('<h3 class="alert alert-danger text-center">请求超时</h3><div class="well"></div>').show().find('div').text('前端回调获取响应超时, 请耐心等待或刷新页面后查看执行结果');
-    }
-  });
-  return false;
-}
-
-$(function() {
-  updateLogCounts();
-});
-</script>
-{{ utils.apost() }}
+  </div>
+</main>
 {% endblock %}

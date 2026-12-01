@@ -4,20 +4,56 @@
 #         http://binux.me
 # Created on 2014-08-07 17:36:17
 
-# import os
-# import sys
-# sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import time
 
 import umsgpack
 from Crypto.Hash import MD5
-from sqlalchemy import (VARBINARY, Column, Integer, String, delete, select,
-                        text, update)
+from sqlalchemy import VARBINARY, Column, Integer, String, text
 from sqlalchemy.dialects.mysql import INTEGER, TINYINT
 
-from db.basedb import AlchemyMixin, BaseDB, config
+import db.basedb as basedb
+from db.basedb import AlchemyMixin, BaseDB, config, singleflight_call
 from libs import mcrypto as crypto
 from libs import utils
+
+_USERKEY_CACHE: dict[tuple[int, int], bytes] = {}
+_USER_ROW_CACHE: dict[tuple[int, int, tuple | None], dict] = {}
+_EMPTY_LIST_ENC_CACHE: dict[tuple[int, int], bytes] = {}
+_INFLIGHT_KEYS: dict[tuple[int, int], object] = {}
+_INFLIGHT_ROWS: dict[tuple[int, int, tuple | None], object] = {}
+
+
+def _epoch() -> int:
+    return id(basedb.engine)
+
+
+def _mark_dirty(sql_session, uid: int) -> None:
+    if sql_session is not None and sql_session.in_transaction():
+        dirty = getattr(sql_session, '_qd_dirty_users', None)
+        if dirty is None:
+            dirty = set()
+            setattr(sql_session, '_qd_dirty_users', dirty)
+        dirty.add(uid)
+
+
+def _is_dirty(sql_session, uid: int) -> bool:
+    if sql_session is not None and sql_session.in_transaction():
+        dirty = getattr(sql_session, '_qd_dirty_users', None)
+        return bool(dirty and uid in dirty)
+    return False
+
+
+def _invalidate_user_cache(uid, sql_session=None) -> None:
+    try:
+        key_id = int(uid)
+    except (TypeError, ValueError):
+        return
+    ep = _epoch()
+    _USERKEY_CACHE.pop((ep, key_id), None)
+    _EMPTY_LIST_ENC_CACHE.pop((ep, key_id), None)
+    for k in [k for k in _USER_ROW_CACHE if k[0] == ep and k[1] == key_id]:
+        _USER_ROW_CACHE.pop(k, None)
+    _mark_dirty(sql_session, key_id)
 
 
 class User(BaseDB, AlchemyMixin):
@@ -84,15 +120,13 @@ class User(BaseDB, AlchemyMixin):
             ip = utils.ip2varbinary(ip, ip_version)
         userkey = umsgpack.unpackb(crypto.password_hash(password))[0]
 
-        hash = MD5.new()
-        hash.update(password.encode('utf-8'))
-        password_hash = crypto.password_hash(password)
-        password_md5_hash = crypto.password_hash(hash.hexdigest(), password_hash)
+        pw_hash = crypto.password_hash(password)
+        password_md5_hash = crypto.password_hash(MD5.new(password.encode('utf-8')).hexdigest(), pw_hash)
 
         insert = dict(
             email=email,
             email_verified=0,
-            password=crypto.aes_encrypt(password_hash, userkey),
+            password=crypto.aes_encrypt(pw_hash, userkey),
             userkey=crypto.aes_encrypt(userkey),
             nickname=None,
             role=None,
@@ -104,30 +138,21 @@ class User(BaseDB, AlchemyMixin):
             aip=ip,
             password_md5=password_md5_hash,
         )
-        await self._insert(User(**insert), sql_session=sql_session)
-        return
+        return await self._insert(User(**insert), sql_session=sql_session)
 
     async def challenge(self, email, password, sql_session=None):
         user = await self.get(email=email, fields=('id', 'password'), sql_session=sql_session)
         if user is None:
             return False
-        password_hash = await self.decrypt(user['id'], user['password'], sql_session=sql_session)
-        if password_hash == crypto.password_hash(password, password_hash):
-            return True
-
-        return False
+        pw_hash = await self.decrypt(user['id'], user['password'], sql_session=sql_session)
+        return pw_hash == crypto.password_hash(password, pw_hash)
 
     async def challenge_md5(self, email, password_md5, sql_session=None):
         user = await self.get(email=email, fields=('id', 'password', 'password_md5'), sql_session=sql_session)
-        if user is None:
-            return False
-        else:
-            if user['password_md5'] == '':
-                pass
-            else:
-                password_hash = await self.decrypt(user['id'], user['password'], sql_session=sql_session)
-                if crypto.password_hash(password_md5, password_hash) == user['password_md5']:
-                    return True
+        if user is not None and user['password_md5'] != '':
+            pw_hash = await self.decrypt(user['id'], user['password'], sql_session=sql_session)
+            if crypto.password_hash(password_md5, pw_hash) == user['password_md5']:
+                return True
         return False
 
     async def mod(self, id, sql_session=None, **kwargs):
@@ -136,119 +161,120 @@ class User(BaseDB, AlchemyMixin):
         assert 'userkey' not in kwargs, 'userkey not modifiable'
 
         if 'password' in kwargs:
-            kwargs['password'] = await self.encrypt(id, crypto.password_hash(kwargs['password']), sql_session=sql_session)
+            raw_password = kwargs['password']
+            pw_hash = crypto.password_hash(raw_password)
+            kwargs['password'] = await self.encrypt(id, pw_hash, sql_session=sql_session)
+            if 'password_md5' not in kwargs and isinstance(raw_password, str):
+                kwargs['password_md5'] = crypto.password_hash(
+                    MD5.new(raw_password.encode('utf-8')).hexdigest(), pw_hash
+                )
 
         if 'token' in kwargs:
             kwargs['token'] = await self.encrypt(id, crypto.password_hash(kwargs['token']), sql_session=sql_session)
 
-        result = await self._update(update(User).where(User.id == id).values(**kwargs), sql_session=sql_session)
+        result = await self._crud_mod(User, User.id == id, sql_session=sql_session, **kwargs)
+        _invalidate_user_cache(id, sql_session)
         return result
 
-    # @utils.method_cache
     async def __getuserkey(self, id, sql_session=None):
+        ep = _epoch()
+        try:
+            uid = int(id)
+        except (TypeError, ValueError):
+            uid = id
+        if isinstance(uid, int) and not _is_dirty(sql_session, uid):
+            ck = (ep, uid)
+            cached = _USERKEY_CACHE.get(ck)
+            if cached is not None:
+                return cached
+
+            async def _load_key():
+                row = await self.get(id=id, fields=('userkey',), sql_session=sql_session)
+                key = crypto.aes_decrypt(row['userkey'])
+                if not _is_dirty(sql_session, uid):
+                    if len(_USERKEY_CACHE) >= 4096:
+                        _USERKEY_CACHE.clear()
+                    _USERKEY_CACHE[ck] = key
+                return key
+
+            return await singleflight_call(_INFLIGHT_KEYS, ck, _load_key)
         row = await self.get(id=id, fields=('userkey',), sql_session=sql_session)
         return crypto.aes_decrypt(row['userkey'])
 
     async def encrypt(self, id, data, sql_session=None):
-        if id:
-            userkey = await self.__getuserkey(id, sql_session=sql_session)
-        else:
-            userkey = config.aes_key
-
+        if data == [] and isinstance(data, list) and id:
+            try:
+                ck = (_epoch(), int(id))
+            except (TypeError, ValueError):
+                ck = None
+            if ck is not None and not _is_dirty(sql_session, ck[1]):
+                cached_blob = _EMPTY_LIST_ENC_CACHE.get(ck)
+                if cached_blob is not None:
+                    return cached_blob
+                userkey = await self.__getuserkey(id, sql_session=sql_session)
+                blob = crypto.aes_encrypt([], userkey)
+                if len(_EMPTY_LIST_ENC_CACHE) >= 4096:
+                    _EMPTY_LIST_ENC_CACHE.clear()
+                _EMPTY_LIST_ENC_CACHE[ck] = blob
+                return blob
+        userkey = await self.__getuserkey(id, sql_session=sql_session) if id else config.aes_key
         try:
             return crypto.aes_encrypt(data, userkey)
         except Exception as exc:
             raise self.UserDBException('encrypt error') from exc
 
     async def decrypt(self, id, data, sql_session=None):
-        if id:
-            userkey = await self.__getuserkey(id, sql_session=sql_session)
-        else:
-            userkey = config.aes_key
+        userkey = await self.__getuserkey(id, sql_session=sql_session) if id else config.aes_key
         try:
-            old = tmp = crypto.aes_decrypt(data, userkey)
+            tmp = crypto.aes_decrypt(data, userkey)
             if isinstance(tmp, dict):
-                old = {}
-                for key, value in tmp.items():
-                    if isinstance(key, bytes):
-                        key = key.decode('utf-8')
-                    old[key] = value
-            return old
+                return {
+                    (k.decode('utf-8') if isinstance(k, bytes) else k): v
+                    for k, v in tmp.items()
+                }
+            return tmp
         except Exception as exc:
             raise self.UserDBException('decrypt error') from exc
 
     async def get(self, id=None, email=None, fields=None, one_or_none=False, first=True, to_dict=True, sql_session=None):
-        if fields is None:
-            _fields = [User]
-        else:
-            _fields = [getattr(User, field) for field in fields]
+        if id is not None and not email:
+            can_cache = to_dict and not one_or_none and first
+            uid = int(id) if str(id).isdigit() else None
+            if can_cache and uid is not None and not _is_dirty(sql_session, uid):
+                ck = (_epoch(), uid, tuple(fields) if fields is not None else None)
+                cached = _USER_ROW_CACHE.get(ck)
+                if cached is not None:
+                    return dict(cached)
 
-        if id:
-            smtm = select(*_fields).where(User.id == id)
-        elif email:
-            smtm = select(*_fields).where(User.email == email)
-        else:
-            raise self.UserDBException('get user need id or email')
+                async def _load_row():
+                    res = await self._crud_get(
+                        User, User.id == id, fields=fields, one_or_none=one_or_none,
+                        first=first, to_dict=to_dict, sql_session=sql_session,
+                    )
+                    if res is not None and not _is_dirty(sql_session, uid):
+                        if len(_USER_ROW_CACHE) >= 4096:
+                            _USER_ROW_CACHE.clear()
+                        _USER_ROW_CACHE[ck] = dict(res)
+                    return res
 
-        result = await self._get(smtm, one_or_none=one_or_none, first=first, sql_session=sql_session)
-        if to_dict and result is not None:
-            return self.to_dict(result, fields)
-        return result
+                res = await singleflight_call(_INFLIGHT_ROWS, ck, _load_row)
+                return dict(res) if res is not None else None
+            return await self._crud_get(
+                User, User.id == id, fields=fields, one_or_none=one_or_none,
+                first=first, to_dict=to_dict, sql_session=sql_session,
+            )
+        if email:
+            return await self._crud_get(
+                User, User.email == email, fields=fields, one_or_none=one_or_none,
+                first=first, to_dict=to_dict, sql_session=sql_session,
+            )
+        raise self.UserDBException('get user need id or email')
 
     async def list(self, fields=None, limit=None, to_dict=True, sql_session=None, **kwargs):
-        if fields is None:
-            _fields = [User]
-        else:
-            _fields = [getattr(User, field) for field in fields]
-
-        smtm = select(*_fields)
-
-        for key, value in kwargs.items():
-            smtm = smtm.where(getattr(User, key) == value)
-
-        if limit:
-            smtm = smtm.limit(limit)
-
-        result = await self._get(smtm, sql_session=sql_session)
-        if to_dict and result is not None:
-            return [self.to_dict(row, fields) for row in result]
-        return result
+        return await self._crud_list(
+            User, fields=fields, limit=limit, to_dict=to_dict, sql_session=sql_session, **kwargs
+        )
 
     def delete(self, id, sql_session=None):
-        return self._delete(delete(User).where(User.id == id), sql_session=sql_session)
-
-
-if __name__ == '__main__':
-    import asyncio
-
-    async def test():
-        user = User()
-        try:
-            async with user.session as sql_session:
-                async with sql_session.begin():
-                    await user.add('admin1@localhost', 'admin', '127.0.0.1', sql_session=sql_session)
-            await user.add('admin2@localhost', 'admin', '127.0.0.1')
-        except User.DeplicateUser as e:
-            print(e)
-        await user.get(email='admin1@localhost')
-        user1 = await user.get(email='admin1@localhost')
-        user2 = await user.get(email='admin2@localhost', fields=('id',))
-        print('user1: ', user1)
-        print('user2: ', user2)
-
-        user1_list = await user.list(email='admin1@localhost')
-        user2_list = await user.list(email='admin2@localhost', fields=('id', 'email', 'password'))
-        print('user1_list: ', user1_list)
-        print('user2_list: ', user2_list)
-
-        await user.mod(user1['id'], password='admin1')
-        user1 = await user.get(email='admin1@localhost')
-        print('user1 after mod : ', user1)
-
-        await user.delete(user1['id'])
-        await user.delete(user2['id'])
-        return
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    task = asyncio.ensure_future(test(), loop=loop)
-    loop.run_until_complete(task)
+        _invalidate_user_cache(id, sql_session)
+        return self._crud_delete(User, User.id == id, sql_session=sql_session)

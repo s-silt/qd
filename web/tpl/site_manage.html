@@ -1,98 +1,43 @@
 {% import "utils.html" as utils %}
-<form method="POST" action="/site/{{ userid }}/manage">
-  <h2 class="text-center">网站管理</h2>
-  <hr>
-
+<form method="POST" action="/site/{{ userid }}/manage" class="space-y-4" data-qd-form="site-manage" data-userid="{{ userid }}">
+  <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">网站全局管理</h2>
   <div id="run-result">
-    {% if flg=='success' or flg=='danger' %}
-      {% include "utils_run_result.html" %}
-    {% endif %}
+    {% if flg=='success' or flg=='danger' %}{% include "utils_run_result.html" %}{% endif %}
   </div>
 
   {% if adminflg %}
-  <div>
-    <label>
-      <input type="checkbox" id="regEn" name="site.regEn" {% if site.regEn %} checked="" {% endif %} > 禁止注册
+  <div class="space-y-2">
+    <label class="flex items-center gap-2 text-sm cursor-pointer">
+      <input type="checkbox" class="qd-checkbox" id="regEn" name="regEn" {% if site.regEn %}checked{% endif %}>
+      <span>禁止新用户注册</span>
     </label>
-  </div>
-  <div>
-    <label>
-      <input type="checkbox" id="MustVerifyEmailEn" name="site.MustVerifyEmailEn" {% if site.MustVerifyEmailEn %} checked="" {% endif %} > 必须验证邮箱
+    <label class="flex items-center gap-2 text-sm cursor-pointer">
+      <input type="checkbox" class="qd-checkbox" id="MustVerifyEmailEn" name="MustVerifyEmailEn" {% if site.MustVerifyEmailEn %}checked{% endif %}>
+      <span>必须验证邮箱后登录</span>
     </label>
-  </div>
-  <div>
-    <label class="control-label" for="note">日志保留天数:</label>
-    <input type="text" id="logDay" name="site.logDay" value="{{ logDay }}" placeholder="{{ logDay }}" oninput = "value=value.replace(/[^\d]/g,'')">
   </div>
 
-  <div class="form-group">
-    <label class="control-label" for="note" ><font color='red'>必须输入账号密码验证！！！</font></label>
-    <div>
-    <label class="control-label" for="note">管理员邮箱</label>
+  <div class="qd-field">
+    <label class="qd-label" for="logDay">全局日志保留天数</label>
+    <input type="number" min="1" class="qd-input" id="logDay" name="logDay" value="{{ logDay }}" placeholder="{{ logDay }}">
+  </div>
+
+  <div class="qd-alert qd-alert-warning text-xs">修改全站配置必须输入管理员账号密码验证。</div>
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div class="qd-field">
+      <label class="qd-label" for="adminmail">管理员邮箱</label>
+      <input type="text" class="qd-input" name="adminmail" id="adminmail">
     </div>
-    <input type="text" class="form-control" name="adminmail" value="" id="adminmail" placeholder="必须输入账号密码验证">
-    <label class="control-label" for="note">管理员密码</label>
-    <input type='password' class="form-control" name="adminpwd" value="" id="adminpwd" placeholder="必须输入账号密码验证">
+    <div class="qd-field">
+      <label class="qd-label" for="adminpwd">管理员密码</label>
+      <input type="password" class="qd-input" name="adminpwd" id="adminpwd">
+    </div>
   </div>
 
-  <div class="text-right">
-    <button id="submit" type="submit" data-loading-text="loading..." class="btn btn-primary">提交</button>
+  <div class="flex justify-end pt-2">
+    <button type="button" class="qd-btn qd-btn-primary" data-qd-action="submit">保存设置</button>
   </div>
-
   {% else %}
-  <div style="text-align:center"> 非管理员,不可查看 </div>
+  <div class="qd-alert qd-alert-danger text-center">非管理员，不可查看</div>
   {% endif %}
-
-  <script>
-    $(function() {
-      $('#submit').on('click', function() {
-        var env = {};
-        env["adminpwd"] = md5($('#adminpwd')[0].value);
-        env["adminmail"] = $('#adminmail')[0].value;
-        if (env["adminpwd"] == '' || env["adminmail"] == ''){
-          $('#run-result').html("<h1 class=\"alert alert-danger text-center\">错误</h1><div><pre>请填写管理员邮箱和密码</pre></div>").show();
-          return false;
-        }
-        if ($('#regEn')[0].checked){
-          env["site.regEn"] = 'on'
-        }
-        if ($('#MustVerifyEmailEn')[0].checked){
-          env["site.MustVerifyEmailEn"] = 'on'
-        }
-        if ($('#logDay')[0].value != ''){
-          env["site.logDay"] = $('#logDay')[0].value
-        }
-
-        var $this = $(this);
-        $this.button('loading');
-        $.ajax("/site/{{ userid }}/manage", {
-          type: 'POST',
-          data: env,
-        })
-        .done(function(response, status, xhr) {
-          if (response.indexOf('alert alert-success text-center') > -1){
-            refresh_modal_load("/site/{{ userid }}/manage?flg=success&title=操作成功")
-          }else{
-            $('#run-result').html(response).show()
-          }
-        })
-        .fail(function(jxhr, status, response) {
-          if (jxhr.status == 504) {
-            $('#run-result').html('<h1 class="text-center alert alert-danger">超时</h1><div class="well"></div>')
-            .find('.well').text('前端回调获取响应超时, 请耐心等待或刷新页面后查看执行结果');
-          } else {
-            $('#run-result').html('<h1 class="text-center alert alert-danger">错误</h1><div class="well"></div>')
-            .find('.well').text(jxhr.responseText);
-          }
-        })
-        .always(function() {
-          $this.button('reset');
-        });
-
-        return false;
-      });
-    })
-  </script>
-
-  {{ utils.submit_loading() }}
 </form>

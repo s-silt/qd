@@ -1,31 +1,50 @@
 {% extends "base.html" %}
+
 {% block title %}{{ tpl.sitename }} · QD 模板{% endblock %}
+
 {% block body %}
-{{ utils.header(current_user) }}
-<main class="container">
-  <p class="small"><a href="/my/#tplsection">我的模板</a></p>
-  <h2>{{ tpl.sitename }}</h2>
-  <p><span class="label label-info">浏览器签到</span> {{ script.origin }}</p>
-  <h3 class="h4">签到脚本</h3>
-  <ol>
-    {% for step in script.steps %}
-    <li>{{ script.labels[loop.index0] if script.labels else '执行录制的操作' }}{% if step.text %} · {{ step.text }}{% endif %}</li>
-    {% endfor %}
-  </ol>
-  <details>
-    <summary>查看脚本 JSON</summary>
-    <pre>{{ script | tojson(indent=2) }}</pre>
-  </details>
-  <p style="margin-top: 16px">
-    <a class="btn btn-primary" href="/ai-workbench/?template={{ tpl.id }}">登录站点并试跑</a>
-    <button type="button" class="btn btn-default modal_load" href="/task/new?tplid={{ tpl.id }}">新建任务</button>
-  </p>
-  {% if tasks %}
-  <h3 class="h4">使用此模板的任务</h3>
-  <ul>
-    {% for task in tasks %}<li><a href="/task/{{ task.id }}/log">{{ task.note or '任务 #' ~ task.id }}</a></li>{% endfor %}
-  </ul>
-  {% endif %}
+{{ utils.header(current_user, title=tpl.sitename or "浏览器模板") }}
+<main class="qd-container py-6">
+  <div class="qd-card max-w-3xl mx-auto p-6 space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <a href="/my/#tplsection" class="text-xs text-teal-700 dark:text-sky-400 hover:underline">← 返回我的模板</a>
+        <h2 class="text-lg font-semibold text-slate-900 dark:text-slate-100 mt-1">{{ tpl.sitename }}</h2>
+        <div class="flex items-center gap-2 mt-1">
+          <span class="qd-badge qd-badge-accent">浏览器签到</span>
+          <code class="text-xs text-slate-500">{{ script.origin }}</code>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <a class="qd-btn qd-btn-primary text-xs" href="/ai-workbench/?template={{ tpl.id }}">登录站点并试跑</a>
+        <button type="button" class="qd-btn qd-btn-secondary text-xs modal_load" href="/task/new?tplid={{ tpl.id }}">新建任务</button>
+      </div>
+    </div>
+
+    <div class="space-y-2">
+      <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">签到脚本步骤</h3>
+      <ol class="list-decimal list-inside space-y-1.5 text-sm text-slate-700 dark:text-slate-300">
+        {% for step in script.steps %}
+        <li>{{ script.labels[loop.index0] if script.labels else '执行录制的操作' }}{% if step.text %} · <code class="text-xs">{{ step.text }}</code>{% endif %}</li>
+        {% endfor %}
+      </ol>
+    </div>
+
+    <details class="rounded-lg border border-slate-200 dark:border-slate-800 p-3 bg-slate-50 dark:bg-slate-900/50">
+      <summary class="cursor-pointer text-xs font-medium text-slate-600 dark:text-slate-300">查看脚本 JSON</summary>
+      <pre class="mt-2 overflow-auto text-xs font-mono">{{ script | tojson(indent=2) }}</pre>
+    </details>
+
+    {% if tasks %}
+    <div class="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+      <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">关联任务</h3>
+      <ul class="space-y-1 text-sm">
+        {% for task in tasks %}
+        <li><a href="/task/{{ task.id }}/log" class="text-teal-700 dark:text-sky-400 hover:underline">{{ task.note or '任务 #' ~ task.id }}</a></li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+  </div>
 </main>
-{{ utils.modal_load() }}
 {% endblock %}

@@ -1,14 +1,15 @@
-<div class="modal-header">
-  <button class="close" type="button" data-dismiss="modal" aria-label="关闭">&times;</button>
-  <h2 class="modal-title h4">新建任务</h2>
-</div>
-<div class="modal-body">
+<div class="space-y-4">
+  <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">新建任务</h2>
   {% if tpl %}
-  <p>使用「{{ tpl.sitename }}」的签到脚本。在工作台登录站点后，可立即签到或设置定时。</p>
-  <a class="btn btn-primary" href="/ai-workbench/?template={{ tpl.id }}">登录站点并创建任务</a>
+  <p class="text-sm text-slate-600 dark:text-slate-300">使用「{{ tpl.sitename }}」的签到脚本。在工作台登录站点后，可立即签到或设置定时。</p>
+  <div class="flex justify-end">
+    <a class="qd-btn qd-btn-primary" href="/ai-workbench/?template={{ tpl.id }}">登录站点并创建任务</a>
+  </div>
   {% else %}
-  <p>可以输入网站网址录制新的签到脚本，也可以先创建 HAR 模板。</p>
-  <a class="btn btn-primary" href="/ai-workbench/">用 AI 编写签到模板</a>
-  <a class="btn btn-default" href="/har/edit">创建 HAR 模板</a>
+  <p class="text-sm text-slate-600 dark:text-slate-300">可以输入网站网址录制新的签到脚本，也可以先创建 HAR 模板。</p>
+  <div class="flex flex-wrap justify-end gap-2">
+    <a class="qd-btn qd-btn-secondary" href="/har/edit">创建 HAR 模板</a>
+    <a class="qd-btn qd-btn-primary" href="/ai-workbench/">用 AI 编写签到模板</a>
+  </div>
   {% endif %}
 </div>

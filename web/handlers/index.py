@@ -35,6 +35,8 @@ class IndexHandlers(BaseHandler):
 
         return await self.render('index.html', tpls=tpls, tplid=tplid, tpl=tpl, variables=variables, init_env=json.loads(tpl['init_env']))
 
+    head = get
+
 
 handlers = [
     ('/', IndexHandlers),

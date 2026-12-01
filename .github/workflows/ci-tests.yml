@@ -1,0 +1,46 @@
+name: CI Tests
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'web/docs/**'
+      - '**.md'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'web/docs/**'
+      - '**.md'
+
+concurrency:
+  group: ci-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "requirements.txt"
+
+      - name: Install dependencies (official PyPI index for GitHub runner)
+        run: |
+          sed -i -E '/^[[:space:]]*(-i|--index-url|--extra-index-url)([[:space:]]|=)/d' requirements.txt
+          sed -i '1i --index-url https://pypi.org/simple' requirements.txt
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio hypothesis z3-solver
+
+      - name: Run test suite
+        run: |
+          pytest tests/ -q -k "not official_templates"

@@ -98,6 +98,17 @@ button {
     <br>例如：<code>192.168.0.111:8923</code> 或 <code>qd.example.com</code>
 </div>
 
+<hr>
+<h3>后台静默续期同步（Tier 4）</h3>
+<p><label><input type="checkbox" id="autoSyncEnabled"> 启用指定域名的后台 Cookie 变更静默同步</label></p>
+<p>QD 同步 Bearer Token（在 QD 控制台 <code>/api/session/token</code> 生成）：</p>
+<textarea id="syncToken" placeholder="粘贴 ext_sync Bearer Token..."></textarea>
+<p>同步域名白名单（一行一个）：</p>
+<textarea id="syncDomains" placeholder="example.com&#10;api.example.org"></textarea>
+<div class="btn-row">
+    <button id="saveSync">保存静默同步配置</button>
+    <span id="syncStatus"></span>
+</div>
 <script src="options.js"></script>
 </body>
 </html>

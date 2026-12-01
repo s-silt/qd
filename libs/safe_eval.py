@@ -14,6 +14,7 @@ condition/math builtins.
 #  - safe_eval in lp:~xrg/openobject-server/optimize-5.0
 #  - safe_eval in tryton http://hg.tryton.org/hgwebdir.cgi/trytond/rev/bbb5f73319ad
 
+import ast
 import ctypes
 import dis
 import functools
@@ -21,6 +22,7 @@ import signal
 import sys
 import threading
 import types
+import unicodedata
 from types import CodeType
 
 # import multiprocessing
@@ -38,7 +40,7 @@ __all__ = ['test_expr', 'safe_eval', 'const_eval']
 _ALLOWED_MODULES = ['_strptime', 'math', 'time']
 
 _UNSAFE_ATTRIBUTES = ['f_builtins', 'f_globals', 'f_locals', 'gi_frame', 'gi_code',
-                      'co_code', 'func_globals']
+                      'co_code', 'func_globals', 'format', 'format_map']
 
 
 def to_opcodes(opnames, _opmap=opmap):  # pylint: disable=dangerous-default-value
@@ -49,7 +51,7 @@ def to_opcodes(opnames, _opmap=opmap):  # pylint: disable=dangerous-default-valu
 
 # opcodes which absolutely positively must not be usable in safe_eval,
 # explicitly subtracted from all sets of valid opcodes just in case
-_BLACKLIST = set(to_opcodes([
+_BLACKLIST = frozenset(to_opcodes([
     # can't provide access to accessing arbitrary modules
     'IMPORT_STAR', 'IMPORT_NAME', 'IMPORT_FROM',
     # could allow replacing or updating core attributes on models & al, setitem
@@ -59,7 +61,7 @@ _BLACKLIST = set(to_opcodes([
     'STORE_GLOBAL', 'DELETE_GLOBAL',
 ]))
 # opcodes necessary to build literal values
-_CONST_OPCODES = set(to_opcodes([
+_CONST_OPCODES = frozenset(to_opcodes([
     # stack manipulations
     'POP_TOP', 'ROT_TWO', 'ROT_THREE', 'ROT_FOUR', 'DUP_TOP', 'DUP_TOP_TWO',
     'LOAD_CONST',
@@ -73,6 +75,8 @@ _CONST_OPCODES = set(to_opcodes([
     'COPY',
     # Added in 3.11 https://docs.python.org/3.11/whatsnew/3.11.html
     'RESUME',
+    # Added in 3.12 (constant-folded expressions return via RETURN_CONST)
+    'RETURN_CONST',
 ])) - _BLACKLIST
 
 # operations which are both binary and inplace, same order as in doc'
@@ -97,6 +101,8 @@ _EXPR_OPCODES = _CONST_OPCODES.union(to_opcodes([
     'GEN_START',  # added in 3.10 but already removed from 3.11.
     # Added in 3.11, replacing all BINARY_* and INPLACE_*
     'BINARY_OP',
+    # Added in 3.12
+    'BINARY_SLICE',
 ])) - _BLACKLIST
 
 _SAFE_OPCODES = _EXPR_OPCODES.union(to_opcodes([
@@ -137,35 +143,14 @@ _SAFE_OPCODES = _EXPR_OPCODES.union(to_opcodes([
     'RETURN_GENERATOR',
     'PUSH_EXC_INFO',
     'NOP',
-    'FORMAT_VALUE', 'BUILD_STRING'
+    'FORMAT_VALUE', 'BUILD_STRING',
+    # Added in 3.12 (comprehensions, intrinsic helpers, closure vars)
+    'END_FOR', 'LOAD_FAST_AND_CLEAR', 'SWAP', 'LIST_TO_TUPLE',
+    'CALL_INTRINSIC_1', 'LOAD_FAST_CHECK', 'COPY_FREE_VARS',
 
 ])) - _BLACKLIST
 
 _logger = Log('QD.Http.Fetcher').getlogger()
-
-'''
-class RunnableProcessing(multiprocessing.Process):
-    """ Run a function in a child process.
-    Pass back any exception received.
-    """
-    def __init__(self, func, *args, **kwargs):
-        self.queue = multiprocessing.Queue(maxsize=1)
-        args = (func,) + args
-        multiprocessing.Process.__init__(self, target=self.run_func, args=args, kwargs=kwargs)
-
-    def run_func(self, func, *args, **kwargs):
-        try:
-            result = func(*args, **kwargs)
-            self.queue.put((True, result))
-        except Exception as e:
-            self.queue.put((False, e))
-
-    def done(self):
-        return self.queue.full()
-
-    def result(self):
-        return self.queue.get()
-'''
 
 
 class TerminableThread(threading.Thread):
@@ -279,30 +264,32 @@ def timeout(sec, raise_sec=1):
                     # if the thread successfully finished, return its results
                     return result[0]
 
-                # # 使用子进程方式实现超时功能
-                # now = time.time()
-                # proc = RunnableProcessing(func, *args, **kwargs)
-                # proc.start()
-                # proc.join(sec)
-                # if proc.is_alive():
-                #     if force_kill:
-                #         proc.terminate()
-                #     runtime = time.time() - now
-                #     raise TimeoutException('timed out after {0} seconds'.format(runtime))
-                # assert proc.done()
-                # success, result = proc.result()
-                # if success:
-                #     return result
-                # else:
-                #     raise result
-
         return wrapped_func
     return decorator
 
 
+_FAST_PURE_BUILTINS = frozenset({
+    'min', 'max', 'len', 'abs', 'int', 'float', 'str', 'bool',
+    'round', 'ord', 'chr', 'divmod', 'isinstance',
+})
+_FAST_PURE_CODES: dict[int, CodeType] = {}
+
+
 @timeout(config.unsafe_eval_timeout)
-def unsafe_eval(*args, **kwargs) :
+def _timed_eval(*args, **kwargs):
     return eval(*args, **kwargs)  # pylint: disable=eval-used
+
+
+def unsafe_eval(*args, **kwargs):
+    if args and not kwargs:
+        target = args[0]
+        if isinstance(target, CodeType) and _FAST_PURE_CODES.get(id(target)) is target:
+            return eval(target, *args[1:])  # pylint: disable=eval-used
+        if isinstance(target, str) and len(args) <= 3:
+            cached = _try_compile_fast_str(target)
+            if cached is not None:
+                return eval(cached, *args[1:])  # pylint: disable=eval-used
+    return _timed_eval(*args, **kwargs)
 
 
 class BadCompilingInput(Exception):
@@ -334,8 +321,14 @@ def assert_no_dunder_name(code_obj, expr):
                        is found in ``code_obj``
     .. note:: actually forbids every name containing 2 underscores
     """
-    for name in code_obj.co_names:
-        if "__" in name or name in _UNSAFE_ATTRIBUTES:
+    for name in (
+        code_obj.co_names
+        + code_obj.co_varnames
+        + code_obj.co_freevars
+        + code_obj.co_cellvars
+    ):
+        norm = unicodedata.normalize("NFKC", name)
+        if "__" in name or "__" in norm or name in _UNSAFE_ATTRIBUTES or norm in _UNSAFE_ATTRIBUTES:
             raise NameError(f'Access to forbidden name {name!r} ({expr!r})')
 
 
@@ -368,6 +361,75 @@ def assert_valid_codeobj(allowed_codes, code_obj, expr):
             assert_valid_codeobj(allowed_codes, const, 'lambda')
 
 
+_FAST_PURE_NODES = (
+    ast.Expression, ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare,
+    ast.IfExp, ast.Subscript, ast.Slice, ast.Attribute, ast.Name,
+    ast.Constant, ast.List, ast.Tuple, ast.Dict, ast.Set,
+    ast.JoinedStr, ast.FormattedValue, ast.Call, ast.Load,
+    ast.operator, ast.unaryop, ast.boolop, ast.cmpop,
+)
+
+
+def _check_safe_ast(expr, mode="eval") -> bool:
+    tree = ast.parse(expr, mode=mode)
+    fast_pure = (mode == "eval")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Pow):
+            raise BadCompilingInput("Power operation is not allowed")
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+            seq_types = (ast.List, ast.Tuple)
+            left_seq = isinstance(node.left, seq_types) or (
+                isinstance(node.left, ast.Constant) and isinstance(node.left.value, (str, bytes))
+            )
+            right_seq = isinstance(node.right, seq_types) or (
+                isinstance(node.right, ast.Constant) and isinstance(node.right.value, (str, bytes))
+            )
+            for num_side, other_seq in ((node.right, left_seq), (node.left, right_seq)):
+                if other_seq and isinstance(num_side, ast.Constant) and isinstance(num_side.value, int) and abs(num_side.value) > 100_000:
+                    raise ValueError("Sequence multiplication limit exceeded")
+        if fast_pure:
+            if not isinstance(node, _FAST_PURE_NODES):
+                fast_pure = False
+            elif isinstance(node, ast.Call):
+                if (
+                    not isinstance(node.func, ast.Name)
+                    or node.func.id not in _FAST_PURE_BUILTINS
+                    or node.keywords
+                    or any(isinstance(a, ast.Starred) for a in node.args)
+                ):
+                    fast_pure = False
+    return fast_pure
+
+
+@functools.lru_cache(maxsize=2048)
+def _compile_expr_cached(expr: str, allowed_codes: frozenset, mode: str, filename: str):
+    if mode == 'eval':
+        expr = expr.strip()
+    check_for_pow(expr)
+    fast_pure = _check_safe_ast(expr, mode=mode)
+    code_obj = compile(expr, filename, mode)
+    assert_valid_codeobj(allowed_codes, code_obj, expr)
+    if fast_pure:
+        if len(_FAST_PURE_CODES) >= 4096:
+            _FAST_PURE_CODES.clear()
+        _FAST_PURE_CODES[id(code_obj)] = code_obj
+    return code_obj
+
+
+@functools.lru_cache(maxsize=2048)
+def _try_compile_fast_str(expr: str):
+    try:
+        stripped = expr.strip()
+        check_for_pow(stripped)
+        if not _check_safe_ast(stripped, mode="eval"):
+            return None
+        code_obj = compile(stripped, "", "eval")
+        assert_valid_codeobj(_SAFE_OPCODES, code_obj, stripped)
+        return code_obj
+    except Exception:
+        return None
+
+
 def test_expr(expr, allowed_codes, mode="eval", filename=None):
     """test_expr(expression, allowed_codes[, mode[, filename]]) -> code_object
     Test that the expression contains only the allowed opcodes.
@@ -379,16 +441,16 @@ def test_expr(expr, allowed_codes, mode="eval", filename=None):
     :type filename: string
     """
     try:
-        if mode == 'eval':
-            # eval() does not like leading/trailing whitespace
-            expr = expr.strip()
-        code_obj = compile(expr, filename or "", mode)
-    except (SyntaxError, TypeError, ValueError):
+        return _compile_expr_cached(
+            expr,
+            allowed_codes if isinstance(allowed_codes, frozenset) else frozenset(allowed_codes),
+            mode,
+            filename or "",
+        )
+    except (SyntaxError, TypeError, ValueError, BadCompilingInput):
         raise
     except Exception as e:
         raise ValueError(f'"{e}" while compiling\n{expr!r}') from e
-    assert_valid_codeobj(allowed_codes, code_obj, expr)
-    return code_obj
 
 
 def const_eval(expr):
@@ -601,7 +663,7 @@ dateutil = WrapModule(dateutil, {  # type: ignore
     for mod in mods
 })
 json = WrapModule(__import__('json'), ['loads', 'dumps'])
-time = WrapModule(__import__('time'), ['time', 'strptime', 'strftime', 'sleep'])
+time = WrapModule(__import__('time'), ['time', 'strptime', 'strftime'])
 zoneinfo = WrapModule(__import__('zoneinfo'), [
     'ZoneInfo', 'available_timezones',
 ])

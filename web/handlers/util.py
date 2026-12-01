@@ -17,10 +17,6 @@ import urllib
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-import aiohttp
-from Crypto import Random
-from Crypto.Cipher import PKCS1_v1_5
-from Crypto.PublicKey import RSA
 from tornado import gen
 from tornado.ioloop import IOLoop
 from tornado.web import HTTPError, authenticated
@@ -32,15 +28,26 @@ from libs.security import resolve_blocked_reason
 from web.handlers.base import BaseHandler, logger_web_handler
 
 logger_web_util = Log("QD.Web.Util").getlogger()
-try:
-    import ddddocr  # type: ignore
-except ImportError as e:
-    if config.display_import_warning:
-        logger_web_util.warning(
-            'Import DdddOCR module falied: "%s". \nTips: This warning message is only for prompting, it will not affect running of QD framework.',
-            e,
-        )
-    ddddocr = None
+_UNSET = object()
+ddddocr = _UNSET
+aiohttp = None
+
+
+def _resolve_ddddocr():
+    global ddddocr
+    if ddddocr is not _UNSET:
+        return ddddocr
+    try:
+        import ddddocr as _mod  # type: ignore
+        ddddocr = _mod
+    except ImportError as e:
+        if config.display_import_warning:
+            logger_web_util.warning(
+                'Import DdddOCR module falied: "%s". \nTips: This warning message is only for prompting, it will not affect running of QD framework.',
+                e,
+            )
+        ddddocr = None
+    return ddddocr
 
 
 def request_parse(req_data):
@@ -52,86 +59,87 @@ def request_parse(req_data):
     return data
 
 
-class UtilDelayParaHandler(BaseHandler):
-    async def get(self):
-        try:
-            seconds = float(self.get_argument("seconds", 0))
-        except Exception as e:
-            logger_web_handler.debug(
-                "Error, delay 0.0 second: %s", e, exc_info=config.traceback_print
-            )
-            self.write("Error, delay 0.0 second.")
-            return
-        if seconds < 0:
-            seconds = 0.0
-        elif seconds >= delay_max_timeout:
-            seconds = delay_max_timeout
-            await gen.sleep(seconds)
-            self.write("Error, limited by delay_max_timeout, delay {seconds} second.")
-            return
-        await gen.sleep(seconds)
-        self.write(f"delay {seconds} second.")
-        return
-
-
-class UtilDelayIntHandler(BaseHandler):
-    async def get(self, seconds):
-        try:
-            seconds = float(seconds)
-        except Exception as e:
-            logger_web_handler.debug(
-                "Error, delay 0.0 second: %s", e, exc_info=config.traceback_print
-            )
-            self.write("Error, delay 0.0 second.")
-            return
-        if seconds < 0:
-            seconds = 0.0
-        elif seconds > delay_max_timeout:
-            seconds = delay_max_timeout
-            await gen.sleep(seconds)
-            self.write("Error, limited by delay_max_timeout, delay {seconds} second.")
-            return
-        await gen.sleep(seconds)
-        self.write(f"delay {seconds} second.")
-        return
-
-
-class UtilDelayHandler(BaseHandler):
-    async def get(self, seconds):
-        try:
-            seconds = float(seconds)
-        except Exception as e:
-            logger_web_handler.debug(
-                "Error, delay 0.0 second: %s", e, exc_info=config.traceback_print
-            )
-            self.write("Error, delay 0.0 second.")
-            return
-        if seconds < 0:
-            seconds = 0.0
-        elif seconds >= delay_max_timeout:
-            seconds = delay_max_timeout
-            await gen.sleep(seconds)
-            self.write(
-                f"Error, limited by {delay_max_timeout}, delay {seconds} second."
-            )
-            return
-        await gen.sleep(seconds)
-        self.write(f"delay {seconds} second.")
-        return
-
-
 GMT_FORMAT = "%a, %d %b %Y %H:%M:%S GMT"
 
 
-class TimeStampHandler(BaseHandler):
+def _write_json_rtv(handler, rtv, indent=4):
+    handler.set_header("Content-Type", "application/json; charset=UTF-8")
+    handler.write(json.dumps(rtv, ensure_ascii=False, indent=indent))
+
+
+class _BaseDelayHandler(BaseHandler):
+    _inclusive_limit = True
+    _limit_msg = "Error, limited by delay_max_timeout, delay {seconds} second."
+
+    async def _run_delay(self, raw_seconds):
+        try:
+            seconds = float(raw_seconds)
+        except Exception as e:
+            logger_web_handler.debug(
+                "Error, delay 0.0 second: %s", e, exc_info=config.traceback_print
+            )
+            self.write("Error, delay 0.0 second.")
+            return
+        if seconds < 0:
+            seconds = 0.0
+        elif (seconds >= delay_max_timeout) if self._inclusive_limit else (seconds > delay_max_timeout):
+            seconds = delay_max_timeout
+            await gen.sleep(seconds)
+            self.write(self._limit_msg)
+            return
+        await gen.sleep(seconds)
+        self.write(f"delay {seconds} second.")
+
+
+class UtilDelayParaHandler(_BaseDelayHandler):
+    async def get(self):
+        await self._run_delay(self.get_argument("seconds", 0))
+
+
+class UtilDelayIntHandler(_BaseDelayHandler):
+    _inclusive_limit = False
+
+    async def get(self, seconds):
+        await self._run_delay(seconds)
+
+
+class UtilDelayHandler(_BaseDelayHandler):
+    async def get(self, seconds):
+        try:
+            sec = float(seconds)
+        except Exception as e:
+            logger_web_handler.debug(
+                "Error, delay 0.0 second: %s", e, exc_info=config.traceback_print
+            )
+            self.write("Error, delay 0.0 second.")
+            return
+        if sec < 0:
+            sec = 0.0
+        elif sec >= delay_max_timeout:
+            sec = delay_max_timeout
+            await gen.sleep(sec)
+            self.write(f"Error, limited by {delay_max_timeout}, delay {sec} second.")
+            return
+        await gen.sleep(sec)
+        self.write(f"delay {sec} second.")
+
+
+def yearday(year):
+    return "366" if (year % 4 == 0 and year % 100 != 0) or (year % 400 == 0) else "365"
+
+
+class _SharedGetPostHandler(BaseHandler):
+    async def post(self):
+        return await self.get()
+
+
+class TimeStampHandler(_SharedGetPostHandler):
     async def get(self):
         rtv = {}
         try:
             ts = self.get_argument("ts", "")
             dt = self.get_argument("dt", "")
-            time_format = self.get_argument("form", "%Y-%m-%d %H:%M:%S")
-            if not time_format:
-                time_format = "%Y-%m-%d %H:%M:%S"
+            time_format = self.get_argument("form", "") or "%Y-%m-%d %H:%M:%S"
             cst_tz = ZoneInfo("Asia/Shanghai")
             utc_tz = ZoneInfo("UTC")
             tmp = datetime.datetime.fromtimestamp
@@ -140,59 +148,27 @@ class TimeStampHandler(BaseHandler):
                 ts = datetime.datetime.strptime(dt, time_format).timestamp()
 
             if ts:
-                # 用户时间戳转北京时间
-                rtv["完整时间戳"] = float(ts)
-                rtv["时间戳"] = int(rtv["完整时间戳"])
-                rtv["16位时间戳"] = int(rtv["完整时间戳"] * 1000000)
-                rtv["周"] = tmp(rtv["完整时间戳"]).strftime("%w/%W")
-                rtv["日"] = "/".join(
-                    [
-                        tmp(rtv["完整时间戳"]).strftime("%j"),
-                        yearday(tmp(rtv["完整时间戳"]).year),
-                    ]
-                )
-                rtv["北京时间"] = tmp(rtv["完整时间戳"], cst_tz).strftime(time_format)
-                rtv["GMT格式"] = tmp(rtv["完整时间戳"], utc_tz).strftime(GMT_FORMAT)
-                rtv["ISO格式"] = (
-                    tmp(rtv["完整时间戳"], utc_tz).isoformat().split("+")[0] + "Z"
-                )
+                full_ts = float(ts)
             else:
-                # 当前本机时间戳, 本机时间和北京时间
-                rtv["完整时间戳"] = time.time()
-                rtv["时间戳"] = int(rtv["完整时间戳"])
-                rtv["16位时间戳"] = int(rtv["完整时间戳"] * 1000000)
-                rtv["本机时间"] = tmp(rtv["完整时间戳"]).strftime(time_format)
-                rtv["周"] = tmp(rtv["完整时间戳"]).strftime("%w/%W")
-                rtv["日"] = "/".join(
-                    [
-                        tmp(rtv["完整时间戳"]).strftime("%j"),
-                        yearday(tmp(rtv["完整时间戳"]).year),
-                    ]
-                )
-                rtv["北京时间"] = tmp(rtv["完整时间戳"], cst_tz).strftime(time_format)
-                rtv["GMT格式"] = tmp(rtv["完整时间戳"], utc_tz).strftime(GMT_FORMAT)
-                rtv["ISO格式"] = (
-                    tmp(rtv["完整时间戳"], utc_tz).isoformat().split("+")[0] + "Z"
-                )
+                full_ts = time.time()
+                rtv["本机时间"] = tmp(full_ts).strftime(time_format)
+
+            rtv["完整时间戳"] = full_ts
+            rtv["时间戳"] = int(full_ts)
+            rtv["16位时间戳"] = int(full_ts * 1000000)
+            rtv["周"] = tmp(full_ts).strftime("%w/%W")
+            rtv["日"] = f"{tmp(full_ts).strftime('%j')}/{yearday(tmp(full_ts).year)}"
+            rtv["北京时间"] = tmp(full_ts, cst_tz).strftime(time_format)
+            rtv["GMT格式"] = tmp(full_ts, utc_tz).strftime(GMT_FORMAT)
+            rtv["ISO格式"] = tmp(full_ts, utc_tz).isoformat().split("+")[0] + "Z"
             rtv["状态"] = "200"
         except Exception as e:
             rtv["状态"] = str(e)
 
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=4))
-
-    async def post(self):
-        await self.get()
+        _write_json_rtv(self, rtv)
 
 
-def yearday(year):
-    if (year % 4 == 0 and year % 100 != 0) or (year % 400 == 0):
-        return "366"
-    else:
-        return "365"
-
-
-class UniCodeHandler(BaseHandler):
+class UniCodeHandler(_SharedGetPostHandler):
     async def get(self):
         rtv = {}
         try:
@@ -204,9 +180,10 @@ class UniCodeHandler(BaseHandler):
                 .replace(r"\u", r"\\u")
                 .replace(r"\\\u", r"\\u")
             )
-            tmp = bytes(tmp, "utf-8").decode("unicode_escape")
             tmp = (
-                tmp.encode("utf-8")
+                bytes(tmp, "utf-8")
+                .decode("unicode_escape")
+                .encode("utf-8")
                 .replace(b"\xc2\xa0", b"\xa0")
                 .decode("unicode_escape")
             )
@@ -216,285 +193,153 @@ class UniCodeHandler(BaseHandler):
             rtv["状态"] = "200"
         except Exception as e:
             rtv["状态"] = str(e)
-
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=4))
-        return
-
-    async def post(self):
-        rtv = {}
-        try:
-            content = self.get_argument("content", "")
-            html_unescape = self.get_argument("html_unescape", "false")
-            tmp = (
-                bytes(content, "unicode_escape")
-                .decode("utf-8")
-                .replace(r"\u", r"\\u")
-                .replace(r"\\\u", r"\\u")
-            )
-            tmp = bytes(tmp, "utf-8").decode("unicode_escape")
-            tmp = (
-                tmp.encode("utf-8")
-                .replace(b"\xc2\xa0", b"\xa0")
-                .decode("unicode_escape")
-            )
-            if strtobool(html_unescape):
-                tmp = html.unescape(tmp)
-            rtv["转换后"] = tmp
-            rtv["状态"] = "200"
-        except Exception as e:
-            rtv["状态"] = str(e)
-
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=4))
-        return
+        _write_json_rtv(self, rtv)
 
 
-class GB2312Handler(BaseHandler):
+class GB2312Handler(_SharedGetPostHandler):
     async def get(self):
         rtv = {}
         try:
-            content = self.get_argument("content", "")
-            tmp = urllib.parse.quote(content, encoding="gb2312")
-            rtv["转换后"] = tmp
+            rtv["转换后"] = urllib.parse.quote(self.get_argument("content", ""), encoding="gb2312")
             rtv["状态"] = "200"
         except Exception as e:
             rtv["状态"] = str(e)
-
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=4))
-        return
-
-    async def post(self):
-        rtv = {}
-        try:
-            content = self.get_argument("content", "")
-            tmp = urllib.parse.quote(content, encoding="gb2312")
-            rtv["转换后"] = tmp
-            rtv["状态"] = "200"
-        except Exception as e:
-            rtv["状态"] = str(e)
-
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=4))
-        return
+        _write_json_rtv(self, rtv)
 
 
-class UrlDecodeHandler(BaseHandler):
+class UrlDecodeHandler(_SharedGetPostHandler):
     async def get(self):
         rtv = {}
         try:
             content = self.get_argument("content", "")
             encoding = self.get_argument("encoding", "utf-8")
-            unquote_plus = self.get_argument("unquote_plus", "false")
-            if strtobool(unquote_plus):
-                rtv["转换后"] = urllib.parse.unquote_plus(content, encoding=encoding)
-            else:
-                rtv["转换后"] = urllib.parse.unquote(content, encoding=encoding)
+            unquote_fn = urllib.parse.unquote_plus if strtobool(self.get_argument("unquote_plus", "false")) else urllib.parse.unquote
+            rtv["转换后"] = unquote_fn(content, encoding=encoding)
             rtv["状态"] = "200"
         except Exception as e:
             rtv["状态"] = str(e)
-
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=4))
-        return
-
-    async def post(self):
-        rtv = {}
-        try:
-            content = self.get_argument("content", "")
-            encoding = self.get_argument("encoding", "utf-8")
-            unquote_plus = self.get_argument("unquote_plus", "false")
-            if strtobool(unquote_plus):
-                rtv["转换后"] = urllib.parse.unquote_plus(content, encoding=encoding)
-            else:
-                rtv["转换后"] = urllib.parse.unquote(content, encoding=encoding)
-            rtv["状态"] = "200"
-        except Exception as e:
-            rtv["状态"] = str(e)
-
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=4))
-        return
+        _write_json_rtv(self, rtv)
 
 
-class UtilRegexHandler(BaseHandler):
+class UtilRegexHandler(_SharedGetPostHandler):
     async def get(self):
         rtv = {}
         try:
-            data = self.get_argument("data", "")
-            p = self.get_argument("p", "")
-            temp = {}
-            ds = re.findall(p, data, re.IGNORECASE)
-            for cnt, d in enumerate(ds):
-                temp[cnt + 1] = d
-            rtv["数据"] = temp
+            ds = re.findall(self.get_argument("p", ""), self.get_argument("data", ""), re.IGNORECASE)
+            rtv["数据"] = {cnt + 1: d for cnt, d in enumerate(ds)}
             rtv["状态"] = "OK"
         except Exception as e:
             rtv["状态"] = str(e)
-
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=4))
-        return
-
-    async def post(self):
-        rtv = {}
-        try:
-            data = self.get_argument("data", "")
-            p = self.get_argument("p", "")
-            temp = {}
-            ds = re.findall(p, data, re.IGNORECASE)
-            for cnt, d in enumerate(ds):
-                temp[cnt + 1] = d
-            rtv["数据"] = temp
-            rtv["状态"] = "OK"
-        except Exception as e:
-            rtv["状态"] = str(e)
-
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=4))
-
-        return
+        _write_json_rtv(self, rtv)
 
 
-class UtilStrReplaceHandler(BaseHandler):
+class UtilStrReplaceHandler(_SharedGetPostHandler):
     async def get(self):
         rtv = {}
         try:
             s = self.get_argument("s", "")
-            p = self.get_argument("p", "")
-            t = self.get_argument("t", "")
+            replaced = re.sub(self.get_argument("p", ""), self.get_argument("t", ""), s)
             rtv["原始字符串"] = s
-            rtv["处理后字符串"] = re.sub(p, t, s)
+            rtv["处理后字符串"] = replaced
             rtv["状态"] = "OK"
             if self.get_argument("r", "") == "text":
-                self.write(html.escape(rtv["处理后字符串"]))
-                return
-            else:
-                self.set_header("Content-Type", "application/json; charset=UTF-8")
-                self.write(json.dumps(rtv, ensure_ascii=False, indent=4))
+                self.write(html.escape(replaced))
                 return
         except Exception as e:
             rtv["状态"] = str(e)
-
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=4))
-        return
-
-    async def post(self):
-        rtv = {}
-        try:
-            s = self.get_argument("s", "")
-            p = self.get_argument("p", "")
-            t = self.get_argument("t", "")
-            rtv["原始字符串"] = s
-            rtv["处理后字符串"] = re.sub(p, t, s)
-            rtv["状态"] = "OK"
-            if self.get_argument("r", "") == "text":
-                self.write(html.escape(rtv["处理后字符串"]))
-                return
-            else:
-                self.set_header("Content-Type", "application/json; charset=UTF-8")
-                self.write(json.dumps(rtv, ensure_ascii=False, indent=4))
-                return
-        except Exception as e:
-            rtv["状态"] = str(e)
-
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=4))
-        return
+        _write_json_rtv(self, rtv)
 
 
 class UtilRSAHandler(BaseHandler):
-    async def get(self):
+    def _exec_rsa(self, is_post: bool):
         try:
             key = self.get_argument("key", "")
             data = self.get_argument("data", "")
             func = self.get_argument("f", "encode")
-            if key and data and func:
-                lines = ""
-                temp = key
-                temp = re.findall("-----.*?-----", temp)
-                if len(temp) == 2:
-                    keytemp = key
-                    for t in temp:
-                        keytemp = keytemp.replace(t, "")
-
-                    while keytemp:
-                        line = keytemp[0:63]
-                        lines = lines + line + "\n"
-                        keytemp = keytemp.replace(line, "")
-
-                    lines = temp[0] + "\n" + lines + temp[1]
-
-                else:
+            if not (key and data and func):
+                self.write("参数不完整，请确认")
+                return
+            if is_post:
+                lines = "\n".join(
+                    line if "--" in line else line.replace(" ", "+")
+                    for line in key.split("\n")
+                ) + "\n"
+                data = data.replace(" ", "+")
+            else:
+                headers = re.findall("-----.*?-----", key)
+                if len(headers) != 2:
                     self.write("证书格式错误")
                     return
+                body = key
+                for hdr in headers:
+                    body = body.replace(hdr, "")
+                chunks = [body[i : i + 63] for i in range(0, len(body), 63)]
+                lines = headers[0] + "\n" + "".join(c + "\n" for c in chunks) + headers[1]
 
-                cipher_rsa = PKCS1_v1_5.new(RSA.import_key(lines))
-                if func.find("encode") > -1:
-                    crypt_text = cipher_rsa.encrypt(bytes(data, encoding="utf8"))
-                    crypt_text = base64.b64encode(crypt_text).decode("utf8")
-                    self.write(crypt_text)
-                    return
-                elif func.find("decode") > -1:
-                    t1 = base64.b64decode(data)
-                    decrypt_text = cipher_rsa.decrypt(t1, Random.new().read)
-                    decrypt_text = decrypt_text.decode("utf8")
-                    self.write(decrypt_text)
-                    return
-                else:
-                    self.write("功能选择错误")
-                    return
+            from Crypto import Random
+            from Crypto.Cipher import PKCS1_v1_5
+            from Crypto.PublicKey import RSA
+
+            cipher_rsa = PKCS1_v1_5.new(RSA.import_key(lines))
+            if "encode" in func:
+                self.write(base64.b64encode(cipher_rsa.encrypt(data.encode("utf8"))).decode("utf8"))
+            elif "decode" in func:
+                self.write(cipher_rsa.decrypt(base64.b64decode(data), Random.new().read).decode("utf8"))
             else:
-                self.write("参数不完整，请确认")
-                return
+                self.write("功能选择错误")
         except Exception as e:
             self.write(str(e))
-            return
+
+    async def get(self):
+        self._exec_rsa(False)
 
     async def post(self):
-        try:
-            key = self.get_argument("key", "")
-            data = self.get_argument("data", "")
-            func = self.get_argument("f", "encode")
-            if key and data and func:
-                lines = ""
-                for line in key.split("\n"):
-                    if line.find("--") < 0:
-                        line = line.replace(" ", "+")
-                    lines = lines + line + "\n"
-                data = data.replace(" ", "+")
-
-                cipher_rsa = PKCS1_v1_5.new(RSA.import_key(lines))
-                if func.find("encode") > -1:
-                    crypt_text = cipher_rsa.encrypt(bytes(data, encoding="utf8"))
-                    crypt_text = base64.b64encode(crypt_text).decode("utf8")
-                    self.write(crypt_text)
-                    return
-                elif func.find("decode") > -1:
-                    decrypt_text = cipher_rsa.decrypt(
-                        base64.b64decode(data), Random.new().read
-                    )
-                    decrypt_text = decrypt_text.decode("utf8")
-                    self.write(decrypt_text)
-                    return
-                else:
-                    self.write("功能选择错误")
-                    return
-            else:
-                self.write("参数不完整，请确认")
-                return
-        except Exception as e:
-            self.write(str(e))
-            return
+        self._exec_rsa(True)
 
 
-class ToolboxHandler(BaseHandler):
-    async def get(self, userid):
-        if self.current_user["isadmin"] or self.check_permission(
-            {"userid": int(userid)}, "r"
+class _BaseToolboxHandler(BaseHandler):
+    async def _auth_userid(self, email, pwd, sql_session):
+        if not (
+            await self.db.user.challenge_md5(email, pwd, sql_session=sql_session)
+            or await self.db.user.challenge(email, pwd, sql_session=sql_session)
         ):
+            raise Exception("账号密码错误")
+        return (await self.db.user.get(email=email, fields=("id",), sql_session=sql_session))["id"]
+
+    async def _load_user_notepads(self, userid):
+        notepadlist = await self.db.notepad.list(
+            fields=("notepadid", "content"),
+            limit=config.notepad_limit,
+            userid=userid,
+        )
+        notepadlist.sort(key=lambda x: x["notepadid"])
+        if not notepadlist:
+            if await self.db.user.get(id=userid, fields=("id",)) is not None:
+                await self.db.notepad.add(dict(userid=userid, notepadid=1))
+                notepadlist = await self.db.notepad.list(
+                    fields=("notepadid", "content"),
+                    limit=config.notepad_limit,
+                    userid=userid,
+                )
+            else:
+                raise HTTPError(404, log_message="用户不存在或未创建记事本", reason="用户不存在或未创建记事本")
+        return notepadlist
+
+    async def _write_or_append_notepad(self, userid, notepadid, current_content, f, sql_session):
+        new_data = self.get_argument("data", "")
+        text_data = current_content
+        if "write" in f:
+            text_data = new_data
+            await self.db.notepad.mod(userid, notepadid, content=text_data, sql_session=sql_session)
+        elif "append" in f:
+            text_data = f"{text_data}\r\n{new_data}" if text_data is not None else new_data
+            await self.db.notepad.mod(userid, notepadid, content=text_data, sql_session=sql_session)
+        return text_data
+
+
+class ToolboxHandler(_BaseToolboxHandler):
+    async def get(self, userid):
+        if self.current_user["isadmin"] or self.check_permission({"userid": int(userid)}, "r"):
             await self.render("toolbox.html", userid=userid)
 
     async def post(self, userid):
@@ -502,309 +347,122 @@ class ToolboxHandler(BaseHandler):
             email = self.get_argument("email", "")
             pwd = self.get_argument("pwd", "")
             f = self.get_argument("f", "")
-            if email and pwd and f:
-                async with self.db.transaction() as sql_session:
-                    if await self.db.user.challenge_md5(
-                        email, pwd, sql_session=sql_session
-                    ) or await self.db.user.challenge(
-                        email, pwd, sql_session=sql_session
-                    ):
-                        notepadid = self.get_argument("id_notepad", 1)
-                        userid = (
-                            await self.db.user.get(
-                                email=email, fields=("id",), sql_session=sql_session
-                            )
-                        )["id"]
-                        text_data = (
-                            await self.db.notepad.get(
-                                userid,
-                                notepadid,
-                                fields=("content",),
-                                sql_session=sql_session,
-                            )
-                        )["content"]
-                        new_data = self.get_argument("data", "")
-                        if f.find("write") > -1:
-                            text_data = new_data
-                            await self.db.notepad.mod(
-                                userid,
-                                notepadid,
-                                content=text_data,
-                                sql_session=sql_session,
-                            )
-                        elif f.find("append") > -1:
-                            if text_data is not None:
-                                text_data = text_data + "\r\n" + new_data
-                            else:
-                                text_data = new_data
-                            await self.db.notepad.mod(
-                                userid,
-                                notepadid,
-                                content=text_data,
-                                sql_session=sql_session,
-                            )
-                        self.write(text_data)
-                        return
-                    else:
-                        raise Exception("账号密码错误")
-            else:
+            if not (email and pwd and f):
                 raise Exception("参数不完整，请确认")
+            async with self.db.transaction() as sql_session:
+                uid = await self._auth_userid(email, pwd, sql_session)
+                notepadid = self.get_argument("id_notepad", 1)
+                current = (await self.db.notepad.get(uid, notepadid, fields=("content",), sql_session=sql_session))["content"]
+                self.write(await self._write_or_append_notepad(uid, notepadid, current, f, sql_session))
         except Exception as e:
             self.write(str(e))
-            return
 
 
-class ToolboxNotepadHandler(BaseHandler):
+class ToolboxNotepadHandler(_BaseToolboxHandler):
     @authenticated
     async def get(self, userid=None, notepadid=1):
         if userid is None:
             raise HTTPError(405)
-        if self.current_user["isadmin"] or self.check_permission(
-            {"userid": int(userid)}, "r"
-        ):
-            notepadlist = await self.db.notepad.list(
-                fields=("notepadid", "content"),
-                limit=config.notepad_limit,
-                userid=userid,
-            )
-            notepadlist.sort(key=lambda x: x["notepadid"])
-            if len(notepadlist) == 0:
-                if await self.db.user.get(id=userid, fields=("id",)) is not None:
-                    await self.db.notepad.add(dict(userid=userid, notepadid=1))
-                    notepadlist = await self.db.notepad.list(
-                        fields=("notepadid", "content"),
-                        limit=config.notepad_limit,
-                        userid=userid,
-                    )
-                else:
-                    raise HTTPError(
-                        404,
-                        log_message="用户不存在或未创建记事本",
-                        reason="用户不存在或未创建记事本",
-                    )
-            if int(notepadid) == 0:
-                notepadid = notepadlist[-1]["notepadid"]
-            await self.render(
-                "toolbox-notepad.html",
-                notepad_id=int(notepadid),
-                notepad_list=notepadlist,
-                userid=userid,
-            )
-        return
+        if self.current_user["isadmin"] or self.check_permission({"userid": int(userid)}, "r"):
+            notepadlist = await self._load_user_notepads(userid)
+            nid = notepadlist[-1]["notepadid"] if int(notepadid) == 0 else int(notepadid)
+            await self.render("toolbox-notepad.html", notepad_id=nid, notepad_list=notepadlist, userid=userid)
 
-    # @authenticated
     async def post(self, userid=None):
         try:
             email = self.get_argument("email", "")
             pwd = self.get_argument("pwd", "")
             f = self.get_argument("f", "")
-            if email and pwd and f:
-                async with self.db.transaction() as sql_session:
-                    if await self.db.user.challenge_md5(
-                        email, pwd, sql_session=sql_session
-                    ) or await self.db.user.challenge(
-                        email, pwd, sql_session=sql_session
-                    ):
-                        notepadid = int(self.get_argument("id_notepad", 1))
-                        userid = (
-                            await self.db.user.get(
-                                email=email, fields=("id",), sql_session=sql_session
-                            )
-                        )["id"]
-                        notepad = await self.db.notepad.get(
-                            userid,
-                            notepadid,
-                            fields=("content",),
-                            sql_session=sql_session,
-                        )
-                        if not notepad:
-                            if notepadid == 1:
-                                await self.db.notepad.add(
-                                    dict(userid=userid, notepadid=notepadid),
-                                    sql_session=sql_session,
-                                )
-                            else:
-                                raise Exception("记事本不存在")
-                        text_data = notepad["content"]
-                        new_data = self.get_argument("data", "")
-                        if f.find("write") > -1:
-                            text_data = new_data
-                            await self.db.notepad.mod(
-                                userid,
-                                notepadid,
-                                content=text_data,
-                                sql_session=sql_session,
-                            )
-                        elif f.find("append") > -1:
-                            if text_data is not None:
-                                text_data = text_data + "\r\n" + new_data
-                            else:
-                                text_data = new_data
-                            await self.db.notepad.mod(
-                                userid,
-                                notepadid,
-                                content=text_data,
-                                sql_session=sql_session,
-                            )
-                        self.write(text_data)
-                        return
-                    else:
-                        raise Exception("账号密码错误")
-            else:
+            if not (email and pwd and f):
                 raise Exception("参数不完整，请确认")
+            async with self.db.transaction() as sql_session:
+                uid = await self._auth_userid(email, pwd, sql_session)
+                notepadid = int(self.get_argument("id_notepad", 1))
+                notepad = await self.db.notepad.get(uid, notepadid, fields=("content",), sql_session=sql_session)
+                if not notepad:
+                    if notepadid == 1:
+                        await self.db.notepad.add(dict(userid=uid, notepadid=notepadid), sql_session=sql_session)
+                    else:
+                        raise Exception("记事本不存在")
+                self.write(await self._write_or_append_notepad(uid, notepadid, notepad["content"], f, sql_session))
         except Exception as e:
             if config.traceback_print:
                 traceback.print_exc()
-            if str(e).find("get user need id or email") > -1:
-                e = "请输入用户名/密码"
-            self.write(str(e))
+            msg = "请输入用户名/密码" if "get user need id or email" in str(e) else str(e)
+            self.write(msg)
             self.set_status(400)
-            logger_web_handler.error(
-                "UserID: %s modify Notepad_Toolbox failed! Reason: %s",
-                userid or "-1",
-                str(e),
-            )
-            return
+            logger_web_handler.error("UserID: %s modify Notepad_Toolbox failed! Reason: %s", userid or "-1", msg)
 
 
-class ToolboxNotepadListHandler(BaseHandler):
+class ToolboxNotepadListHandler(_BaseToolboxHandler):
     async def get(self, userid=None, notepadid=1):
         if userid is None:
             raise HTTPError(405)
-        if self.current_user["isadmin"] or self.check_permission(
-            {"userid": int(userid)}, "r"
-        ):
-            notepadlist = await self.db.notepad.list(
-                fields=("notepadid", "content"),
-                limit=config.notepad_limit,
-                userid=userid,
-            )
-            notepadlist.sort(key=lambda x: x["notepadid"])
-            if len(notepadlist) == 0:
-                if await self.db.user.get(id=userid, fields=("id",)) is not None:
-                    await self.db.notepad.add(dict(userid=userid, notepadid=1))
-                    notepadlist = await self.db.notepad.list(
-                        fields=("notepadid", "content"),
-                        limit=config.notepad_limit,
-                        userid=userid,
-                    )
-                else:
-                    raise HTTPError(
-                        404,
-                        log_message="用户不存在或未创建记事本",
-                        reason="用户不存在或未创建记事本",
-                    )
-            if int(notepadid) == 0:
-                notepadid = notepadlist[-1]["notepadid"]
-            await self.render(
-                "toolbox-notepad.html",
-                notepad_id=notepadid,
-                notepad_list=notepadlist,
-                userid=userid,
-            )
-        return
+        if self.current_user["isadmin"] or self.check_permission({"userid": int(userid)}, "r"):
+            notepadlist = await self._load_user_notepads(userid)
+            nid = notepadlist[-1]["notepadid"] if int(notepadid) == 0 else notepadid
+            await self.render("toolbox-notepad.html", notepad_id=nid, notepad_list=notepadlist, userid=userid)
 
     async def post(self, userid=None):
+        f = ""
         try:
             email = self.get_argument("email", "")
             pwd = self.get_argument("pwd", "")
             f = self.get_argument("f", "list")
-            if email and pwd and f:
-                async with self.db.transaction() as sql_session:
-                    if await self.db.user.challenge_md5(
-                        email, pwd, sql_session=sql_session
-                    ) or await self.db.user.challenge(
-                        email, pwd, sql_session=sql_session
-                    ):
-                        userid = (
-                            await self.db.user.get(
-                                email=email, fields=("id",), sql_session=sql_session
-                            )
-                        )["id"]
-                        notepadid = self.get_argument("id_notepad", "-1")
-                        if not notepadid:
-                            notepadid = -1
-                        else:
-                            notepadid = int(notepadid)
-                        notepadlist = await self.db.notepad.list(
-                            fields=("notepadid",),
-                            limit=config.notepad_limit,
-                            userid=userid,
-                            sql_session=sql_session,
-                        )
-                        notepadlist = [x["notepadid"] for x in notepadlist]
-                        notepadlist.sort()
-                        if len(notepadlist) == 0:
-                            raise Exception("无法获取该用户记事本编号")
-                        if f.find("add") > -1:
-                            if len(notepadlist) >= config.notepad_limit:
-                                raise Exception(
-                                    f"记事本数量超过上限, limit: {config.notepad_limit}"
-                                )
-                            new_data = self.get_argument("data", "")
-                            if new_data == "":
-                                new_data = None
-                            if notepadid == -1:
-                                notepadid = notepadlist[-1] + 1
-                            elif notepadid in notepadlist:
-                                raise Exception(
-                                    f"记事本编号已存在, id_notepad: {notepadid}"
-                                )
-                            await self.db.notepad.add(
-                                dict(
-                                    userid=userid, notepadid=notepadid, content=new_data
-                                ),
-                                sql_session=sql_session,
-                            )
-                            self.write(f"添加成功, id_notepad: {notepadid}")
-                            return
-                        elif f.find("delete") > -1:
-                            if notepadid > 0:
-                                if notepadid not in notepadlist:
-                                    raise Exception(
-                                        f"记事本编号不存在, id_notepad: {notepadid}"
-                                    )
-                                if notepadid == 1:
-                                    raise Exception("默认记事本不能删除")
-                                await self.db.notepad.delete(
-                                    userid, notepadid, sql_session=sql_session
-                                )
-                                self.write(f"删除成功, id_notepad: {notepadid}")
-                                return
-                            else:
-                                raise Exception("id_notepad参数不完整, 请确认")
-                        elif f.find("list") > -1:
-                            self.write(notepadlist)
-                            return
-                        else:
-                            raise Exception("参数不完整, 请确认")
-                    else:
-                        raise Exception("账号密码错误")
-            else:
-                raise Exception("参数不完整, 请确认")
+            if not (email and pwd and f):
+                raise Exception("参数不完整，请确认")
+            async with self.db.transaction() as sql_session:
+                uid = await self._auth_userid(email, pwd, sql_session)
+                raw_nid = self.get_argument("id_notepad", "-1")
+                notepadid = int(raw_nid) if raw_nid else -1
+                notepads = sorted(
+                    x["notepadid"]
+                    for x in await self.db.notepad.list(
+                        fields=("notepadid",), limit=config.notepad_limit, userid=uid, sql_session=sql_session
+                    )
+                )
+                if not notepads:
+                    raise Exception("无法获取该用户记事本编号")
+                if "add" in f:
+                    if len(notepads) >= config.notepad_limit:
+                        raise Exception(f"记事本数量超过上限, limit: {config.notepad_limit}")
+                    new_data = self.get_argument("data", "") or None
+                    if notepadid == -1:
+                        notepadid = notepads[-1] + 1
+                    elif notepadid in notepads:
+                        raise Exception(f"记事本编号已存在, id_notepad: {notepadid}")
+                    await self.db.notepad.add(dict(userid=uid, notepadid=notepadid, content=new_data), sql_session=sql_session)
+                    self.write(f"添加成功, id_notepad: {notepadid}")
+                elif "delete" in f:
+                    if notepadid <= 0:
+                        raise Exception("id_notepad参数不完整, 请确认")
+                    if notepadid not in notepads:
+                        raise Exception(f"记事本编号不存在, id_notepad: {notepadid}")
+                    if notepadid == 1:
+                        raise Exception("默认记事本不能删除")
+                    await self.db.notepad.delete(uid, notepadid, sql_session=sql_session)
+                    self.write(f"删除成功, id_notepad: {notepadid}")
+                elif "list" in f:
+                    self.write(notepads)
+                else:
+                    raise Exception("参数不完整, 请确认")
         except Exception as e:
             if config.traceback_print:
                 traceback.print_exc()
-            if str(e).find("get user need id or email") > -1:
-                e = "请输入用户名/密码"
-            self.write(str(e))
+            msg = "请输入用户名/密码" if "get user need id or email" in str(e) else str(e)
+            self.write(msg)
             self.set_status(400)
-            logger_web_handler.error(
-                "UserID: %s %s Notepad_Toolbox failed! Reason: %s",
-                userid or "-1",
-                f,
-                str(e),
-            )
-            return
+            logger_web_handler.error("UserID: %s %s Notepad_Toolbox failed! Reason: %s", userid or "-1", f, msg)
 
 
 class DdddOcrServer:
     def __init__(self):
-        if ddddocr is not None and hasattr(ddddocr, "DdddOcr"):
-            self.oldocr = ddddocr.DdddOcr(old=True, show_ad=False)
-            self.ocr = ddddocr.DdddOcr(show_ad=False)
-            self.det = ddddocr.DdddOcr(det=True, show_ad=False)
-            self.slide = ddddocr.DdddOcr(det=False, ocr=False, show_ad=False)
+        mod = _resolve_ddddocr()
+        if mod is not None and hasattr(mod, "DdddOcr"):
+            self.oldocr = mod.DdddOcr(old=True, show_ad=False)
+            self.ocr = mod.DdddOcr(show_ad=False)
+            self.det = mod.DdddOcr(det=True, show_ad=False)
+            self.slide = mod.DdddOcr(det=False, ocr=False, show_ad=False)
             self.extra = {}
             if (
                 len(config.extra_onnx_name) == len(config.extra_charsets_name)
@@ -817,17 +475,13 @@ class DdddOcrServer:
                     ),
                     "config",
                 )
-                # [#28] onnx 与 charsets 文件名【配对】使用: charsets_path 必须取
-                # extra_charsets_name 而非 onnx_name(旧代码误用 onnx_name, 一旦两者
-                # 不同名就加载失败)。且每个 extra 模型单独 try/except 隔离, 单个坏模型
-                # 不再连坐其它模型 / 整个 OCR。
                 for onnx_name, charsets_name in zip(
                     config.extra_onnx_name, config.extra_charsets_name
                 ):
                     if not onnx_name or not charsets_name:
                         continue
                     try:
-                        self.extra[onnx_name] = ddddocr.DdddOcr(
+                        self.extra[onnx_name] = mod.DdddOcr(
                             show_ad=False,
                             import_onnx_path=os.path.join(
                                 config_dir, f"{onnx_name}.onnx"
@@ -956,11 +610,12 @@ def get_ddddocr_server() -> Optional[DdddOcrServer]:
     global _ddddocr_singleton, _ddddocr_init_failed
     if _ddddocr_singleton is not None:
         return _ddddocr_singleton
+    mod = _resolve_ddddocr()
     if (
         _ddddocr_init_failed
         or not config.enable_ddddocr
-        or ddddocr is None
-        or not hasattr(ddddocr, "DdddOcr")
+        or mod is None
+        or not hasattr(mod, "DdddOcr")
     ):
         return None
     # [#26] 默认保持开启, 但先用子进程探测 onnxruntime 是否真的能加载/推理。
@@ -990,6 +645,10 @@ async def get_img_from_url(imgurl):
     blocked = resolve_blocked_reason(parsed.hostname or "")
     if blocked:
         raise HTTPError(403, f"图片地址被安全策略拦截(防 SSRF): {blocked}")
+    global aiohttp
+    if aiohttp is None:
+        import aiohttp as _aio
+        aiohttp = _aio
     async with aiohttp.ClientSession(conn_timeout=config.connect_timeout) as session:
         async with session.get(
             imgurl, timeout=config.request_timeout, allow_redirects=False
@@ -1022,205 +681,74 @@ async def get_img(
         raise HTTPError(415)
 
 
-class DdddOcrHandler(BaseHandler):
-    @authenticated
-    async def get(self):
+class _BaseDdddHandler(BaseHandler):
+    _indent = 4
+
+    def _parse_params(self, is_post: bool):
+        if is_post and self.request.headers.get("Content-Type", "").startswith("application/json"):
+            return json.loads(self.request.body)
+        return None
+
+    def _param(self, body, key, default=""):
+        return body.get(key, default) if body is not None else self.get_argument(key, default)
+
+    async def _run_endpoint(self, is_post: bool, worker_fn):
         self.evil(+1)
-        # [#40] 可用性检查移出 try: 不可用时透传 HTTPError(406), 不再被吞成 200。
         server = await _run_in_executor(get_ddddocr_server)
         if not server:
             raise HTTPError(406)
         rtv = {}
         try:
-            img = self.get_argument("img", "")
-            imgurl = self.get_argument("imgurl", "")
-            old = bool(strtobool(self.get_argument("old", "False")))
-            extra_onnx_name = self.get_argument("extra_onnx_name", "")
-            img = await get_img(img, imgurl)
-            # [#27] onnx 推理同步阻塞, 放线程池避免阻塞 IOLoop。
-            rtv["Result"] = await _run_in_executor(
-                server.classification, img, old=old, extra_onnx_name=extra_onnx_name
-            )
+            body = self._parse_params(is_post)
+            rtv["Result"] = await worker_fn(server, body)
             rtv["状态"] = "OK"
         except HTTPError:
-            raise  # [#40] 透传非 200 状态(如 get_img 的 415 / SSRF 的 403)
+            raise
         except Exception as e:
             rtv["状态"] = str(e)
+        _write_json_rtv(self, rtv, indent=self._indent)
 
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=4))
-        return
+    @authenticated
+    async def get(self):
+        await self._run_endpoint(False, self._invoke)
 
     @authenticated
     async def post(self):
-        self.evil(+1)
-        server = await _run_in_executor(get_ddddocr_server)
-        if not server:
-            raise HTTPError(406)
-        rtv = {}
-        try:
-            if self.request.headers.get("Content-Type", "").startswith(
-                "application/json"
-            ):
-                body_dict = json.loads(self.request.body)
-                img = body_dict.get("img", "")
-                imgurl = body_dict.get("imgurl", "")
-                old = bool(strtobool(body_dict.get("old", "False")))
-                extra_onnx_name = body_dict.get("extra_onnx_name", "")
-            else:
-                img = self.get_argument("img", "")
-                imgurl = self.get_argument("imgurl", "")
-                old = bool(strtobool(self.get_argument("old", "False")))
-                extra_onnx_name = self.get_argument("extra_onnx_name", "")
-
-            img = await get_img(img, imgurl)
-            rtv["Result"] = await _run_in_executor(
-                server.classification, img, old=old, extra_onnx_name=extra_onnx_name
-            )
-            rtv["状态"] = "OK"
-        except HTTPError:
-            raise
-        except Exception as e:
-            rtv["状态"] = str(e)
-
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=4))
-        return
+        await self._run_endpoint(True, self._invoke)
 
 
-class DdddDetHandler(BaseHandler):
-    @authenticated
-    async def get(self):
-        self.evil(+1)
-        server = await _run_in_executor(get_ddddocr_server)
-        if not server:
-            raise HTTPError(406)
-        rtv = {}
-        try:
-            img = self.get_argument("img", "")
-            imgurl = self.get_argument("imgurl", "")
-            img = await get_img(img, imgurl)
-            rtv["Result"] = await _run_in_executor(server.detection, img)
-            rtv["状态"] = "OK"
-        except HTTPError:
-            raise
-        except Exception as e:
-            rtv["状态"] = str(e)
-
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=None))
-        return
-
-    @authenticated
-    async def post(self):
-        self.evil(+1)
-        server = await _run_in_executor(get_ddddocr_server)
-        if not server:
-            raise HTTPError(406)
-        rtv = {}
-        try:
-            if self.request.headers.get("Content-Type", "").startswith(
-                "application/json"
-            ):
-                body_dict = json.loads(self.request.body)
-                img = body_dict.get("img", "")
-                imgurl = body_dict.get("imgurl", "")
-            else:
-                img = self.get_argument("img", "")
-                imgurl = self.get_argument("imgurl", "")
-            img = await get_img(img, imgurl)
-            rtv["Result"] = await _run_in_executor(server.detection, img)
-            rtv["状态"] = "OK"
-        except HTTPError:
-            raise
-        except Exception as e:
-            rtv["状态"] = str(e)
-
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=None))
-        return
+class DdddOcrHandler(_BaseDdddHandler):
+    async def _invoke(self, server, body):
+        img = await get_img(self._param(body, "img", ""), self._param(body, "imgurl", ""))
+        return await _run_in_executor(
+            server.classification,
+            img,
+            old=bool(strtobool(self._param(body, "old", "False"))),
+            extra_onnx_name=self._param(body, "extra_onnx_name", ""),
+        )
 
 
-class DdddSlideHandler(BaseHandler):
-    @authenticated
-    async def get(self):
-        self.evil(+1)
-        server = await _run_in_executor(get_ddddocr_server)
-        if not server:
-            raise HTTPError(406)
-        rtv = {}
-        try:
-            imgtarget = self.get_argument("imgtarget", "")
-            imgbg = self.get_argument("imgbg", "")
-            simple_target = bool(
-                strtobool(self.get_argument("simple_target", "False"))
-            )
-            comparison = bool(strtobool(self.get_argument("comparison", "False")))
-            imgtarget = await get_img(imgtarget, "")
-            imgbg = await get_img(imgbg, "")
-            rtv["Result"] = await _run_in_executor(
-                server.slide_match,
-                imgtarget,
-                imgbg,
-                comparison=comparison,
-                simple_target=simple_target,
-            )
-            rtv["状态"] = "OK"
-        except HTTPError:
-            raise
-        except Exception as e:
-            rtv["状态"] = str(e)
+class DdddDetHandler(_BaseDdddHandler):
+    _indent = None
 
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=None))
-        return
+    async def _invoke(self, server, body):
+        img = await get_img(self._param(body, "img", ""), self._param(body, "imgurl", ""))
+        return await _run_in_executor(server.detection, img)
 
-    @authenticated
-    async def post(self):
-        self.evil(+1)
-        server = await _run_in_executor(get_ddddocr_server)
-        if not server:
-            raise HTTPError(406)
-        rtv = {}
-        try:
-            if self.request.headers.get("Content-Type", "").startswith(
-                "application/json"
-            ):
-                body_dict = json.loads(self.request.body)
-                imgtarget = body_dict.get("imgtarget", "")
-                imgbg = body_dict.get("imgbg", "")
-                simple_target = bool(
-                    strtobool(body_dict.get("simple_target", "False"))
-                )
-                comparison = bool(strtobool(body_dict.get("comparison", "False")))
-            else:
-                imgtarget = self.get_argument("imgtarget", "")
-                imgbg = self.get_argument("imgbg", "")
-                simple_target = bool(
-                    strtobool(self.get_argument("simple_target", "False"))
-                )
-                comparison = bool(
-                    strtobool(self.get_argument("comparison", "False"))
-                )
 
-            imgtarget = await get_img(imgtarget, "")
-            imgbg = await get_img(imgbg, "")
-            rtv["Result"] = await _run_in_executor(
-                server.slide_match,
-                imgtarget,
-                imgbg,
-                comparison=comparison,
-                simple_target=simple_target,
-            )
-            rtv["状态"] = "OK"
-        except HTTPError:
-            raise
-        except Exception as e:
-            rtv["状态"] = str(e)
+class DdddSlideHandler(_BaseDdddHandler):
+    _indent = None
 
-        self.set_header("Content-Type", "application/json; charset=UTF-8")
-        self.write(json.dumps(rtv, ensure_ascii=False, indent=None))
-        return
+    async def _invoke(self, server, body):
+        imgtarget = await get_img(self._param(body, "imgtarget", ""), "")
+        imgbg = await get_img(self._param(body, "imgbg", ""), "")
+        return await _run_in_executor(
+            server.slide_match,
+            imgtarget,
+            imgbg,
+            comparison=bool(strtobool(self._param(body, "comparison", "False"))),
+            simple_target=bool(strtobool(self._param(body, "simple_target", "False"))),
+        )
 
 
 handlers = [

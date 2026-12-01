@@ -3,10 +3,8 @@
 > 本教程介绍如何使用 [s-silt/qd](https://github.com/s-silt/qd) 部署 QD 框架，包括 AI 签到工作台、在线浏览器和定时任务。
 >
 > 拿到 fork 镜像有两种方式：
-> - **方式 A（推荐，免构建）**：直接用 CI 自动发布的预构建镜像 [`ghcr.io/s-silt/qd:latest`](https://github.com/s-silt/qd/pkgs/container/qd)。每次推送到 `master` 都会自动重新构建发布，含 fork 全部修改、Playwright + Chromium、OCR（amd64 / arm64）。
-> - **方式 B（本地构建）**：用 `docker-compose.local.yml` 基于本地源码构建。主 `Dockerfile` 通过 `COPY` 打包当前目录源码，**会包含你的本地改动**。
->
-> 注意：`Dockerfile.lite` / `Dockerfile.ja3` 会从 `gitee.com:qd-today/qd` 拉取**上游**代码、**不含 fork 修改**，请勿用它们部署本 fork。
+> - **方式 A（推荐，免构建）**：直接用 CI 自动发布的预构建镜像 [`ghcr.io/s-silt/qd:latest`](https://github.com/s-silt/qd/pkgs/container/qd)。每次推送到 `main` 都会自动构建并推送包含本 fork 全部改动与 Playwright Chromium 支持的两阶段精简镜像（Python 3.12-slim）。
+> - **方式 B（本地构建）**：用 `docker-compose.local.yml` 基于本地源码构建。主 `Dockerfile` 通过 `COPY` 打包当前目录源码，**会包含你的本地改动**；存量升级务必保留原 `AES_KEY` 与 `COOKIE_SECRET`。
 
 ## 目录
 
@@ -91,7 +89,7 @@ docker compose -f docker-compose.local.yml up -d --build
 
 首次构建大约 1-3 分钟（视网络），看到 `qd Started` 表示成功。
 
-**💡 免本地构建（方式 A，推荐）**：fork 已配置 CI，每次推送 `master` 会在 GitHub Actions 上自动构建并发布镜像到 `ghcr.io/s-silt/qd:latest`（amd64 / arm64）。把 `docker-compose.local.yml` 里 qd 服务的 `build:` 段替换为 `image:`，即可跳过本地构建：
+**💡 免本地构建（方式 A，推荐）**：fork 已配置 CI，每次推送 `main` 会在 GitHub Actions 上自动构建并发布镜像到 `ghcr.io/s-silt/qd:latest`。把 `docker-compose.local.yml` 里 qd 服务的 `build:` 段替换为 `image:`，即可跳过本地构建：
 
 ```yaml
 services:
@@ -136,8 +134,8 @@ docker compose -f docker-compose.local.yml logs -f qd
 # 1. 拉取代码
 git clone https://github.com/s-silt/qd.git && cd qd
 
-# 2. 构建镜像
-docker build -f Dockerfile.local -t s-silt/qd:local .
+# 2. 构建镜像（若启用在线浏览器录制，加 --build-arg INSTALL_PLAYWRIGHT=1）
+docker build -f Dockerfile --build-arg INSTALL_PLAYWRIGHT=1 -t s-silt/qd:local .
 
 # 3. 启动 redis
 docker run -d --name redis --restart unless-stopped \
@@ -329,11 +327,7 @@ environment:
 [安全] AES_KEY 未设置, 当前为默认值 'binux'。
 ```
 
-只是 WARNING，**不会阻止启动，老任务也会继续运行**。处理建议：
-
-- **想保留所有老数据 → 别动 `AES_KEY`**：旧库里的 cookie / token / env 是用旧 key 加密的，换 key 后会**无法解密**。
-- **想升级密钥** → 先用仓库根目录的 `backup.py` 把数据明文备份出来，再换 key 启动，最后重新导入。
-- **`COOKIE_SECRET`** 可以随意更换，代价仅是所有用户被强制重新登录一次。
+遇到上述告警时，先对照升级前的运行环境、Compose 配置以及挂载的 `config/` 目录，确认实例加载了原有密钥，再继续验收。保留原 `AES_KEY` 才能解密历史任务，保留原 `COOKIE_SECRET` 才能让现有登录会话继续有效。
 
 ### 更新代码（拉取 fork 最新提交并重新构建）
 
@@ -360,7 +354,7 @@ tar -czf qd-backup-$(date +%F).tar.gz config redis/data
 docker exec qd-mysql mysqldump -u qd -p qd | gzip > qd-mysql-$(date +%F).sql.gz
 ```
 
-QD 自带的 `backup.py` 也可以做更细粒度备份，详见仓库 README。
+> 建议直接打包 `./config` 与 `./redis/data` 做全量快照备份。
 
 ### 与上游同步
 
@@ -369,9 +363,9 @@ QD 自带的 `backup.py` 也可以做更细粒度备份，详见仓库 README。
 ```bash
 git remote add upstream https://github.com/qd-today/qd.git
 git fetch upstream
-git merge upstream/master
+git merge upstream/main
 # 解决冲突后
-git push origin master
+git push origin main
 ```
 
 ---
@@ -380,24 +374,10 @@ git push origin master
 
 ### Q1：构建时卡在 `pip install` 或下载非常慢
 
-构建时网络受限。选其一：
+`Dockerfile` 中 `requirements.txt` 已配置国内源加速；若宿主机网络受限：
 
-1. 在 Dockerfile.local 里给 pip 加国内镜像：
-   ```dockerfile
-   RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ \
-       -r requirements.txt --break-system-packages 2>/dev/null || true
-   ```
-2. 或者直接复用上游已编译镜像：把 `image: s-silt/qd:local` 改成 `image: qdtoday/qd:latest`，再用 volume 挂载本地代码：
-   ```yaml
-   services:
-     qd:
-       image: qdtoday/qd:latest
-       # 删掉 build: 段
-       volumes:
-         - .:/usr/src/app
-         - ./config:/usr/src/app/config
-   ```
-   注意这样新增的 Python 包不会自动安装，但本 fork 没有引入新依赖（`aiohttp` 上游镜像已自带），所以是安全的。
+1. 直接使用 GitHub Actions 构建发布的 `ghcr.io/s-silt/qd:latest` 免构建镜像；
+2. 或在 `Dockerfile` 的 `pip install` 步骤手动追加 `-i https://mirrors.aliyun.com/pypi/simple/`。
 
 ### Q2：浏览器打不开，端口冲突
 
@@ -420,17 +400,11 @@ docker compose -f docker-compose.local.yml up -d --build
 
 ### Q5：升级 Docker 镜像后老数据还在吗
 
-在。所有用户数据都在宿主机的 `./config`（SQLite + 上传文件）和 `./mysql/data` / `./redis/data` 中，删容器重建不影响数据。
+在。所有用户数据都在宿主机的 `./config`（SQLite + 上传文件）和 `./mysql/data` / `./redis/data` 中，删容器重建不影响数据，但**必须保留原有的 `AES_KEY` 和 `COOKIE_SECRET`**。
 
-### Q6：怎么用更轻量的精简镜像
+### Q6：怎么进一步减小镜像体积
 
-把 `Dockerfile.local` 第一行改成：
-
-```dockerfile
-FROM qdtoday/qd:lite-latest
-```
-
-精简版去掉了 ddddocr / opencv 等依赖，镜像体积小一半，但不能用 OCR 验证码识别功能。
+主 `Dockerfile` 已切换为 Python 3.12 两阶段精简构建，并且 `ddddocr` / Playwright / `Faker` / `Redis` 均已改造成按需懒加载；若不需要内置浏览器在线录制，构建时保持默认 `--build-arg INSTALL_PLAYWRIGHT=0` 即可跳过 Chromium 体积。
 
 ### Q7：在线录制报错 / Chromium 崩溃
 

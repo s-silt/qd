@@ -1,5 +1,6 @@
 """Remove credential values before building a model prompt from an imported HAR."""
 
+import functools
 import re
 from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit, urlunsplit
 
@@ -28,11 +29,24 @@ def placeholder(name):
     return "{{" + safe_name + "}}"
 
 
+_PLACEHOLDER_SPAN = re.compile(r"(\{\{[A-Za-z_][A-Za-z0-9_]*\}\})")
+
+
+@functools.lru_cache(maxsize=256)
+def _known_pattern(items: frozenset):
+    non_empty = [r for r in sorted(items, key=len, reverse=True) if r]
+    if not non_empty:
+        return None
+    return re.compile("|".join(re.escape(r) for r in non_empty))
+
+
 def redact_text(text, known=()):
+    if not text:
+        return text
+    known_re = _known_pattern(frozenset(known)) if known else None
+
     def without_raw_values(value):
-        for raw in known:
-            value = value.replace(raw, "[REDACTED]")
-        return value
+        return known_re.sub("[REDACTED]", value) if known_re is not None else value
 
     def replace_pair(match):
         val = match["value"]
@@ -46,12 +60,28 @@ def redact_text(text, known=()):
             mark = val[0] + mark + val[0]
         return match["prefix"] + mark
 
-    text = VALUE_PAIR.sub(replace_pair, text)
-    text = HTML_INPUT.sub(
-        lambda match: "<input [REDACTED]>" if PRIVATE_INPUT.search(match[0]) else match[0], text
-    )
-    text = AUTH_VALUE.sub(lambda m: m[0].split()[0] + " {{token}}", text)
-    return without_raw_values(OPAQUE_VALUE.sub("[REDACTED]", PERSONAL_VALUE.sub("[REDACTED]", text)))
+    def scrub_segment(seg: str) -> str:
+        if len(seg) >= 11 or "@" in seg or "sk-" in seg:
+            seg = PERSONAL_VALUE.sub("[REDACTED]", seg)
+        if len(seg) >= 40:
+            seg = OPAQUE_VALUE.sub("[REDACTED]", seg)
+        return without_raw_values(seg)
+
+    if "=" in text or ":" in text:
+        text = VALUE_PAIR.sub(replace_pair, text)
+    if "<input" in text or "<INPUT" in text or "<in" in text.lower() and "<input" in text.lower():
+        text = HTML_INPUT.sub(
+            lambda match: "<input [REDACTED]>" if PRIVATE_INPUT.search(match[0]) else match[0], text
+        )
+    if " " in text and ("bearer" in text.lower() or "basic" in text.lower() or "digest" in text.lower()):
+        text = AUTH_VALUE.sub(lambda m: m[0].split()[0] + " {{token}}", text)
+    if "{{" not in text:
+        return scrub_segment(text)
+    parts = _PLACEHOLDER_SPAN.split(text)
+    for idx in range(0, len(parts), 2):
+        if parts[idx]:
+            parts[idx] = scrub_segment(parts[idx])
+    return "".join(parts)
 
 
 def redact_url(url, known):
@@ -59,13 +89,14 @@ def redact_url(url, known):
         parts = urlsplit(url)
     except ValueError:
         return ""
+    known_fs = frozenset(known) if known else frozenset()
     query = []
     for item in parts.query.split("&") if parts.query else ():
         key, separator, value = item.partition("=")
-        name = unquote_plus(key)
-        clean_name = redact_text(name, known)
-        decoded = unquote_plus(value)
-        clean_value = placeholder(name) if sensitive(name) else redact_text(decoded, known)
+        name = key if ("+" not in key and "%" not in key) else unquote_plus(key)
+        clean_name = name if (name.isidentifier() and len(name) < 20 and not any(k in name for k in known_fs)) else redact_text(name, known_fs)
+        decoded = value if ("+" not in value and "%" not in value) else unquote_plus(value)
+        clean_value = placeholder(name) if sensitive(name) else redact_text(decoded, known_fs)
         query.append(
             (key if clean_name == name else clean_name)
             + separator
@@ -73,8 +104,13 @@ def redact_url(url, known):
         )
 
     def safe_segment(segment):
+        if not segment or (
+            "%" not in segment and "@" not in segment and ":" not in segment and "=" not in segment
+            and len(segment) < 40 and not any(k in segment for k in known_fs)
+        ):
+            return segment
         decoded = unquote(segment)
-        clean = redact_text(decoded, known)
+        clean = redact_text(decoded, known_fs)
         return segment if decoded == clean else clean
 
     path = "/".join(safe_segment(segment) for segment in parts.path.split("/"))
@@ -116,7 +152,7 @@ def known_credentials(entries):
         for item in data.get("params", []) or []:
             if sensitive(item.get("name")):
                 add(item.get("value"))
-        for match in VALUE_PAIR.finditer((data.get("text") or "")[:8192]):
+        for match in VALUE_PAIR.finditer(data.get("text") or ""):
             name = match["name"].lower()
             value = match["value"].strip("\"'")
             if name != "code" or not value.isdigit() or len(value) >= 4:

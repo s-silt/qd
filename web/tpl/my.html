@@ -1,524 +1,365 @@
 {% extends "base.html" %}
 
-{% block title %}QD 首页{% endblock %}
-
-{% block head %}
-{{ super() }}
-<link href="{{ static_url('css/my.css') }}" rel="stylesheet" type="text/css">
-{% endblock %}
+{% block title %}QD 控制台{% endblock %}
 
 {% block body %}
 {{ utils.header(current_user) }}
-<script src="{{ static_url('components/misc.js') }}"></script>
-<section class="task", id="task section">
-  <div class="container">
-    <h2>
-      我的任务
-      <a href="/task/new" class="btn btn-default modal_load">新建任务</a>
-      <a href="/ai-workbench/" class="btn btn-primary"><i class="fa fa-comment" aria-hidden="true"></i> AI 编写签到模板</a>
-      {% if adminflg %}
-      <button type="button" class="btn btn-default modal_load" data-load-method="GET" href="/user/{{ userid }}/manage" title="管理用户">管理用户
-      </button>
-      <button type="button" class="btn btn-default modal_load" data-load-method="GET" href="/site/{{ userid }}/manage" title="管理网站">管理网站
-      </button>
+
+{% set bstats = namespace(total=0, active=0, disabled=0, verify=0, succ=0, fail=0, browser_tpl=0) %}
+{% for t in tasks %}
+  {% set bstats.total = bstats.total + 1 %}
+  {% set bstats.succ = bstats.succ + (t.success_count or 0) %}
+  {% set bstats.fail = bstats.fail + (t.failed_count or 0) %}
+  {% if t.browser_state == browser_verify %}
+    {% set bstats.verify = bstats.verify + 1 %}
+  {% elif t.disabled %}
+    {% set bstats.disabled = bstats.disabled + 1 %}
+  {% else %}
+    {% set bstats.active = bstats.active + 1 %}
+  {% endif %}
+{% endfor %}
+{% for tp in tpls %}
+  {% if tp.browser %}{% set bstats.browser_tpl = bstats.browser_tpl + 1 %}{% endif %}
+{% endfor %}
+{% set total_runs = bstats.succ + bstats.fail %}
+{% set success_rate = ((bstats.succ * 100) / total_runs) | round(1) if total_runs > 0 else 100.0 %}
+
+<main class="qd-container py-6 space-y-6">
+  <!-- Bento Overview Metrics -->
+  <section aria-label="系统概览" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="qd-card p-4">
+      <div class="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+        <span>任务总数 · 今日成功率</span>
+        <span class="qd-badge qd-badge-success">{{ success_rate }}%</span>
+      </div>
+      <div class="mt-2 flex items-baseline gap-2">
+        <span class="text-2xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-slate-100">{{ bstats.total }}</span>
+        <span class="text-xs text-slate-500 dark:text-slate-400">累计成功 {{ bstats.succ }} / 失败 {{ bstats.fail }}</span>
+      </div>
+      <div class="mt-3">
+        <progress class="qd-rate-progress w-full h-1.5 rounded-full overflow-hidden" value="{{ success_rate }}" max="100" aria-label="今日成功率">{{ success_rate }}%</progress>
+      </div>
+    </div>
+
+    <div class="qd-card p-4">
+      <div class="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+        <span>待执行调度队列</span>
+        <span class="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-semibold">
+          <span class="qd-pulse-dot bg-emerald-500"></span> 运行中
+        </span>
+      </div>
+      <div class="mt-2 flex items-baseline gap-2">
+        <span class="text-2xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-slate-100">{{ bstats.active }}</span>
+        <span class="text-xs text-slate-500 dark:text-slate-400">已禁用 {{ bstats.disabled }} 项</span>
+      </div>
+      <p class="mt-2.5 text-xs text-slate-500 dark:text-slate-400">内存时间轮与 SQLite WAL 批量提交已就绪</p>
+    </div>
+
+    <div class="qd-card p-4">
+      <div class="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+        <span>异常 / 待重新验证</span>
+        {% if bstats.verify > 0 %}
+        <span class="qd-badge qd-badge-warning">需关注</span>
+        {% else %}
+        <span class="qd-badge qd-badge-neutral">正常</span>
+        {% endif %}
+      </div>
+      <div class="mt-2 flex items-baseline gap-2">
+        <span class="text-2xl font-bold tracking-tight tabular-nums {{ 'text-amber-600 dark:text-amber-400' if bstats.verify > 0 else 'text-slate-900 dark:text-slate-100' }}">{{ bstats.verify }}</span>
+        <span class="text-xs text-slate-500 dark:text-slate-400">项浏览器验证暂停 · 失败计数 {{ bstats.fail }}</span>
+      </div>
+      <p class="mt-2.5 text-xs text-slate-500 dark:text-slate-400">点击操作区「重新验证」可一键跳转工作台恢复</p>
+    </div>
+
+    <div class="qd-card p-4">
+      <div class="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+        <span>模板资产与工具链</span>
+        <span class="qd-badge qd-badge-accent">{{ tpls | length }} 模板</span>
+      </div>
+      <div class="mt-2 flex items-baseline gap-2">
+        <span class="text-2xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-slate-100">{{ tpls | length }}</span>
+        <span class="text-xs text-slate-500 dark:text-slate-400">HAR {{ (tpls | length) - bstats.browser_tpl }} · 浏览器 {{ bstats.browser_tpl }}</span>
+      </div>
+      <div class="mt-2.5 flex flex-wrap gap-2 text-xs">
+        <a href="/har/edit" class="font-medium text-teal-700 dark:text-sky-400 hover:underline">HAR Studio →</a>
+        <a href="/app-studio/" class="font-medium text-indigo-600 dark:text-indigo-400 hover:underline">App Studio →</a>
+        <a href="/ai-workbench/" class="font-medium text-teal-700 dark:text-sky-400 hover:underline">AI 工作台 →</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Primary Task Table Panel -->
+  <section id="task" class="qd-card overflow-hidden">
+    <div class="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">我的任务</h2>
+          <span class="qd-badge qd-badge-neutral hidden" data-selected-count>0</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <a href="/task/new" class="qd-btn qd-btn-primary text-xs modal_load" title="新建任务">+ 新建任务</a>
+          <a href="/ai-workbench/" class="qd-btn qd-btn-secondary text-xs">AI 编写签到模板</a>
+          {% if adminflg %}
+          <button type="button" class="qd-btn qd-btn-secondary text-xs modal_load" data-load-method="GET" href="/user/{{ userid }}/manage" title="管理用户">管理用户</button>
+          <button type="button" class="qd-btn qd-btn-secondary text-xs modal_load" data-load-method="GET" href="/site/{{ userid }}/manage" title="管理网站">管理网站</button>
+          {% endif %}
+          <button type="button" class="qd-btn qd-btn-ghost text-xs modal_load" data-load-method="GET" href="/user/{{ userid }}/database" title="备份数据库">数据库</button>
+          <button type="button" class="qd-btn qd-btn-ghost text-xs modal_load" data-load-method="GET" href="/util/toolbox/{{ userid }}" title="工具箱">工具箱</button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <!-- Group Filter Pills -->
+        <div class="flex flex-wrap items-center gap-1.5" data-pill-bar>
+          <button type="button" class="qd-pill" data-group-pill="all" data-pill-scope="task" aria-pressed="true">全部</button>
+          {% for group in taskgroups | sort(reverse=True) %}
+          <button type="button" class="qd-pill" data-group-pill="{{ group }}" data-pill-scope="task" aria-pressed="false">{{ group }}</button>
+          {% endfor %}
+        </div>
+
+        <!-- Search + Multi Batch Actions -->
+        <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div class="relative flex-1 sm:w-56">
+            <input id="search-input" type="search" class="qd-input text-xs pr-12" placeholder="搜索任务、模板或备注…" autocomplete="off" spellcheck="false">
+            <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-700 dark:hover:text-slate-200" data-search-clear>清空</button>
+          </div>
+          <div class="inline-flex flex-wrap items-center gap-1">
+            <button type="button" class="qd-btn qd-btn-ghost text-xs modal_load" data-load-method="GET" href="/task/{{ userid }}/multi?op=disable" title="禁用多个任务">禁用</button>
+            <button type="button" class="qd-btn qd-btn-ghost text-xs modal_load" data-load-method="GET" href="/task/{{ userid }}/multi?op=enable" title="启用多个任务">启用</button>
+            <button type="button" class="qd-btn qd-btn-ghost text-xs modal_load" data-load-method="GET" href="/task/{{ userid }}/multi?op=settime" title="定时多个任务">定时</button>
+            <button type="button" class="qd-btn qd-btn-ghost text-xs modal_load" data-load-method="GET" href="/task/{{ userid }}/multi?op=setgroup" title="分组多个任务">分组</button>
+            <button type="button" class="qd-btn qd-btn-danger-ghost text-xs modal_load" data-load-method="GET" href="/task/{{ userid }}/multi?op=delete" title="删除多个任务">删除</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table id="task_list" class="qd-table">
+        <thead>
+          <tr>
+            <th data-sort-col class="cursor-pointer select-none">任务名称</th>
+            <th data-sort-col class="text-center cursor-pointer select-none">成 / 败</th>
+            <th data-sort-col class="cursor-pointer select-none hidden md:table-cell">上次成功</th>
+            <th data-sort-col class="text-center cursor-pointer select-none">状态</th>
+            <th data-sort-col class="cursor-pointer select-none hidden lg:table-cell">下次运行</th>
+            <th class="text-right">操作</th>
+          </tr>
+        </thead>
+        {% for group in taskgroups | sort(reverse=True) %}
+        <tbody data-group-body="{{ group }}" data-collapse-key="qd-hidden-task-groups">
+          <tr class="qd-group-header-row bg-slate-50/80 dark:bg-slate-900/50">
+            <th colspan="6" class="px-4 py-2 text-left text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <div class="flex items-center justify-between gap-2">
+                <label class="inline-flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" class="qd-checkbox" data-group-select="{{ group }}" title="全选/反选">
+                  <span>{{ group }} 分组</span>
+                </label>
+                <button type="button" class="qd-btn qd-btn-ghost py-0.5 px-2 text-xs" data-group-toggle="{{ group }}" data-collapse-key="qd-hidden-task-groups" aria-expanded="true">折叠</button>
+              </div>
+            </th>
+          </tr>
+          {% for task in tasks | sort(reverse=True, attribute="ctime") %}
+          {% if group == task._groups %}
+          <tr data-filter-row data-task-row="{{ task.id }}" data-task-name="{{ task.tpl.sitename if task.tpl else '[已删除]' }}" data-task-group="{{ task._groups }}" class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors {{ 'opacity-85' if task.disabled }}">
+            <td>
+              <div class="flex items-center gap-2 min-w-0">
+                <input type="checkbox" class="qd-checkbox" name="{{ task.id }}" data-task-select="{{ task.id }}" data-group-item="{{ group }}">
+                <button type="button" class="qd-pin-btn" data-pin-task="{{ task.id }}" aria-pressed="false" title="置顶任务">☆</button>
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    {% if task.disabled %}
+                    <span class="qd-badge qd-badge-warning" data-task-disabled-badge>禁用</span>
+                    {% else %}
+                    <span class="qd-badge qd-badge-warning hidden" data-task-disabled-badge>禁用</span>
+                    {% endif %}
+                    {{ utils.tplname(task.tpl) if task.tpl else "[已删除]" }}
+                    <button type="button" class="qd-inline-note text-xs px-1.5 py-0.5 truncate max-w-[12rem]" data-quick-note="{{ task.id }}" data-note-val="{{ task.note or '' }}" title="{{ task.note or '点击添加备注' }}">{{ (task.note | truncate(18, killwords=True, leeway=0)) if task.note else '+ 备注' }}</button>
+                    {% if task.note %}
+                    <button type="button" class="qd-copy-chip text-[11px]" data-copy-text="{{ task.note }}" title="复制完整备注">复制</button>
+                    {% endif %}
+                  </div>
+                </div>
+              </div>
+            </td>
+            <td class="text-center tabular-nums text-xs whitespace-nowrap" data-sort-val="{{ task.success_count }}">
+              <a class="text-emerald-600 dark:text-emerald-400 font-semibold hover:underline" data-method="POST" href="/task/{{ task.id }}/log/del/Success" data-confirm="是否要删除任务执行成功日志?" title="点击清空成功计次">{{ task.success_count }}</a>
+              <span class="text-slate-300 dark:text-slate-600 mx-1">/</span>
+              <a class="text-rose-600 dark:text-rose-400 font-semibold hover:underline" data-method="POST" href="/task/{{ task.id }}/log/del/Fail" data-confirm="是否要删除任务执行失败日志?" title="点击清空失败计次">{{ task.failed_count }}</a>
+            </td>
+            <td class="text-xs text-slate-500 dark:text-slate-400 hidden md:table-cell tabular-nums" data-sort-val="{{ task.last_success or 0 }}">
+              {{ format_date(task.last_success) if task.last_success else '从未' }}
+            </td>
+            <td class="text-center text-xs">
+              {% set st = my_status(task) %}
+              <button type="button"
+                class="qd-pill-toggle {{ 'qd-badge-warning' if task.browser_state == browser_verify else ('qd-badge-danger' if '失败' in st else ('qd-badge-success' if '正常' in st or '成功' in st else 'qd-badge-neutral')) }}"
+                data-optimistic-toggle="{{ task.id }}"
+                data-verify-locked="{{ '1' if task.browser_state == browser_verify else '0' }}"
+                data-orig-status="{{ st }}"
+                aria-pressed="{{ 'false' if task.disabled else 'true' }}"
+                title="点击即时切换启用/停用">
+                {% if task.browser_state == browser_verify or '正常' in st or '成功' in st %}<span class="qd-pulse-dot {{ 'bg-amber-500' if task.browser_state == browser_verify else 'bg-emerald-500' }}"></span>{% endif %}
+                <span data-status-text>{{ st }}</span>
+              </button>
+            </td>
+            <td class="text-xs text-slate-500 dark:text-slate-400 hidden lg:table-cell tabular-nums" data-sort-val="{{ task.next or 0 }}">
+              {{ format_date(task.next) if task.next else '从未' }}
+            </td>
+            <td class="text-right">
+              <div class="inline-flex items-center justify-end gap-1 whitespace-nowrap">
+                {% if task.tpl %}
+                <button type="button" class="qd-btn qd-btn-ghost text-xs modal_load" href="/task/{{ task.id }}/edit" title="修改任务信息">修改</button>
+                {% else %}
+                <a class="qd-btn qd-btn-danger-ghost text-xs" data-method="POST" href="/task/{{ task.id }}/del" data-confirm="是否要删除任务?">删除</a>
+                {% endif %}
+                {% if task.browser_state == browser_verify %}
+                <a class="qd-btn qd-btn-warning text-xs" href="/ai-workbench/?task={{ task.id }}">重新验证</a>
+                {% elif task.tpl %}
+                <button type="button" class="qd-btn qd-btn-soft text-xs qd-run-btn" data-run-task="/task/{{ task.id }}/run" title="立即执行该任务">执行</button>
+                {% endif %}
+                {% if task.tpl %}
+                <a class="qd-btn qd-btn-ghost text-xs" href="/tpl/{{ task.tplid }}/edit{% if not task.browser_state %}?taskid={{ task.id }}{% endif %}" target="_blank" title="查看模板">模板</a>
+                {% endif %}
+                <button type="button" class="qd-btn qd-btn-ghost text-xs" data-optimistic-push="{{ task.id }}" aria-pressed="{{ 'true' if (task.pushsw_obj or {}).get('pushen', True) else 'false' }}" title="切换推送开关">{{ '🔔' if (task.pushsw_obj or {}).get('pushen', True) else '🔕' }}</button>
+                <button type="button" class="qd-btn qd-btn-ghost text-xs modal_load" data-load-method="GET" href="/task/{{ task.id }}/settime" title="修改执行时间">定时</button>
+                <a class="qd-btn qd-btn-ghost text-xs modal_load" data-load-method="GET" href="/task/{{ task.id }}/log" title="查看执行日志">日志</a>
+                <button type="button" class="qd-btn qd-btn-ghost text-xs modal_load" data-load-method="GET" href="/task/{{ task.id }}/group" title="将任务分组">分组</button>
+                {% if task.browser_state and task.tpl %}
+                <a class="qd-btn qd-btn-danger-ghost text-xs" data-method="POST" href="/task/{{ task.id }}/del" data-confirm="是否要删除任务?">删除</a>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endif %}
+          {% endfor %}
+        </tbody>
+        {% endfor %}
+      </table>
+      {% if tasks | length == 0 %}
+      <div class="qd-empty-state" id="qd-tasks-empty">
+        <svg class="w-10 h-10 text-slate-400 mx-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 10h8M8 14h5"/></svg>
+        <p class="mt-2 text-sm font-semibold text-slate-700 dark:text-slate-200">还没有定时签到任务</p>
+        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">可从下方模板新建任务，或打开 HAR Studio / App Studio 录制抓包自动造模</p>
+        <div class="mt-3 flex flex-wrap justify-center gap-2">
+          <a href="/task/new" class="qd-btn qd-btn-primary text-xs modal_load">+ 创建首个任务</a>
+          <a href="/app-studio/" class="qd-btn qd-btn-secondary text-xs">打开 App Studio</a>
+        </div>
+      </div>
       {% endif %}
-      <button type="button" class="btn btn-default modal_load" data-load-method="GET" href="/user/{{ userid }}/database" title="备份数据库">数据库
-      </button>
-      <button type="button" class="btn btn-default modal_load" data-load-method="GET" href="/util/toolbox/{{ userid }}" title="工具箱">工具箱
-      </button>
-    </h2>
-    <div class="text-left" style="float:left;margin-right:5px;margin-bottom: 5px;">
-      <span class="btn-group">
-        <button type="button" class="btn btn-default modal_load" data-load-method="GET"
-          href="/task/{{ userid }}/multi?op=disable" title="禁用多个任务">禁用
-        </button>
-        <button type="button" class="btn btn-default modal_load" data-load-method="GET"
-          href="/task/{{ userid }}/multi?op=enable" title="启用多个任务">启用
-        </button>
-        <button type="button" class="btn btn-default modal_load" data-load-method="GET"
-          href="/task/{{ userid }}/multi?op=delete" title="启用多个任务">删除
-        </button>
-        <button type="button" class="btn btn-default modal_load" data-load-method="GET"
-          href="/task/{{ userid }}/multi?op=settime" title="定时多个任务">定时
-        </button>
-        <button type="button" class="btn btn-default modal_load" data-load-method="GET"
-          href="/task/{{ userid }}/multi?op=setgroup" title="分组多个任务">分组
-        </button>
-      </span>
+      <div class="qd-empty-state" id="qd-search-empty" hidden>
+        <svg class="w-9 h-9 text-slate-400 mx-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8 11h6"/></svg>
+        <p class="mt-2 text-sm font-semibold text-slate-700 dark:text-slate-200">没有匹配筛选条件的结果</p>
+        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">尝试更换关键词，或点击清空按钮恢复完整列表</p>
+        <button type="button" class="mt-3 qd-btn qd-btn-secondary text-xs" data-search-clear>清空搜索词</button>
+      </div>
     </div>
-    <div class="input-group margin-bottom-sm col-">
-      <span class="input-group-addon"><i class="fa fa-search" aria-hidden="true"></i></span>
-      <input id="search-input" class="search form-control input" placeholder="搜索" autocomplete="off" spellcheck="false" autocorrect="off" tabindex="1" data-column="all">
-      <span class="input-group-addon btn btn-default"><span type="span" class="fa fa-times-circle reset" aria-hidden="true"> 清空</span></span>
+    <div class="px-4 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+      <span>提示：点击任务状态可秒切开关，悬停详情自动预取，按 <kbd class="qd-kbd">⌘K</kbd> 唤起命令面板</span>
+      <a href="/tpls/public" class="qd-btn qd-btn-ghost text-xs">浏览所有公开模板 →</a>
     </div>
-    <table id="task_list" class="table table-hover tablesorter">
-      <thead>
-        <tr>
-          <th title="任务名称">任务名称</th>
-          <th style="text-align:center" title="定时执行成功/失败次数">成/败</th>
-          <th title="上次运行成功时间">上次成功</th>
-          <th style="text-align:center" title="运行状态" nowrap="nowrap" >状态</th>
-          <th title="预计下次运行时间">下次运行</th>
-          <th style="text-align:center" title="操作区">操作</th>
-        </tr>
-      </thead>
-      {% for group in taskgroups | sort(reverse=True) %}
-      <tbody name="{{group}} tbody">
+  </section>
 
-        <tr>
-          <th colspan="6" title="{{group}} taskgroup"  style="background-color:rgb(215,237,251);text-align: center;">
-            <input type="checkbox"  title="全选/反选" name="{{group}} checkbox" style="float:left" onclick="allTaskgroupChecked(this)">
-            <text>{{group}} 分组</text>
-            <button style="float:right;padding: 1px 6px;"  title="隐藏/显示" name="{{group}} taskgroup" onclick="taskGroup.toggle(this)" class="dropup">
-              <span class="caret"></span>
-            </button>
-          </th>
-        </tr>
-
-        {% for task in tasks | sort(reverse=True, attribute="ctime") %}
-        {% if group == task._groups %}
-        <tr class="{{group}} taskgroup">
-          <td>
-            <input type="checkbox"  name="{{task.id}}" class="{{group}} checkbox" style="display: inline; min-height: unset;" onclick="taskNode.toggle(this)">
-            {% if task.disabled %}<span title="任务处于禁用状态,使用 (立即执行) 成功运行一次,即可解除." style="color:#ff7600;border-left:5px solid #ff7600;padding-left:5px;">[禁用]</span>{% endif %}
-            {{ utils.tplname(task.tpl) if task.tpl else "[已删除]" }}
-
-            {% if task.note %}
-            -
-              <code>
-              {% if task.note | length > 15 %}
-              <span data-toggle="popover" data-content="{{ task.note }}">{{ task.note | truncate(15, killwords=True, leeway=0) }}</span>
-              {% else %} {{ task.note }} {% endif %}
-              </code>
-              {% endif %}
-
-          </td>
-          <td style="text-align:center;color: #cacaca;"><a style="color:#518cb9;" data-method="POST" href="/task/{{ task.id }}/log/del/Success" data-confirm="是否要删除任务执行成功日志?" title="成功计次">{{ task.success_count }}</a> / <a style="color:#c15454;" data-method="POST" href="/task/{{ task.id }}/log/del/Fail" data-confirm="是否要删除任务执行失败日志?" title="失败计次">{{ task.failed_count }}</a></td>
-          <td><span data-toggle="popover" data-content="{{ format_date(task.last_success) if task.last_success else '从未' }}">{{ format_date(task.last_success) if task.last_success else '从未' }}</span></td>
-
-          <td style="text-align:center">{{ my_status(task) }}</td>
-          <!-- <td>{{ task.msg }}</td> -->
-
-          <td><span data-toggle="popover" data-content="{{ format_date(task.next) if task.next else '从未' }}">{{ format_date(task.next) if task.next else '从未' }}</span></td>
-
-          <td style="text-align:center">
-            <div class="btn-group btn-group-xs" role="group">
-              {% if task.tpl %}
-              <button type="button" class="btn btn-default modal_load" href="/task/{{ task.id }}/edit" title="修改任务信息">修改</button>
-              {% else %}
-              <a class="btn btn-default" data-method="POST" href="/task/{{ task.id }}/del" data-confirm="是否要删除任务?" title="删除任务">删除</a>
-              {% endif %}
-              {% if task.browser_state == browser_verify %}
-              <a class="btn btn-warning" href="/ai-workbench/?task={{ task.id }}">重新验证</a>
-              {% elif task.tpl %}
-              <button type="button" class="btn btn-default modal_load" data-load-method="POST" href="/task/{{ task.id }}/run" title="立即执行该任务">执行</button>
-              {% endif %}
-              {% if task.tpl %}
-              <a class="btn btn-default" href="/tpl/{{ task.tplid }}/edit{% if not task.browser_state %}?taskid={{ task.id }}{% endif %}" target="_blank" title="查看模板数据">模板</a>
-              {% endif %}
-              <button type="button" class="btn btn-default modal_load" data-load-method="GET" href="/task/{{ task.id }}/settime" title="修改执行时间">定时</button>
-              <a type="button" class="btn btn-default" href="/task/{{ task.id }}/log" target="_blank" title="查看执行日志">日志</a>
-              <button type="button" class="btn btn-default modal_load" data-load-method="GET" href="/task/{{ task.id }}/group" title="将任务分组">分组</button>
-              {% if task.browser_state and task.tpl %}<a class="btn btn-default" data-method="POST" href="/task/{{ task.id }}/del" data-confirm="是否要删除任务?">删除</a>{% endif %}
-            </div>
-          </td>
-
-        </tr>
-        {% endif %}
+  <!-- Templates Panel -->
+  <section id="tplsection" class="qd-card overflow-hidden">
+    <div class="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">我的模板</h2>
+        <div class="flex flex-wrap items-center gap-2">
+          <a href="/har/edit" target="_blank" class="qd-btn qd-btn-primary text-xs">+ HAR Studio 新建</a>
+          <a href="/ai-workbench/" class="qd-btn qd-btn-secondary text-xs">AI 创建模板</a>
+          <a href="/subscribe/{{ userid }}/" target="_blank" class="qd-btn qd-btn-ghost text-xs">公共模板仓库</a>
+          <a href="/pushs" class="qd-btn qd-btn-ghost text-xs">我的发布请求</a>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5" data-pill-bar>
+        <button type="button" class="qd-pill" data-group-pill="all" data-pill-scope="tpl" aria-pressed="true">全部</button>
+        {% for tplgroup in tplgroups | sort(reverse=True) %}
+        <button type="button" class="qd-pill" data-group-pill="{{ tplgroup }}" data-pill-scope="tpl" aria-pressed="false">{{ tplgroup }}</button>
         {% endfor %}
-
-      </tbody>
-      {% endfor %}
-
-    </table>
-    <div class="text-right">
-      <a href="/tpls/public" class="btn btn-default">所有公开模板</a>
+      </div>
     </div>
-  </div>
-</section>
 
-<section class="tpl" id="tplsection">
-  <div class="container">
-    <h2>
-      我的模板
-      <a href="/har/edit" class="btn btn-default btn-xs glyphicon glyphicon-plus" target="_blank"></a>
-      <a class="btn btn-default" href="/ai-workbench/">AI 创建模板</a>
-      <a class="btn btn-default" href="/subscribe/{{ userid }}/" target="_blank" title="查看公共模板">公共模板</a>
-    </h2>
-    <table id="tpl_list" class="table table-hover tablesorter">
-      <thead>
-        <tr>
-          <th title="模板名称">模板名称</th>
-          <th title="模板创建时间">创建时间</th>
-          <th title="模板最近修改时间">最近修改</th>
-          <th title="模板最近执行成功时间">最近成功</th>
-          <th style="text-align:center" title="模板操作区">操作</th>
-        </tr>
-      </thead>
-      <!-- <tbody> -->
-      {% for tplgroup in tplgroups | sort(reverse=True) %}
-      <tbody name="{{tplgroup}} tbody">
-        <tr>
-          <th colspan="5"  style="background-color:rgb(215,237,251);text-align: center;">
-            <text>{{ tplgroup }} 分组</text>
-            <button style="float:right;padding: 1px 6px;"  title="隐藏/显示" name="{{tplgroup}} tplgroup" onclick="tplGroup.toggle(this)" class="dropup">
-              <span class="caret"></span>
-            </button>
-          </th>
-        </tr>
-        {% for tpl in tpls | sort(reverse=True, attribute="mtime") %}
-        {% if tplgroup == tpl._groups %}
-        <tr class="{{ tplgroup }} tplgroup" >
-          <td>
-            {% if  tpl.updateable == 1 %}
-            <a class="btn btn-default btn-xs" href="/tpl/{{ tpl.id }}/edit?tplurl={{ tpl.tplurl | urlencode }}" target="_blank" title="更新模板">更新
-            </a>
-            {% endif %}
-            {{ utils.tplname(tpl) }}
-            {% if tpl.browser %}<span class="label label-info">浏览器签到</span>{% endif %}
-
-            {% if tpl.fork %}<span>[fork]</span>{% endif %}-<kbd>{{ tpl.siteurl }}</kbd>
-          </td>
-
-          <td><span data-toggle="popover" data-content="{{ format_date(tpl.ctime)}}">{{ format_date(tpl.ctime) }}</span></td>
-          <td><span data-toggle="popover" data-content="{{ format_date(tpl.mtime)}}">{{ format_date(tpl.mtime) }}</span></td>
-
-          <td>
-            {% if tpl.last_success %}
-            <span class="last_success" data-toggle="popover" data-content="{{ format_date(tpl.last_success)}} ">{{ format_date(tpl.last_success) }}</span>
-            {% else %}
-            从未
-            {% endif %}
-          </td>
-
-          <td style="text-align:center">
-            <div class="btn-group btn-group-xs" role="group" aria-label="...">
-              {% if tpl.browser %}
-              <a class="btn btn-default" href="/tpl/{{ tpl.id }}/edit">查看脚本</a>
-              <a class="btn btn-default" href="/ai-workbench/?template={{ tpl.id }}">试跑</a>
-              <a class="btn btn-default" data-method="POST" href="/tpl/{{ tpl.id }}/del" data-confirm="是否要删除模板?">删除</a>
-              {% elif tpl.lock %}
-              [锁定]
-              {% else %}
-              <a class="btn btn-default" href="/tpl/{{ tpl.id }}/edit" target="_blank" title="编辑模板数据">编辑</a>
-              <a class="btn btn-default " data-method="POST" href="/tpl/{{ tpl.id }}/del" data-confirm="是否要删除模板?" title="删除模板数据">删除</a>
-              {% endif %}
-              {% if not (tpl.lock and tpl._groups == browser_group) %}
-              <button type="button" class="btn btn-default modal_load" href="/task/new?tplid={{ tpl.id }}" title="通过此模板新建定时任务">新建</button>
-              {% if not tpl.browser %}
-              <button type="button" class="btn btn-default modal_load" href="/tpl/{{ tpl.id }}/push" title="发布自己创建的模板">发布</button>
-              {% endif %}
-              <button type="button" class="btn btn-default modal_load" data-load-method="GET" href="/tpl/{{ tpl.id }}/group" title="将模板分组">分组</button>
-              {% endif %}
-            </div>
-          </td>
-
-        {% endif %}
+    <div class="overflow-x-auto">
+      <table id="tpl_list" class="qd-table">
+        <thead>
+          <tr>
+            <th data-sort-col class="cursor-pointer select-none">模板名称</th>
+            <th data-sort-col class="cursor-pointer select-none hidden md:table-cell">创建时间</th>
+            <th data-sort-col class="cursor-pointer select-none hidden lg:table-cell">最近修改</th>
+            <th data-sort-col class="cursor-pointer select-none hidden sm:table-cell">最近成功</th>
+            <th class="text-right">操作</th>
+          </tr>
+        </thead>
+        {% for tplgroup in tplgroups | sort(reverse=True) %}
+        <tbody data-group-body="{{ tplgroup }}" data-collapse-key="qd-hidden-tpl-groups">
+          <tr class="qd-group-header-row bg-slate-50/80 dark:bg-slate-900/50">
+            <th colspan="5" class="px-4 py-2 text-left text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <div class="flex items-center justify-between gap-2">
+                <span>{{ tplgroup }} 分组</span>
+                <button type="button" class="qd-btn qd-btn-ghost py-0.5 px-2 text-xs" data-group-toggle="{{ tplgroup }}" data-collapse-key="qd-hidden-tpl-groups" aria-expanded="true">折叠</button>
+              </div>
+            </th>
+          </tr>
+          {% for tpl in tpls | sort(reverse=True, attribute="mtime") %}
+          {% if tplgroup == tpl._groups %}
+          <tr data-filter-row data-tpl-row="{{ tpl.id }}" data-tpl-name="{{ tpl.sitename or '未命名' }}" class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors">
+            <td>
+              <div class="flex flex-wrap items-center gap-1.5">
+                {% if tpl.updateable == 1 %}
+                <a class="qd-btn qd-btn-warning text-xs" href="/tpl/{{ tpl.id }}/edit?tplurl={{ tpl.tplurl | urlencode }}" target="_blank">更新</a>
+                {% endif %}
+                {{ utils.tplname(tpl) }}
+                {% if tpl.browser %}<span class="qd-badge qd-badge-accent">浏览器签到</span>{% endif %}
+                {% if tpl.fork %}<span class="qd-badge qd-badge-neutral">fork</span>{% endif %}
+                {% if tpl.siteurl %}
+                <code class="text-xs font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 truncate max-w-[14rem]" title="{{ tpl.siteurl }}">{{ tpl.siteurl }}</code>
+                <button type="button" class="qd-copy-chip text-[11px]" data-copy-text="{{ tpl.siteurl }}" title="复制站点地址">复制</button>
+                {% endif %}
+              </div>
+            </td>
+            <td class="text-xs text-slate-500 dark:text-slate-400 hidden md:table-cell tabular-nums">{{ format_date(tpl.ctime) }}</td>
+            <td class="text-xs text-slate-500 dark:text-slate-400 hidden lg:table-cell tabular-nums">{{ format_date(tpl.mtime) }}</td>
+            <td class="text-xs text-slate-500 dark:text-slate-400 hidden sm:table-cell tabular-nums">{{ format_date(tpl.last_success) if tpl.last_success else '从未' }}</td>
+            <td class="text-right">
+              <div class="inline-flex items-center justify-end gap-1 whitespace-nowrap">
+                {% if tpl.browser %}
+                <a class="qd-btn qd-btn-ghost text-xs" href="/tpl/{{ tpl.id }}/edit">查看脚本</a>
+                <a class="qd-btn qd-btn-soft text-xs" href="/ai-workbench/?template={{ tpl.id }}">试跑</a>
+                <a class="qd-btn qd-btn-danger-ghost text-xs" data-method="POST" href="/tpl/{{ tpl.id }}/del" data-confirm="是否要删除模板?">删除</a>
+                {% elif tpl.lock %}
+                <span class="qd-badge qd-badge-neutral">锁定</span>
+                {% else %}
+                <a class="qd-btn qd-btn-ghost text-xs" href="/tpl/{{ tpl.id }}/edit" target="_blank">编辑</a>
+                <a class="qd-btn qd-btn-danger-ghost text-xs" data-method="POST" href="/tpl/{{ tpl.id }}/del" data-confirm="是否要删除模板?">删除</a>
+                {% endif %}
+                {% if not (tpl.lock and tpl._groups == browser_group) %}
+                <button type="button" class="qd-btn qd-btn-primary text-xs modal_load" href="/task/new?tplid={{ tpl.id }}" title="通过此模板新建定时任务">新建任务</button>
+                {% if not tpl.browser %}
+                <button type="button" class="qd-btn qd-btn-ghost text-xs modal_load" href="/tpl/{{ tpl.id }}/push" title="发布模板">发布</button>
+                {% endif %}
+                <button type="button" class="qd-btn qd-btn-ghost text-xs modal_load" data-load-method="GET" href="/tpl/{{ tpl.id }}/group" title="将模板分组">分组</button>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endif %}
+          {% endfor %}
+        </tbody>
         {% endfor %}
-      </tbody>
-      {% endfor %}
-
-    </table>
-    <div class="text-right">
-      <a href="/pushs" class="btn btn-default">我的发布请求</a>
+      </table>
+      {% if tpls | length == 0 %}
+      <div class="qd-empty-state" id="qd-tpls-empty">
+        <svg class="w-10 h-10 text-slate-400 mx-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h7"/><circle cx="18" cy="16" r="3"/></svg>
+        <p class="mt-2 text-sm font-semibold text-slate-700 dark:text-slate-200">模板库暂无私人模板</p>
+        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">可导入 HAR 抓包、通过 AI 自动生成或订阅公共模板仓库</p>
+        <div class="mt-3 flex flex-wrap justify-center gap-2">
+          <a href="/har/edit" class="qd-btn qd-btn-primary text-xs">+ HAR Studio 新建</a>
+          <a href="/subscribe/{{ userid }}/" class="qd-btn qd-btn-ghost text-xs">浏览公共仓库</a>
+        </div>
+      </div>
+      {% endif %}
     </div>
-  </div>
-</section>
-
-<script>
-  $(function() {
-    $('[data-toggle=popover]').popover({
-      trigger: 'hover'
-    });
-  })
-</script>
-
-<script>
-  function checkboxOnclick(checkbox){
-    var tasknodes = document.getElementsByClassName(checkbox.name);
-    for (i = 0; i < tasknodes.length; i++) {
-      if (checkbox.checked == true){
-        $(tasknodes[i]).hide();
-      }else{
-        $(tasknodes[i]).show();
-      }
-    }
-  }
-</script>
-<script src="{{ static_url('components/mutil_op.js') }}"></script>
-
-<script>
-  /**
-   * 全选/反选
-   *
-   **/
-  function allTaskgroupChecked(checkbox){
-    var tmp = checkbox.name
-    var tasknodes = document.querySelectorAll('input[class="'+tmp+'"]');
-    if (tasknodes.length > 0){
-        for (i = 0; i < tasknodes.length; i++) {
-          if(checkbox.checked){
-            tasknodes[i].checked = true
-          }
-          else {
-            tasknodes[i].checked = false
-          }
-          taskNode.toggle(tasknodes[i], true)
-        }
-    }
-  }
-
-</script>
-
-<script>
-  const taskNode = {
-    selectedTaskNodesJSON: '{}',
-
-    get selectedTaskNodes() {
-      return this.getSelectedTaskNodes()
-    },
-
-    set selectedTaskNodes(val) {
-      this.setSelectedTaskNodes(val)
-    },
-
-    getSelectedTaskNodes: function(){
-      if(this.selectedTaskNodesJSON == '{}'){
-        if (typeof(sessionStorage.selectedtask) != "undefined"){
-          this.selectedTaskNodesJSON = sessionStorage.selectedtask
-        }
-      }
-      return JSON.parse(this.selectedTaskNodesJSON)
-    },
-
-    setSelectedTaskNodes: function(val){
-      this.selectedTaskNodesJSON = JSON.stringify(val)
-      sessionStorage.selectedtask=JSON.stringify(val)
-    },
-
-    toggle: function(taskNode, uncheck) {
-      let _selectedTaskNodes = this.selectedTaskNodes
-      _selectedTaskNodes[taskNode.name] =taskNode.checked
-      this.selectedTaskNodes = _selectedTaskNodes
-      if(!uncheck) {
-        (typeof setTaskGroupChecked == 'function') && setTaskGroupChecked(taskNode.className)
-      }
-    },
-
-
-    init: function() {
-      let _selectedTaskNodes = this.selectedTaskNodes
-      let _classNames= {}
-      for (let key in _selectedTaskNodes){
-        let tasknodes = document.getElementsByName(key);
-        if (tasknodes.length > 0){
-          tasknodes[0].checked = _selectedTaskNodes[key]
-          // 将已选中的tasknode的className 存储在_classNames中
-          if(_selectedTaskNodes[key]) {
-            _classNames[tasknodes[0].className] = true
-          }
-        }
-      }
-
-      for(let key in _classNames){
-        (typeof setTaskGroupChecked == 'function') && setTaskGroupChecked(key)
-      }
-    }
-
-  }
-
-  /**
-   *  修改全选按钮样式
-   *  在taskNode.init()之前加载
-   *
-   **/
-   function setTaskGroupChecked(className){
-    let _eles = document.getElementsByName(className)
-    let _nodeGroupChecked
-    for(let i=0; i<_eles.length; i++) {
-      if(_eles[i].nodeName.toLowerCase() == 'input' &&
-        _eles[i].getAttribute('type') == 'checkbox'
-      ){
-        _nodeGroupChecked = _eles[i]
-      }
-    }
-    if(typeof _nodeGroupChecked == 'undefined') return;
-    let _checkedNum = 0
-    const _taskNodes = document.getElementsByClassName(className)
-
-    for(key in _taskNodes) {
-      if(_taskNodes[key].checked == true) {
-        _checkedNum++
-      }
-    }
-
-    if(_checkedNum == _taskNodes.length) {
-      _nodeGroupChecked.indeterminate = false;
-      _nodeGroupChecked.checked = true;
-    }else if(_checkedNum > 0) {
-      _nodeGroupChecked.indeterminate = true;
-      _nodeGroupChecked.checked = false;
-    }else {
-      _nodeGroupChecked.indeterminate = false;
-      _nodeGroupChecked.checked = false;
-    }
-  }
-
-  // 页面加载后初始化
-  taskNode.init()
-
-</script>
-
-<script>
-  /**
-   * 创建一个用于控制group隐藏显示的对象
-   *
-   * storage_HiddenGroupsName: 存储在localStorage中的隐藏Groups变量的名
-   **/
-  function createGroupObj(storage_HiddenGroupsName) {
-    if(typeof storage_HiddenGroupsName != 'string' && storage_HiddenGroupsName.strim() != storage_HiddenGroupsName) {
-      throw new Error('参数storageHiddenGroupsName类型必须为string，且不能为空')
-    }
-
-    return {
-      hiddenGroupsJSON: '{}',
-      _localStorageName: storage_HiddenGroupsName,
-      get hiddenGroups() {
-        return this.getHiddenGroups()
-      },
-
-      set hiddenGroups(val) {
-        this.setHiddenGroups(val)
-      },
-
-      getHiddenGroups: function(){
-        if(this.hiddenGroupsJSON == '{}'){
-          if (typeof(window.localStorage[this._localStorageName]) != "undefined"){
-            this.hiddenGroupsJSON = window.localStorage[this._localStorageName];
-          }
-        }
-        return JSON.parse(this.hiddenGroupsJSON)
-      },
-
-      setHiddenGroups: function(val){
-        this.hiddenGroupsJSON = JSON.stringify(val)
-        window.localStorage[this._localStorageName]=JSON.stringify(val)
-      },
-
-      toggle: function(that){
-        let groupName = that.name
-        let _hiddenGroups = this.hiddenGroups
-        if(typeof _hiddenGroups[groupName] != 'boolean') {
-          _hiddenGroups[groupName] = false
-        }
-        _hiddenGroups[groupName] = !_hiddenGroups[groupName]
-        this.nodesDisplay(groupName, !_hiddenGroups[groupName])
-        this.hiddenGroups = _hiddenGroups
-        // 三角符号变动
-        if(that.className.includes('dropup')) {
-          that.className = that.className.replaceAll('dropup','')
-        }else {
-          that.className = that.className.replace(/^\s+|\s+$/gm, '') + ' dropup'
-        }
-      },
-
-      nodesDisplay: function(groupName, bool) {
-        // bool: true时显示，false时隐藏
-        let tasknodes = document.getElementsByClassName(groupName);
-        if (tasknodes.length > 0){
-          for (i = 0; i < tasknodes.length; i++) {
-            $(tasknodes[i]).toggle(bool);
-          }
-        }
-
-      },
-
-      init: function(){
-        let _hiddenGroups = this.hiddenGroups
-        for (let key in _hiddenGroups){
-          this.nodesDisplay(key, !_hiddenGroups[key])
-          if(_hiddenGroups[key]) {
-            // $('input[type="checkbox"][name="'+key+'"]').prop('checked', _hiddenGroups[key])
-            let _hiddenButton = document.getElementsByName(key)[0]
-            if (_hiddenButton == undefined) continue;
-            _hiddenButton.className = _hiddenButton.className.replaceAll('dropup','')
-          }
-        }
-
-      }
-    }
-  }
-  const taskGroup = createGroupObj('HiddenTaskGroups')
-  // 页面加载后初始化
-  taskGroup.init()
-</script>
-
-<script>
-  const tplGroup = createGroupObj('HiddenTplGroups')
-  tplGroup.init()
-  // const tplGroup = new taskGroup()
-
-</script>
-
-<script>
-  $(function () {
-    // Extend the themes to change any of the default class names
-    $.tablesorter.themes.bootstrap = {
-      // these classes are added to the table. To see other table classes available,
-      // look here: http://getbootstrap.com/css/#tables
-      table        : 'table table-hover',
-      caption      : 'caption',
-      // header class names
-      header       : 'bootstrap-header', // give the header a gradient background (theme.bootstrap_2.css)
-      sortNone     : '',
-      sortAsc      : '',
-      sortDesc     : '',
-      active       : '', // applied when column is sorted
-      hover        : '', // custom css required - a defined bootstrap style may not override other classes
-      // icon class names
-      icons        : '', // add "bootstrap-icon-white" to make them white; this icon class is added to the <i> in the header
-      iconSortNone : 'bootstrap-icon-unsorted', // class name added to icon when column is not sorted
-      iconSortAsc  : 'glyphicon glyphicon-chevron-up', // class name added to icon when column has ascending sort
-      iconSortDesc : 'glyphicon glyphicon-chevron-down', // class name added to icon when column has descending sort
-      filterRow    : '', // filter row class; use widgetOptions.filter_cssFilter for the input/select element
-      footerRow    : '',
-      footerCells  : '',
-      even         : '', // even row zebra striping
-      odd          : ''  // odd row zebra striping
-    };
-    $("#task_list,#tpl_list").tablesorter({
-      theme: "bootstrap",
-      // sortList:[[4,1],[2,0]],
-      headers:{
-        0:{sorter: false},
-        1:{sorter: false},
-        2:{sorter: false},
-        3:{sorter: false},
-        4:{sorter: false},
-        5:{sorter: false, parser:false},
-      },
-      headerTemplate : '{content} {icon}', // needed to add icon for jui theme
-      widgets : ['uitheme', 'filter'],
-      widgetOptions : {
-        // using the default zebra striping class name, so it actually isn't included in the theme variable above
-        // this is ONLY needed for bootstrap theming if you are using the filter widget, because rows are hidden
-        // zebra : ["even", "odd"],
-        // class names added to columns when sorted
-        // reset filters button
-        filter_reset : ".reset",
-        filter_external : '.search',
-        filter_columnFilters: false,
-        // extra css class name (string or array) added to the filter element (input or select)
-        filter_cssFilter: "form-control"
-        // set the uitheme widget to use the bootstrap theme class names
-        // this is no longer required, if theme is set
-        // ,uitheme : "bootstrap"
-      }
-    });
-  })
-</script>
-
-{% include 'LeftFuncBtn.html' %}
-{{ utils.modal_load() }}
-{{ utils.apost() }}
+  </section>
+</main>
 {% endblock %}

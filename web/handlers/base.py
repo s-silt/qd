@@ -6,7 +6,9 @@
 # Created on 2012-12-15 16:16:38
 
 
-from typing import Any, Awaitable, Mapping, MutableMapping, Union
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Awaitable, Mapping, MutableMapping, Union
 
 import jinja2
 import tornado.web
@@ -16,8 +18,11 @@ from tornado.web import HTTPError
 
 import config
 from db import DB
-from libs import fetcher, utils
+from libs import utils
 from libs.log import Log
+
+if TYPE_CHECKING:
+    from libs import fetcher
 
 logger_web_handler = Log('QD.Web.Handler').getlogger()
 

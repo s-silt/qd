@@ -1,71 +1,48 @@
 {% extends "base.html" %}
 
-{% block title %}QD 公开模板{% endblock %}
-
-{% block head %}
-{{ super() }}
-<link href="{{ static_url('css/my.css') }}" rel="stylesheet" type="text/css">
-{% endblock %}
+{% block title %}公开模板 · QD{% endblock %}
 
 {% block body %}
-{{ utils.header(current_user) }}
-
-<section>
-  <div class="container">
-    <h2>
-      公开模板
-    </h2>
-    <table class="table">
-      <thead>
-        <tr>
-          <th>网站</th>
-          <th>创建时间</th>
-          <th>最近修改时间</th>
-          <th>最近成功时间</th>
-          <th>操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for tpl in tpls %}
-        <tr>
-          <td>
-            {{ utils.tplname(tpl) }} {% if tpl.siteurl %}- {{ tpl.siteurl }}{% endif %}
-          </td>
-          <td>
-            {{ format_date(tpl.ctime) }}
-          </td>
-          <td>
-            {{ format_date(tpl.mtime) }}
-          </td>
-          <td>
-            {% if tpl.last_success %}
-            <span class="last_success">{{ format_date(tpl.last_success) }}</span>
-            {% else %}
-            从未
-            {% endif %}
-          </td>
-          <td>
-            {% if current_user.isadmin %}
-            <a data-method="POST" href="/tpl/{{ tpl.id }}/del" data-confirm="是否要删除模板?">删除</a>
-            {% endif %}
-            <a class="" href="/tpl/{{ tpl.id }}/edit" target="_blank">查看</a>
-            <a class="modal_load" href="/task/new?tplid={{ tpl.id }}">新建任务</a>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+{{ utils.header(current_user, title="公开模板") }}
+<main class="qd-container py-6">
+  <div class="qd-card overflow-hidden">
+    <div class="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+      <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">所有公开模板</h2>
+      <div class="relative w-56">
+        <input id="search-input" type="search" class="qd-input text-xs pr-12" placeholder="筛选模板…">
+        <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-400" data-search-clear>清空</button>
+      </div>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="qd-table" data-searchable-table>
+        <thead>
+          <tr>
+            <th data-sort-col class="cursor-pointer">网站</th>
+            <th data-sort-col class="cursor-pointer hidden sm:table-cell">创建时间</th>
+            <th data-sort-col class="cursor-pointer hidden md:table-cell">最近修改</th>
+            <th data-sort-col class="cursor-pointer hidden sm:table-cell">最近成功</th>
+            <th class="text-right">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for tpl in tpls %}
+          <tr data-filter-row>
+            <td>{{ utils.tplname(tpl) }} {% if tpl.siteurl %}<code class="text-xs text-slate-400 ml-1">{{ tpl.siteurl }}</code>{% endif %}</td>
+            <td class="text-xs text-slate-500 hidden sm:table-cell tabular-nums">{{ format_date(tpl.ctime) }}</td>
+            <td class="text-xs text-slate-500 hidden md:table-cell tabular-nums">{{ format_date(tpl.mtime) }}</td>
+            <td class="text-xs text-slate-500 hidden sm:table-cell tabular-nums">{{ format_date(tpl.last_success) if tpl.last_success else '从未' }}</td>
+            <td class="text-right space-x-1">
+              {% if current_user and current_user.isadmin %}
+              <a class="qd-btn qd-btn-danger-ghost text-xs" data-method="POST" href="/tpl/{{ tpl.id }}/del" data-confirm="是否要删除模板?">删除</a>
+              {% endif %}
+              <a class="qd-btn qd-btn-ghost text-xs" href="/tpl/{{ tpl.id }}/edit" target="_blank">查看</a>
+              <button type="button" class="qd-btn qd-btn-primary text-xs modal_load" href="/task/new?tplid={{ tpl.id }}">新建任务</button>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   </div>
-</section>
-
-<script>
-  $(function() {
-    $('[data-toggle=popover]').popover({
-      trigger: 'hover'
-    });
-  })
-</script>
-
-{{ utils.modal_load() }}
-{{ utils.apost() }}
+</main>
 {% endblock %}

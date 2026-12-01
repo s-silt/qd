@@ -1,6 +1,7 @@
 """QD chat and human-assisted sign-in recording HTTP handlers."""
 
 import asyncio
+import importlib
 import json
 import re
 from contextlib import suppress
@@ -9,22 +10,42 @@ from functools import wraps
 import tornado.web
 from tornado.iostream import StreamClosedError
 
-from db.task import Task
-from libs import ai_client
-from libs.signin_authoring import author_template
-from libs.signin_recording import chat_reply, record_workflow
-from libs.signin_sessions import admit_session, get_owned_session, touch_session
-from libs.signin_tasks import load_workbench_target, resume_verified_task, save_template_and_task
-from libs.signin_workbench import (
-    VerificationNeeded,
-    WorkbenchError,
-    WorkbenchPermissionError,
-    browser_enabled,
-    page_label,
-    replay,
-    web_origin,
-)
+from db import TaskState as Task
 from web.handlers.base import BaseHandler, logger_web_handler
+
+_LAZY_EXPORTS = {
+    "ai_client": ("libs.ai_client", None),
+    "author_template": ("libs.signin_authoring", "author_template"),
+    "chat_reply": ("libs.signin_recording", "chat_reply"),
+    "record_workflow": ("libs.signin_recording", "record_workflow"),
+    "admit_session": ("libs.signin_sessions", "admit_session"),
+    "get_owned_session": ("libs.signin_sessions", "get_owned_session"),
+    "touch_session": ("libs.signin_sessions", "touch_session"),
+    "load_workbench_target": ("libs.signin_tasks", "load_workbench_target"),
+    "resume_verified_task": ("libs.signin_tasks", "resume_verified_task"),
+    "save_template_and_task": ("libs.signin_tasks", "save_template_and_task"),
+    "VerificationNeeded": ("libs.signin_workbench", "VerificationNeeded"),
+    "WorkbenchError": ("libs.signin_workbench", "WorkbenchError"),
+    "WorkbenchPermissionError": ("libs.signin_workbench", "WorkbenchPermissionError"),
+    "browser_enabled": ("libs.signin_workbench", "browser_enabled"),
+    "page_label": ("libs.signin_workbench", "page_label"),
+    "replay": ("libs.signin_workbench", "replay"),
+    "web_origin": ("libs.signin_workbench", "web_origin"),
+}
+
+
+def __getattr__(name: str):
+    spec = _LAZY_EXPORTS.get(name)
+    if spec is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    mod = importlib.import_module(spec[0])
+    val = mod if spec[1] is None else getattr(mod, spec[1])
+    globals()[name] = val
+    return val
+
+
+def _sym(name: str):
+    return globals()[name] if name in globals() else __getattr__(name)
 
 
 def workbench_post(method, *, body_limit=32000):
@@ -49,19 +70,19 @@ def workbench_post(method, *, body_limit=32000):
             await method(self, payload, *args)
         except tornado.web.HTTPError:
             raise
-        except WorkbenchPermissionError as exc:
+        except _sym("WorkbenchPermissionError") as exc:
             raise tornado.web.HTTPError(exc.status_code) from None
         except StreamClosedError:
             return
-        except VerificationNeeded as exc:
+        except _sym("VerificationNeeded") as exc:
             self.set_status(409)
             await self.finish({"error": str(exc), "verification": True})
-        except (WorkbenchError, ValueError) as exc:
+        except (_sym("WorkbenchError"), ValueError) as exc:
             self.set_status(400)
             await self.finish(
-                {"error": str(exc) if isinstance(exc, WorkbenchError) else "请求参数或网址无效"}
+                {"error": str(exc) if isinstance(exc, _sym("WorkbenchError")) else "请求参数或网址无效"}
             )
-        except (ai_client.AIClientError, asyncio.TimeoutError) as exc:
+        except (_sym("ai_client").AIClientError, asyncio.TimeoutError) as exc:
             self.set_status(502)
             status = getattr(exc, "status", None)
             message = (
@@ -83,7 +104,7 @@ AUTHORING_BODY_LIMIT = 5 * 1024 * 1024
 
 class WorkbenchAuthor(BaseHandler):
     async def analyze(self, payload):
-        draft = await author_template(payload.get("har"), payload.get("site"), ai_client.AIClient())
+        draft = await _sym("author_template")(payload.get("har"), payload.get("site"), _sym("ai_client").AIClient())
         await self.finish(draft)
 
     post = workbench_post(analyze, body_limit=AUTHORING_BODY_LIMIT)
@@ -99,7 +120,7 @@ class WorkbenchPage(BaseHandler):
             "Content-Security-Policy",
             "default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         )
-        client = ai_client.AIClient()
+        client = _sym("ai_client").AIClient()
         taskid = self.get_query_argument("task", "")
         templateid = self.get_query_argument("template", "")
         task_name = ""
@@ -132,7 +153,7 @@ class WorkbenchPage(BaseHandler):
             owner=self.current_user["id"],
             max_upload=AUTHORING_BODY_LIMIT,
             model_enabled=client.enabled,
-            browser_ready=browser_enabled(),
+            browser_ready=_sym("browser_enabled")(),
             taskid=taskid,
             task_name=task_name,
             templateid=templateid,
@@ -144,28 +165,28 @@ class WorkbenchChat(BaseHandler):
     @workbench_post
     async def post(self, payload):
         self.evil(+1)
-        reply = await chat_reply(payload.get("messages", []), ai_client.AIClient())
+        reply = await _sym("chat_reply")(payload.get("messages", []), _sym("ai_client").AIClient())
         await self.finish({"text": reply})
 
 
 class WorkbenchStart(BaseHandler):
     @workbench_post
     async def post(self, payload):
-        if not browser_enabled():
-            raise WorkbenchError(
+        if not _sym("browser_enabled")():
+            raise _sym("WorkbenchError")(
                 "在线浏览器需要启用 AI_WORKBENCH_BROWSER、安装 Chromium、使用单进程和独立部署密钥"
             )
         owner = self.current_user["id"]
         taskid = payload.get("task")
         templateid = payload.get("template")
-        target = await load_workbench_target(
+        target = await _sym("load_workbench_target")(
             self.db,
             owner,
             taskid=taskid,
             templateid=templateid,
         )
         url = target["url"] if (taskid is not None or templateid is not None) else payload.get("url")
-        session = await admit_session(
+        session = await _sym("admit_session")(
             self.application.workbench_sessions,
             owner,
             url=url,
@@ -174,12 +195,12 @@ class WorkbenchStart(BaseHandler):
             state=target["state"],
             script=target["script"],
         )
-        await self.finish({"session": session.id, "site": page_label(session.page.url)})
+        await self.finish({"session": session.id, "site": _sym("page_label")(session.page.url)})
 
 
 class WorkbenchSessionHandler(BaseHandler):
     def _session(self, sessionid):
-        session = get_owned_session(
+        session = _sym("get_owned_session")(
             self.application.workbench_sessions, sessionid, self.current_user["id"]
         )
         if session is None:
@@ -223,12 +244,12 @@ class WorkbenchSessionHandler(BaseHandler):
     async def post(self, payload, sessionid, action):
         session = self._session(sessionid)
         sessions = self.application.workbench_sessions
-        if action != "close" and not browser_enabled():
-            raise WorkbenchError("在线浏览器当前已停用")
+        if action != "close" and not _sym("browser_enabled")():
+            raise _sym("WorkbenchError")("在线浏览器当前已停用")
         async with session.lock:
             if sessions.get(sessionid) is not session:
-                raise WorkbenchError("浏览器会话已关闭")
-            touch_session(sessions, session)
+                raise _sym("WorkbenchError")("浏览器会话已关闭")
+            _sym("touch_session")(sessions, session)
             if action == "close":
                 sessions.pop(sessionid, None)
                 await session.close()
@@ -237,37 +258,37 @@ class WorkbenchSessionHandler(BaseHandler):
                 await self.finish(await session.input(payload) or {"ok": True})
             elif action == "navigate":
                 if session.taskid is not None or session.templateid is not None:
-                    raise WorkbenchError("此会话关联了现有模板或任务")
+                    raise _sym("WorkbenchError")("此会话关联了现有模板或任务")
                 url = payload.get("url")
-                if web_origin(url) != web_origin(session.start_url):
-                    raise WorkbenchError("如需切换站点，请先关闭当前浏览器")
+                if _sym("web_origin")(url) != _sym("web_origin")(session.start_url):
+                    raise _sym("WorkbenchError")("如需切换站点，请先关闭当前浏览器")
                 await session.goto(url)
                 session.start_url = url
                 session.draft = session.captured = session.saved = session.created_task = None
                 await self.finish({"ok": True})
             elif action == "record":
-                await self.finish(await record_workflow(session, payload.get("mode"), ai_client.AIClient()))
+                await self.finish(await _sym("record_workflow")(session, payload.get("mode"), _sym("ai_client").AIClient()))
             elif action == "save":
                 await self.save(session, payload)
             elif action == "test":
                 await self.test_script(session)
             elif action == "resume":
-                await self.finish(await resume_verified_task(self.db, session))
+                await self.finish(await _sym("resume_verified_task")(self.db, session))
             else:
                 raise tornado.web.HTTPError(404)
 
     async def test_script(self, session):
         if session.taskid is not None or not (session.template_script or session.draft):
-            raise WorkbenchError("请先生成签到脚本")
+            raise _sym("WorkbenchError")("请先生成签到脚本")
         script = session.template_script or session.draft["script"]
         state = await session.verification_state(script["origin"])
         if session.templateid is not None:
             self.check_permission(await self.db.tpl.get(session.templateid, fields=("userid",)), "w")
-        message, _ = await replay(script, state)
+        message, _ = await _sym("replay")(script, state)
         await self.finish({"result": message})
 
     async def save(self, session, payload):
-        result, run_now = await save_template_and_task(self.db, session, payload)
+        result, run_now = await _sym("save_template_and_task")(self.db, session, payload)
         if run_now:
             from worker import BaseWorker
 

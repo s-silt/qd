@@ -6,11 +6,14 @@
 
 import base64
 import hashlib
+import hmac
+import secrets
+import time
 import uuid
 from binascii import (a2b_base64, a2b_hex, a2b_qp, a2b_uu, b2a_base64, b2a_hex,
                       b2a_qp, b2a_uu, crc32, crc_hqx)
 from hashlib import sha1
-from typing import Union
+from typing import Optional, Union
 
 from Crypto.Cipher import AES
 
@@ -32,6 +35,8 @@ __all__ = [
     'b64encode', 'b64decode',
     'to_uuid',
     'switch_mode', '_aes_encrypt', '_aes_decrypt',
+    'hmac_sha256', 'hmac_sha512', 'aes_gcm_encrypt', 'rsa_encrypt',
+    'uuid4', 'timestamp_ms', 'nonce',
 ]
 
 
@@ -136,3 +141,96 @@ def _aes_decrypt(word: str, key: str, mode='CBC', iv: Union[str, bytes, None] = 
         iv = iv.encode("utf-8")
     mode = switch_mode(mode)
     return aes_decrypt(word.encode("utf-8"), key.encode("utf-8"), mode=mode, iv=iv, input=input_format, padding=padding, padding_style=padding_style, no_packb=no_packb)
+
+
+def _format_digest(raw: bytes, output: str = 'hex') -> str:
+    fmt = (output or 'hex').lower()
+    if fmt == 'base64':
+        return base64.b64encode(raw).decode('ascii')
+    return raw.hex()
+
+
+def hmac_sha256(msg: Union[str, bytes], key: Union[str, bytes], output: str = 'hex') -> str:
+    mac = hmac.new(to_bytes(key), to_bytes(msg), hashlib.sha256).digest()
+    return _format_digest(mac, output)
+
+
+def hmac_sha512(msg: Union[str, bytes], key: Union[str, bytes], output: str = 'hex') -> str:
+    mac = hmac.new(to_bytes(key), to_bytes(msg), hashlib.sha512).digest()
+    return _format_digest(mac, output)
+
+
+def aes_gcm_encrypt(
+    plaintext: Union[str, bytes],
+    key: Union[str, bytes],
+    nonce: Union[str, bytes, None] = None,
+    aad: Union[str, bytes] = b'',
+    output: str = 'base64',
+) -> str:
+    key_bytes = to_bytes(key)
+    nonce_bytes = secrets.token_bytes(12) if nonce is None or nonce == '' else to_bytes(nonce)
+    cipher = AES.new(key_bytes, AES.MODE_GCM, nonce=nonce_bytes)
+    aad_bytes = to_bytes(aad) if aad else b''
+    if aad_bytes:
+        cipher.update(aad_bytes)
+    ct, tag = cipher.encrypt_and_digest(to_bytes(plaintext))
+    return _format_digest(nonce_bytes + ct + tag, output)
+
+
+def rsa_encrypt(
+    plaintext: Union[str, bytes],
+    pubkey_pem: Union[str, bytes],
+    scheme: str = 'pkcs1_v1_5',
+    output: str = 'base64',
+) -> str:
+    from Crypto.Cipher import PKCS1_OAEP, PKCS1_v1_5
+    from Crypto.PublicKey import RSA
+
+    rsa_key = RSA.import_key(to_bytes(pubkey_pem))
+    if (scheme or '').lower() in ('oaep', 'pkcs1_oaep'):
+        cipher = PKCS1_OAEP.new(rsa_key)
+    else:
+        cipher = PKCS1_v1_5.new(rsa_key)
+    ct = cipher.encrypt(to_bytes(plaintext))
+    return _format_digest(ct, output)
+
+
+def uuid4() -> str:
+    return str(uuid.uuid4())
+
+
+def timestamp_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def nonce(length: int = 16) -> str:
+    n = max(1, min(int(length), 256))
+    return secrets.token_hex((n + 1) // 2)[:n]
+
+
+def totp(
+    secret: Union[str, bytes],
+    digits: int = 6,
+    period: int = 30,
+    timestamp: Optional[float] = None,
+) -> str:
+    """Generate RFC 6238 TOTP code from a Base32 shared secret."""
+    raw = to_text(secret).strip().replace(" ", "").replace("-", "").upper()
+    if not raw:
+        raise ValueError("TOTP secret is empty")
+    padded = raw + "=" * (-len(raw) % 8)
+    key = base64.b32decode(padded, casefold=True)
+    step = max(1, int(period))
+    ts = time.time() if timestamp is None else float(timestamp)
+    counter = int(ts // step)
+    msg = counter.to_bytes(8, "big")
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    binary = (
+        ((digest[offset] & 0x7F) << 24)
+        | ((digest[offset + 1] & 0xFF) << 16)
+        | ((digest[offset + 2] & 0xFF) << 8)
+        | (digest[offset + 3] & 0xFF)
+    )
+    d = max(4, min(int(digits), 10))
+    return f"{binary % (10 ** d):0{d}d}"

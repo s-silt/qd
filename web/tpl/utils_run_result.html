@@ -1,4 +1,6 @@
-<h1 class="alert alert-{{ flg }} text-center">{{ title }}</h1>
-{% if log %}
-    <div><pre>{% for _log in log.split('\\r\\n') %}{{ _log  }}<br>{% endfor %}</pre></div>
-{% endif %}
+<div class="qd-alert qd-alert-{{ flg }} alert alert-{{ flg }} text-center space-y-2">
+  <h2 class="text-sm font-semibold">{{ title }}</h2>
+  {% if log %}
+  <pre class="text-left text-xs font-mono whitespace-pre-wrap break-all m-0">{{ log | replace('\\r\\n', '\n') }}</pre>
+  {% endif %}
+</div>

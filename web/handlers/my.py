@@ -5,11 +5,12 @@
 #         http://binux.me
 # Created on 2014-08-08 21:06:02
 
+import json
 import time
 
 from tornado.web import addslash, authenticated
 
-from db.task import Task
+from db import TaskState as Task
 from web.handlers.base import BaseHandler
 
 
@@ -40,10 +41,14 @@ class MyHandler(BaseHandler):
 
             tpls = await self.db.tpl.list(userid=user['id'], fields=('id', 'siteurl', 'sitename', 'banner', 'note', 'disabled', 'lock', 'browser', 'last_success', 'ctime', 'mtime', 'fork', '_groups', 'updateable', 'tplurl'), limit=None)
 
-            tasks = await self.db.task.list(user['id'], fields=('id', 'tplid', 'note', 'disabled', 'last_success', 'success_count', 'failed_count', 'last_failed', 'next', 'last_failed_count', 'ctime', '_groups', 'browser_state'), limit=None)
+            tasks = await self.db.task.list(user['id'], fields=('id', 'tplid', 'note', 'disabled', 'last_success', 'success_count', 'failed_count', 'last_failed', 'next', 'last_failed_count', 'ctime', '_groups', 'browser_state', 'pushsw'), limit=None)
             for task in tasks:
                 tpl = await self.db.tpl.get(task['tplid'], fields=('id', 'userid', 'sitename', 'siteurl', 'banner', 'note'))
                 task['tpl'] = tpl
+                try:
+                    task['pushsw_obj'] = json.loads(task.get('pushsw') or '{}')
+                except Exception:
+                    task['pushsw_obj'] = {'pushen': True, 'logen': False}
 
             _groups = []
             for task in tasks:

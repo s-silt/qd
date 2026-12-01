@@ -7,6 +7,9 @@
 # pylint: disable=broad-exception-raised
 
 import base64
+import hashlib
+import hmac
+import os
 import random
 import re
 import string
@@ -15,33 +18,36 @@ from binascii import a2b_hex, b2a_hex
 from collections import namedtuple
 
 import umsgpack  # type: ignore
-from Crypto import Random
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad, unpad
-from pbkdf2 import PBKDF2  # type: ignore
 
 import config
 from libs.convert import to_bytes, to_text
 
-Crypto_random = Random.new()
+
+def _compute_tag(key: bytes, data: bytes) -> bytes:
+    """Fast 16-byte keyed MAC; uses OpenSSL BLAKE2s when key fits 32B else HMAC-SHA256."""
+    if 0 < len(key) <= 32:
+        return hashlib.blake2s(data, key=key, digest_size=16).digest()
+    return hmac.digest(key, data, hashlib.sha256)[:16]
 
 
 def password_hash(word, salt=None, iterations=config.pbkdf2_iterations):
     if salt is None:
-        salt = Crypto_random.read(16)
+        salt = os.urandom(16)
     elif len(salt) > 16:
         _, salt, iterations = umsgpack.unpackb(salt)
 
     word = umsgpack.packb(word)
 
-    rawhash = PBKDF2(word, salt, iterations).read(32)
+    rawhash = hashlib.pbkdf2_hmac('sha1', word, salt, iterations, 32)
 
     return umsgpack.packb([rawhash, salt, iterations])
 
 
 def aes_encrypt(word, key=config.aes_key, iv=None, output='base64', padding=True, padding_style='pkcs7', mode=AES.MODE_CBC, no_packb=False):
     if iv is None:
-        iv = Crypto_random.read(16)
+        iv = os.urandom(16)
 
     if not no_packb:
         word = umsgpack.packb(word)
@@ -62,12 +68,25 @@ def aes_encrypt(word, key=config.aes_key, iv=None, output='base64', padding=True
         elif output == 'hex':
             return b2a_hex(ciphertext).decode('utf-8')
         return ciphertext
-    return umsgpack.packb([ciphertext, iv])
+    mac = _compute_tag(bytes(key), (iv or b'') + ciphertext)
+    return umsgpack.packb([ciphertext, iv, mac])
 
 
 def aes_decrypt(word, key=config.aes_key, iv=None, input='base64', padding=True, padding_style='pkcs7', mode=AES.MODE_CBC, no_packb=False):
     if iv is None and not no_packb:
-        word, iv = umsgpack.unpackb(word)
+        unpacked = umsgpack.unpackb(word)
+        if len(unpacked) == 3:
+            word, iv, mac = unpacked
+            key_bytes = bytes(key)
+            data = (iv or b'') + word
+            expected_mac = _compute_tag(key_bytes, data)
+            if not hmac.compare_digest(expected_mac, mac):
+                # Fallback check in case ciphertext was authenticated with HMAC-SHA256
+                legacy_hmac = hmac.digest(key_bytes, data, hashlib.sha256)[:16]
+                if not hmac.compare_digest(legacy_hmac, mac):
+                    raise ValueError('Invalid ciphertext authentication tag')
+        else:
+            word, iv = unpacked
 
     if no_packb:
         input = input.lower()
@@ -83,13 +102,12 @@ def aes_decrypt(word, key=config.aes_key, iv=None, input='base64', padding=True,
     word = aes.decrypt(word)
 
     if not no_packb:
-        while word:
-            try:
-                return umsgpack.unpackb(word)
-            except umsgpack.ExtraData:  # pylint: disable=no-member
-                word = word[:-1]
+        if padding:
+            word = unpad(word, AES.block_size, padding_style)
+        return umsgpack.unpackb(word)
     elif padding:
         return unpad(word, AES.block_size, padding_style).decode('utf-8')
+    return word
 
 
 DEFAULT_PASSWORD_LENGTH = 20
@@ -99,19 +117,33 @@ ASCII_LETTERS = ASCII_LOWERCASE + ASCII_UPPERCASE
 DIGITS = '0123456789'
 DEFAULT_PASSWORD_CHARS = to_text(ASCII_LETTERS + DIGITS + ".,:-_", errors='strict')  # characters included in auto-generated passwords
 PASSLIB_E = CRYPT_E = None
-HAS_CRYPT = PASSLIB_AVAILABLE = False
-try:
-    import passlib  # type: ignore
-    import passlib.hash  # type: ignore
-    from passlib.utils.handlers import HasRawSalt  # type: ignore
-    from passlib.utils.handlers import PrefixWrapper
+HAS_CRYPT = False
+PASSLIB_AVAILABLE = None
+passlib = None  # type: ignore
+HasRawSalt = PrefixWrapper = bcrypt64 = None  # type: ignore
+
+
+def _ensure_passlib() -> bool:
+    global PASSLIB_AVAILABLE, PASSLIB_E, passlib, HasRawSalt, PrefixWrapper, bcrypt64
+    if PASSLIB_AVAILABLE is not None:
+        return bool(PASSLIB_AVAILABLE)
     try:
-        from passlib.utils.binary import bcrypt64  # type: ignore
-    except ImportError:
-        from passlib.utils import bcrypt64  # type: ignore
-    PASSLIB_AVAILABLE = True
-except Exception as e:
-    PASSLIB_E = e
+        import passlib as _pl  # type: ignore
+        import passlib.hash  # type: ignore
+        from passlib.utils.handlers import HasRawSalt as _HRS, PrefixWrapper as _PW  # type: ignore
+        try:
+            from passlib.utils.binary import bcrypt64 as _b64  # type: ignore
+        except ImportError:
+            from passlib.utils import bcrypt64 as _b64  # type: ignore
+        passlib = _pl
+        HasRawSalt = _HRS
+        PrefixWrapper = _PW
+        bcrypt64 = _b64
+        PASSLIB_AVAILABLE = True
+    except Exception as e:
+        PASSLIB_E = e
+        PASSLIB_AVAILABLE = False
+    return bool(PASSLIB_AVAILABLE)
 
 try:
     import Crypto
@@ -237,7 +269,7 @@ class PasslibHash(BaseHash):
     def __init__(self, algorithm):
         super(PasslibHash, self).__init__(algorithm)
 
-        if not PASSLIB_AVAILABLE:
+        if not _ensure_passlib():
             raise Exception(f"passlib must be installed and usable to hash with '{algorithm}'" , orig_exc=PASSLIB_E)
 
         try:
@@ -322,7 +354,7 @@ class PasslibHash(BaseHash):
 
 
 def passlib_or_crypt(secret, algorithm, salt=None, salt_size=None, rounds=None, ident=None):
-    if PASSLIB_AVAILABLE:
+    if _ensure_passlib():
         return PasslibHash(algorithm).hash(secret, salt=salt, salt_size=salt_size, rounds=rounds, ident=ident)
     if HAS_CRYPT:
         return CryptHash(algorithm).hash(secret, salt=salt, salt_size=salt_size, rounds=rounds, ident=ident)

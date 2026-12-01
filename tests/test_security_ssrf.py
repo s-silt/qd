@@ -86,6 +86,12 @@ class TestIPv6Vectors(unittest.TestCase):
     def test_mapped_public_allowed(self):
         self.assertEqual(resolve_blocked_reason("::ffff:8.8.8.8"), "")
 
+    def test_teredo_and_nat64_public_only_toggle(self):
+        teredo_pub = "2001:0000:4136:e378:8000:63bf:f7f7:f7f7"
+        self.assertEqual(resolve_blocked_reason(teredo_pub, public_only=False), "")
+        self.assertTrue(resolve_blocked_reason(teredo_pub, public_only=True))
+        self.assertTrue(resolve_blocked_reason("64:ff9b::8.8.8.8", public_only=True))
+
 
 class TestFullSegments(unittest.TestCase):
     def test_loopback_full_8(self):

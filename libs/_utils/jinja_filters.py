@@ -5,6 +5,7 @@
 # pylint: disable=broad-exception-raised
 
 import codecs
+import functools
 import html
 import random
 import re
@@ -12,19 +13,34 @@ import time
 from typing import Any, Iterable, Mapping, Tuple, Union
 from urllib import parse as urllib_parse
 
-import charset_normalizer
-from faker import Faker
 from jinja2.filters import do_float, do_int
 from jinja2.runtime import Undefined
 from jinja2.utils import generate_lorem_ipsum, url_quote
-from requests.utils import get_encoding_from_headers
+
+_HEADER_CHARSET_RE = re.compile(r"charset\s*=\s*['\"]?([A-Za-z0-9._-]+)", re.I)
+
+
+def _get_encoding_from_headers(headers) -> Any:
+    if not headers:
+        return None
+    ct = next((v for k, v in headers.items() if k.lower() == "content-type"), None) if hasattr(headers, "items") else None
+    if not ct:
+        return None
+    m = _HEADER_CHARSET_RE.search(str(ct))
+    return m.group(1).strip() if m else None
+
+
+def _lazy_faker(*args, **kwargs):
+    from faker import Faker
+    return Faker(*args, **kwargs)
 
 import config
 from libs.convert import to_bytes, to_native, to_text
 from libs.log import Log
 from libs._utils.crypto import (
-    b64decode, b64encode, get_encrypted_password, get_hash,
-    md5string, secure_hash_s, to_uuid, _aes_decrypt, _aes_encrypt,
+    _aes_decrypt, _aes_encrypt, aes_gcm_encrypt, b64decode, b64encode,
+    get_encrypted_password, get_hash, hmac_sha256, hmac_sha512, md5string,
+    nonce, rsa_encrypt, secure_hash_s, timestamp_ms, to_uuid, totp, uuid4,
 )
 from libs._utils.datetime_fmt import get_date_time, timestamp
 
@@ -142,6 +158,7 @@ def get_encodings_from_content(content):
     )
 
 
+@functools.lru_cache(maxsize=256)
 def _valid_codec(name):
     """名字是否为可用的 Python codec(供 decode 前过滤非法/私有 charset 名)。"""
     if not name:
@@ -162,7 +179,7 @@ def find_encoding(content, headers=None):
 
     # 1) Content-Type 头里的 charset
     if headers:
-        encoding = get_encoding_from_headers(headers)
+        encoding = _get_encoding_from_headers(headers)
         if encoding == 'ISO-8859-1':
             encoding = None
     # 头里的 charset 也可能是非法/私有名(如 x-gbk): 若非法则丢弃, 让位给下面的探测/页面内 <meta>,
@@ -170,9 +187,17 @@ def find_encoding(content, headers=None):
     if encoding and not _valid_codec(encoding):
         encoding = None
 
+    # Pure-ASCII fast-path avoids running statistical charset_normalizer over JSON/HTML API responses.
+    if not encoding and isinstance(content, (bytes, bytearray)) and (not content or content.isascii()):
+        return 'utf-8'
+
     # 2) charset_normalizer 探测
-    if not encoding and charset_normalizer is not None:
-        encoding = charset_normalizer.detect(content)['encoding']
+    if not encoding:
+        try:
+            import charset_normalizer
+            encoding = charset_normalizer.detect(content)['encoding']
+        except ImportError:
+            encoding = None
 
     # 3) 页面内 <meta>/XML 声明
     if not encoding:
@@ -465,6 +490,14 @@ jinja_globals = {
     'hash': get_hash,
     'aes_encrypt': _aes_encrypt,
     'aes_decrypt': _aes_decrypt,
+    'hmac_sha256': hmac_sha256,
+    'hmac_sha512': hmac_sha512,
+    'aes_gcm_encrypt': aes_gcm_encrypt,
+    'rsa_encrypt': rsa_encrypt,
+    'uuid4': uuid4,
+    'timestamp_ms': timestamp_ms,
+    'nonce': nonce,
+    'totp': totp,
     # time
     'timestamp': timestamp,
     'date_time': get_date_time,
@@ -474,7 +507,7 @@ jinja_globals = {
     'sub': sub,
     'multiply': multiply,
     'divide': divide,
-    'Faker': Faker,
+    'Faker': _lazy_faker,
     # regex
     'regex_replace': regex_replace,
     'regex_escape': regex_escape,

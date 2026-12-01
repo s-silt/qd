@@ -12,7 +12,7 @@ from codecs import escape_decode
 from tornado.web import HTTPError, authenticated
 
 import config
-from db.task import Task
+from db import TaskState as Task
 from libs.parse_url import parse_url
 from libs.signin_receipt import SigninTrial
 from libs.signin_tasks import load_browser_template_detail
