@@ -26,7 +26,6 @@
   <a href="#-核心架构与新增功能">新增功能</a> •
   <a href="#-与原版全方位提升比对表">原版提升比对</a> •
   <a href="#-快速部署与存量升级">部署与升级</a> •
-  <a href="#-开箱即用模板">开箱即用模板</a> •
   <a href="./docs/README.md">文档总索引</a>
 </p>
 
@@ -172,15 +171,6 @@ docker compose -f docker-compose.local.yml up -d --build
 ```
 
 更多升级方式（含 PVE LXC 原生 Python 环境）见 **[更新与回滚文档](./web/docs/zh_CN/guide/update.md)**。
-
----
-
-## 📦 开箱即用模板
-
-- **[NodeSeek 每日自动签到](./web/docs/zh_CN/guide/nodeseek-checkin.md)** —— 模板 [`templates/nodeseek-signin.json`](./templates/nodeseek-signin.json)
-- **[恩山论坛每日自动签到](./web/docs/zh_CN/guide/right-enshan-checkin.md)** —— 模板 [`templates/right-enshan-signin.json`](./templates/right-enshan-signin.json)
-- **[LinkAI 每日自动签到](./web/docs/zh_CN/guide/linkai-checkin.md)** —— 模板 [`templates/linkai-signin.json`](./templates/linkai-signin.json)
-- 更多官方与社区兼容模板见 **[`templates/` 目录与说明](./templates/README.md)**。
 
 ---
 

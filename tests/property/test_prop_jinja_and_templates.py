@@ -1,9 +1,6 @@
-"""Property-based tests for Jinja2 custom filters, Fetcher.render, and official templates (Hypothesis, 500 examples)."""
+"""Property-based tests for Jinja2 custom filters, Fetcher.render, and template parsing (Hypothesis, 500 examples)."""
 
 from __future__ import annotations
-
-import json
-import pathlib
 
 from hypothesis import given, settings, strategies as st
 
@@ -11,7 +8,6 @@ from libs._utils import jinja_filters
 from libs.fetcher import Fetcher
 
 SAFE_SETTINGS = settings(max_examples=500, deadline=None)
-TEMPLATES_DIR = pathlib.Path(__file__).resolve().parent.parent.parent / "templates"
 _FETCHER = Fetcher()
 
 
@@ -61,14 +57,10 @@ def test_prop_jinja_math_and_fetcher_render(a: int, b: int, uid: str) -> None:
     assert rendered["headers"][0]["value"] == uid
 
 
-def test_official_templates_valid_and_parseable() -> None:
-    f = Fetcher()
-    files = sorted(TEMPLATES_DIR.glob("*.json"))
-    assert files, "Expected at least one official template in templates/"
-    for fp in files:
-        tpl = json.loads(fp.read_text(encoding="utf-8"))
-        assert isinstance(tpl, list) and len(tpl) >= 1
-        for i, entry in enumerate(tpl, start=1):
-            entry["idx"] = i
-        blocks = list(f.parse(tpl))
-        assert len(blocks) >= 1
+def test_parse_user_template_keeps_step_order() -> None:
+    steps = [
+        {"idx": index, "request": {"method": "GET", "url": f"https://example.invalid/{index}"}, "rule": {}}
+        for index in (1, 2)
+    ]
+    blocks = list(Fetcher().parse(steps))
+    assert blocks == [{"type": "request", "entry": step} for step in steps]

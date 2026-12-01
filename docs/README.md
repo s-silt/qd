@@ -16,7 +16,6 @@
 - **[使用 QD 在线录制](../web/docs/zh_CN/guide/auto-capture.md)**：内置 Playwright 浏览器登录与事件录制工作流
 - **[App Studio 侧车服务说明](../services/apk-sandbox/README.md)**：授权 Debuggable APK/APKS/XAPK 沙箱容器、防火墙防 SSRF 与透明 HTTP/2 抓包说明
 - **[Go 版 Playwright 侧车说明](../services/playwright-go/README.md)**：轻量可选 `playwright-go` 容器架构说明
-- **[开箱即用站点模板说明](../templates/README.md)**：NodeSeek / 恩山论坛 / LinkAI 等官方适配模板与文档
 
 ## 三、架构设计、形式化证明与发布报告
 

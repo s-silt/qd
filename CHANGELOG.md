@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed & Fixed
 
+- 移除三份已失效的内置签到示例和对应教程。
 - 移除旧版双栈冗余文件、静态构建化石、`Dockerfile.ja3`、`Dockerfile.lite` 及上游失效工作流，重构 `Dockerfile` 为 Python 3.12 两阶段精简镜像（支持 `INSTALL_PLAYWRIGHT=1`）。
 - 核心依赖延迟加载（`redis`/`faker`/`charset_normalizer`/`RSA`/`passlib`/`ddddocr`/`aiohttp`），新增闲置浏览器与 App Studio 会话收割器及 `SIGINT`/`SIGTERM` `WriteBatcher` 排空关停。
 
@@ -35,7 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 1. AI：拆分 `libs/ai/`（传输、请求准备、流式转换、HAR 流水线）；`libs/ai_client.py` 仅保留公开导入。
 2. AI：`/har/ai_analyze` 增加 `warnings`；失败信息脱敏；Worker 异常路径写入 `last_result`。
 3. 前端：HAR 编辑器展示 warnings 与禁用/跳过/失败态；自动抓包展示 `ai_skipped`/`ai_error`；去掉控制台打印完整 HAR；任务日志筛选修复。
-4. 文档：`templates/README.md`、AI 签到教程补充 warnings 说明。
+4. 文档：AI 签到教程补充 warnings 说明。
 5. 兼容：官方 `qd-today/templates` 格式回归测试；HARDATA 解码失败提示。
 6. 依赖：pip 组（含 tornado 6.5.8 等）与 npm `qs`/`webpack` 更新。
 

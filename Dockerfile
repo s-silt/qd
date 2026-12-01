@@ -53,7 +53,6 @@ COPY chrole.py config.py qd.py run.py web.py worker.py version.json ./
 COPY db/ ./db/
 COPY libs/ ./libs/
 COPY web/ ./web/
-COPY templates/ ./templates/
 
 EXPOSE 80/tcp
 VOLUME ["/usr/src/app/config"]
