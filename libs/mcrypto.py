@@ -45,6 +45,12 @@ def password_hash(word, salt=None, iterations=config.pbkdf2_iterations):
     return umsgpack.packb([rawhash, salt, iterations])
 
 
+def legacy_client_verifier(password, password_record):
+    """PBKDF2 verifier for clients whose wire credential is a hex MD5 digest."""
+    wire_credential = hashlib.md5(password.encode('utf-8')).hexdigest()
+    return password_hash(wire_credential, password_record)
+
+
 def aes_encrypt(word, key=config.aes_key, iv=None, output='base64', padding=True, padding_style='pkcs7', mode=AES.MODE_CBC, no_packb=False):
     if iv is None:
         iv = os.urandom(16)

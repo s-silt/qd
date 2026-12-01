@@ -2,24 +2,28 @@
 # -*- coding: utf-8 -*-
 # pylint: disable=broad-exception-raised
 
+import asyncio
 import base64
 import datetime
 import functools
 import html
+import ipaddress
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
-import traceback
 import urllib
 from typing import Optional
 from zoneinfo import ZoneInfo
 
+import regex
 from tornado import gen
 from tornado.ioloop import IOLoop
 from tornado.web import HTTPError, authenticated
+from yarl import URL
 
 import config
 from config import delay_max_timeout, strtobool
@@ -62,9 +66,18 @@ def request_parse(req_data):
 GMT_FORMAT = "%a, %d %b %Y %H:%M:%S GMT"
 
 
-def _write_json_rtv(handler, rtv, indent=4):
-    handler.set_header("Content-Type", "application/json; charset=UTF-8")
-    handler.write(json.dumps(rtv, ensure_ascii=False, indent=indent))
+def _write_json_rtv(handler, rtv):
+    handler.set_header("X-Content-Type-Options", "nosniff")
+    handler.write(rtv)
+
+
+def _tool_pattern(pattern, data, flags=0):
+    if len(pattern) > 512 or len(data) > 65536:
+        raise ValueError("正则输入过长")
+    compiled = regex.compile(pattern, flags | regex.VERSION0)
+    if compiled.groups > 32:
+        raise ValueError("正则捕获组过多")
+    return compiled
 
 
 class _BaseDelayHandler(BaseHandler):
@@ -162,8 +175,8 @@ class TimeStampHandler(_SharedGetPostHandler):
             rtv["GMT格式"] = tmp(full_ts, utc_tz).strftime(GMT_FORMAT)
             rtv["ISO格式"] = tmp(full_ts, utc_tz).isoformat().split("+")[0] + "Z"
             rtv["状态"] = "200"
-        except Exception as e:
-            rtv["状态"] = str(e)
+        except Exception:
+            rtv["状态"] = "输入无效或处理失败"
 
         _write_json_rtv(self, rtv)
 
@@ -191,8 +204,8 @@ class UniCodeHandler(_SharedGetPostHandler):
                 tmp = html.unescape(tmp)
             rtv["转换后"] = tmp
             rtv["状态"] = "200"
-        except Exception as e:
-            rtv["状态"] = str(e)
+        except Exception:
+            rtv["状态"] = "输入无效或处理失败"
         _write_json_rtv(self, rtv)
 
 
@@ -202,8 +215,8 @@ class GB2312Handler(_SharedGetPostHandler):
         try:
             rtv["转换后"] = urllib.parse.quote(self.get_argument("content", ""), encoding="gb2312")
             rtv["状态"] = "200"
-        except Exception as e:
-            rtv["状态"] = str(e)
+        except Exception:
+            rtv["状态"] = "输入无效或处理失败"
         _write_json_rtv(self, rtv)
 
 
@@ -216,8 +229,8 @@ class UrlDecodeHandler(_SharedGetPostHandler):
             unquote_fn = urllib.parse.unquote_plus if strtobool(self.get_argument("unquote_plus", "false")) else urllib.parse.unquote
             rtv["转换后"] = unquote_fn(content, encoding=encoding)
             rtv["状态"] = "200"
-        except Exception as e:
-            rtv["状态"] = str(e)
+        except Exception:
+            rtv["状态"] = "输入无效或处理失败"
         _write_json_rtv(self, rtv)
 
 
@@ -225,11 +238,15 @@ class UtilRegexHandler(_SharedGetPostHandler):
     async def get(self):
         rtv = {}
         try:
-            ds = re.findall(self.get_argument("p", ""), self.get_argument("data", ""), re.IGNORECASE)
+            data = self.get_argument("data", "")
+            pattern = _tool_pattern(self.get_argument("p", ""), data, regex.IGNORECASE)
+            ds = pattern.findall(data, timeout=0.2)
             rtv["数据"] = {cnt + 1: d for cnt, d in enumerate(ds)}
             rtv["状态"] = "OK"
-        except Exception as e:
-            rtv["状态"] = str(e)
+        except TimeoutError:
+            rtv["状态"] = "正则运算超时"
+        except (ValueError, regex.error, IndexError):
+            rtv["状态"] = "正则表达式或输入无效"
         _write_json_rtv(self, rtv)
 
 
@@ -238,15 +255,31 @@ class UtilStrReplaceHandler(_SharedGetPostHandler):
         rtv = {}
         try:
             s = self.get_argument("s", "")
-            replaced = re.sub(self.get_argument("p", ""), self.get_argument("t", ""), s)
+            replacement = self.get_argument("t", "")
+            if len(replacement) > 1024:
+                raise ValueError("替换内容过长")
+            pattern = _tool_pattern(self.get_argument("p", ""), s)
+            result_size = len(s)
+
+            def substitute(match):
+                nonlocal result_size
+                value = match.expand(replacement)
+                result_size += len(value) - len(match.group())
+                if result_size > 1024 * 1024:
+                    raise ValueError("替换结果过长")
+                return value
+
+            replaced = pattern.sub(substitute, s, timeout=0.2)
             rtv["原始字符串"] = s
             rtv["处理后字符串"] = replaced
             rtv["状态"] = "OK"
             if self.get_argument("r", "") == "text":
                 self.write(html.escape(replaced))
                 return
-        except Exception as e:
-            rtv["状态"] = str(e)
+        except TimeoutError:
+            rtv["状态"] = "正则运算超时"
+        except (ValueError, regex.error, IndexError):
+            rtv["状态"] = "正则表达式或输入无效"
         _write_json_rtv(self, rtv)
 
 
@@ -287,8 +320,8 @@ class UtilRSAHandler(BaseHandler):
                 self.write(cipher_rsa.decrypt(base64.b64decode(data), Random.new().read).decode("utf8"))
             else:
                 self.write("功能选择错误")
-        except Exception as e:
-            self.write(str(e))
+        except Exception:
+            self.write("RSA 参数无效或处理失败")
 
     async def get(self):
         self._exec_rsa(False)
@@ -297,13 +330,31 @@ class UtilRSAHandler(BaseHandler):
         self._exec_rsa(True)
 
 
+class ToolboxInputError(ValueError):
+    def __init__(self, public_message):
+        super().__init__(public_message)
+        self.public_message = public_message
+
+
 class _BaseToolboxHandler(BaseHandler):
+    def _write_text(self, text):
+        self.set_header("Content-Type", "text/plain; charset=UTF-8")
+        self.set_header("X-Content-Type-Options", "nosniff")
+        self.finish(text or "")
+
+    def _toolbox_error(self, exc):
+        if isinstance(exc, ToolboxInputError):
+            self._write_text(exc.public_message)
+        else:
+            logger_web_handler.exception("记事本请求处理失败")
+            self._write_text("记事本请求处理失败，请检查参数")
+
     async def _auth_userid(self, email, pwd, sql_session):
         if not (
             await self.db.user.challenge_md5(email, pwd, sql_session=sql_session)
             or await self.db.user.challenge(email, pwd, sql_session=sql_session)
         ):
-            raise Exception("账号密码错误")
+            raise ToolboxInputError("账号密码错误")
         return (await self.db.user.get(email=email, fields=("id",), sql_session=sql_session))["id"]
 
     async def _load_user_notepads(self, userid):
@@ -348,14 +399,15 @@ class ToolboxHandler(_BaseToolboxHandler):
             pwd = self.get_argument("pwd", "")
             f = self.get_argument("f", "")
             if not (email and pwd and f):
-                raise Exception("参数不完整，请确认")
+                raise ToolboxInputError("参数不完整，请确认")
             async with self.db.transaction() as sql_session:
                 uid = await self._auth_userid(email, pwd, sql_session)
                 notepadid = self.get_argument("id_notepad", 1)
                 current = (await self.db.notepad.get(uid, notepadid, fields=("content",), sql_session=sql_session))["content"]
-                self.write(await self._write_or_append_notepad(uid, notepadid, current, f, sql_session))
+                content = await self._write_or_append_notepad(uid, notepadid, current, f, sql_session)
+            self._write_text(content)
         except Exception as e:
-            self.write(str(e))
+            self._toolbox_error(e)
 
 
 class ToolboxNotepadHandler(_BaseToolboxHandler):
@@ -374,7 +426,7 @@ class ToolboxNotepadHandler(_BaseToolboxHandler):
             pwd = self.get_argument("pwd", "")
             f = self.get_argument("f", "")
             if not (email and pwd and f):
-                raise Exception("参数不完整，请确认")
+                raise ToolboxInputError("参数不完整，请确认")
             async with self.db.transaction() as sql_session:
                 uid = await self._auth_userid(email, pwd, sql_session)
                 notepadid = int(self.get_argument("id_notepad", 1))
@@ -383,15 +435,12 @@ class ToolboxNotepadHandler(_BaseToolboxHandler):
                     if notepadid == 1:
                         await self.db.notepad.add(dict(userid=uid, notepadid=notepadid), sql_session=sql_session)
                     else:
-                        raise Exception("记事本不存在")
-                self.write(await self._write_or_append_notepad(uid, notepadid, notepad["content"], f, sql_session))
+                        raise ToolboxInputError("记事本不存在")
+                content = await self._write_or_append_notepad(uid, notepadid, notepad["content"], f, sql_session)
+            self._write_text(content)
         except Exception as e:
-            if config.traceback_print:
-                traceback.print_exc()
-            msg = "请输入用户名/密码" if "get user need id or email" in str(e) else str(e)
-            self.write(msg)
             self.set_status(400)
-            logger_web_handler.error("UserID: %s modify Notepad_Toolbox failed! Reason: %s", userid or "-1", msg)
+            self._toolbox_error(e)
 
 
 class ToolboxNotepadListHandler(_BaseToolboxHandler):
@@ -410,7 +459,7 @@ class ToolboxNotepadListHandler(_BaseToolboxHandler):
             pwd = self.get_argument("pwd", "")
             f = self.get_argument("f", "list")
             if not (email and pwd and f):
-                raise Exception("参数不完整，请确认")
+                raise ToolboxInputError("参数不完整，请确认")
             async with self.db.transaction() as sql_session:
                 uid = await self._auth_userid(email, pwd, sql_session)
                 raw_nid = self.get_argument("id_notepad", "-1")
@@ -422,37 +471,35 @@ class ToolboxNotepadListHandler(_BaseToolboxHandler):
                     )
                 )
                 if not notepads:
-                    raise Exception("无法获取该用户记事本编号")
+                    raise ToolboxInputError("无法获取该用户记事本编号")
                 if "add" in f:
                     if len(notepads) >= config.notepad_limit:
-                        raise Exception(f"记事本数量超过上限, limit: {config.notepad_limit}")
+                        raise ToolboxInputError(f"记事本数量超过上限, limit: {config.notepad_limit}")
                     new_data = self.get_argument("data", "") or None
                     if notepadid == -1:
                         notepadid = notepads[-1] + 1
                     elif notepadid in notepads:
-                        raise Exception(f"记事本编号已存在, id_notepad: {notepadid}")
+                        raise ToolboxInputError(f"记事本编号已存在, id_notepad: {notepadid}")
                     await self.db.notepad.add(dict(userid=uid, notepadid=notepadid, content=new_data), sql_session=sql_session)
                     self.write(f"添加成功, id_notepad: {notepadid}")
                 elif "delete" in f:
                     if notepadid <= 0:
-                        raise Exception("id_notepad参数不完整, 请确认")
+                        raise ToolboxInputError("id_notepad参数不完整, 请确认")
                     if notepadid not in notepads:
-                        raise Exception(f"记事本编号不存在, id_notepad: {notepadid}")
+                        raise ToolboxInputError(f"记事本编号不存在, id_notepad: {notepadid}")
                     if notepadid == 1:
-                        raise Exception("默认记事本不能删除")
+                        raise ToolboxInputError("默认记事本不能删除")
                     await self.db.notepad.delete(uid, notepadid, sql_session=sql_session)
                     self.write(f"删除成功, id_notepad: {notepadid}")
                 elif "list" in f:
-                    self.write(notepads)
+                    self.set_header("Content-Type", "application/json; charset=UTF-8")
+                    self.set_header("X-Content-Type-Options", "nosniff")
+                    self.write(json.dumps(notepads))
                 else:
-                    raise Exception("参数不完整, 请确认")
+                    raise ToolboxInputError("参数不完整, 请确认")
         except Exception as e:
-            if config.traceback_print:
-                traceback.print_exc()
-            msg = "请输入用户名/密码" if "get user need id or email" in str(e) else str(e)
-            self.write(msg)
             self.set_status(400)
-            logger_web_handler.error("UserID: %s %s Notepad_Toolbox failed! Reason: %s", userid or "-1", f, msg)
+            self._toolbox_error(e)
 
 
 class DdddOcrServer:
@@ -635,29 +682,37 @@ def get_ddddocr_server() -> Optional[DdddOcrServer]:
 
 
 async def get_img_from_url(imgurl):
-    # [D#8/#9] 防 SSRF: 限定 http/https scheme, 请求前对目标主机过 resolve_blocked_reason
-    # (复用 libs.security 的统一守卫), 禁用重定向(避免 3xx 跳到受限地址绕过校验),
-    # 并移除 verify_ssl=False(不再禁用证书校验)。
-    parsed = urllib.parse.urlparse(imgurl)
-    scheme = (parsed.scheme or "").lower()
-    if scheme not in ("http", "https"):
-        raise HTTPError(400, f"不支持的图片 URL scheme: {scheme or '(空)'}")
-    blocked = resolve_blocked_reason(parsed.hostname or "")
-    if blocked:
-        raise HTTPError(403, f"图片地址被安全策略拦截(防 SSRF): {blocked}")
+    url = URL(imgurl)
+    host = url.raw_host
+    if url.scheme not in ("http", "https") or not host or "%" in host or url.user is not None:
+        raise HTTPError(400, "图片地址必须是有效的 HTTP(S) URL")
+    # Resolve once. Connect to a checked literal while preserving Host, TLS SNI and certificate checks.
+    try:
+        records = await asyncio.get_running_loop().getaddrinfo(host, url.port, type=socket.SOCK_STREAM)
+        addresses = list(dict.fromkeys(str(ipaddress.ip_address(row[4][0])) for row in records))
+    except (OSError, ValueError) as exc:
+        raise HTTPError(400, "图片域名解析失败") from exc
+    if not addresses or any(resolve_blocked_reason(ip, public_only=True) for ip in addresses):
+        raise HTTPError(403, "图片地址被安全策略拦截")
     global aiohttp
     if aiohttp is None:
         import aiohttp as _aio
         aiohttp = _aio
-    async with aiohttp.ClientSession(conn_timeout=config.connect_timeout) as session:
-        async with session.get(
-            imgurl, timeout=config.request_timeout, allow_redirects=False
-        ) as res:
-            if res.status in (301, 302, 303, 307, 308):
-                raise HTTPError(403, "图片地址发生重定向, 已拒绝(防 SSRF 绕过)")
-            content = await res.read()
-            base64_data = base64.b64encode(content).decode()
-            return base64.b64decode(base64_data)
+    from aiohttp import ClientConnectorError, ClientTimeout
+    timeout = ClientTimeout(total=config.request_timeout, connect=config.connect_timeout)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        for ip in addresses:
+            try:
+                async with session.get(
+                    url.with_host(ip), headers={"Host": url.host_port_subcomponent},
+                    server_hostname=host, allow_redirects=False,
+                ) as res:
+                    if 300 <= res.status < 400:
+                        raise HTTPError(403, "图片地址发生重定向，已拒绝")
+                    return await res.read()
+            except ClientConnectorError:
+                if ip == addresses[-1]:
+                    raise
 
 
 async def get_img(
@@ -682,8 +737,6 @@ async def get_img(
 
 
 class _BaseDdddHandler(BaseHandler):
-    _indent = 4
-
     def _parse_params(self, is_post: bool):
         if is_post and self.request.headers.get("Content-Type", "").startswith("application/json"):
             return json.loads(self.request.body)
@@ -704,9 +757,9 @@ class _BaseDdddHandler(BaseHandler):
             rtv["状态"] = "OK"
         except HTTPError:
             raise
-        except Exception as e:
-            rtv["状态"] = str(e)
-        _write_json_rtv(self, rtv, indent=self._indent)
+        except Exception:
+            rtv["状态"] = "输入无效或处理失败"
+        _write_json_rtv(self, rtv)
 
     @authenticated
     async def get(self):
@@ -729,16 +782,12 @@ class DdddOcrHandler(_BaseDdddHandler):
 
 
 class DdddDetHandler(_BaseDdddHandler):
-    _indent = None
-
     async def _invoke(self, server, body):
         img = await get_img(self._param(body, "img", ""), self._param(body, "imgurl", ""))
         return await _run_in_executor(server.detection, img)
 
 
 class DdddSlideHandler(_BaseDdddHandler):
-    _indent = None
-
     async def _invoke(self, server, body):
         imgtarget = await get_img(self._param(body, "imgtarget", ""), "")
         imgbg = await get_img(self._param(body, "imgbg", ""), "")

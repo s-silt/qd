@@ -10,18 +10,15 @@ import base64
 import datetime
 import json
 import os
-import re
 import sqlite3
 import time
 import traceback
 
-from Crypto.Hash import MD5
 from tornado import gen, iostream
 from tornado.web import authenticated
 
 import config
 from db import TaskState as Task
-from libs import mcrypto as crypto
 from libs.funcs import Pusher
 from libs.signin_workbench import validate_script
 from web.handlers.base import BaseHandler, logger_web_handler
@@ -181,11 +178,9 @@ class UserRegPushSw(BaseHandler):
                     if name in env:
                         flg |= mask
 
-                for key in env:
-                    for match in re.findall(r"(.+?)pushen", key):
-                        tid = int(match)
-                        if tid in task_by_id:
-                            task_by_id[tid]['pushsw']["pushen"] = True
+                for tid, task in task_by_id.items():
+                    if f"{tid} pushen" in env or f"{tid}pushen" in env:
+                        task['pushsw']["pushen"] = True
 
                 await self.db.user.mod(userid, noticeflg=flg, sql_session=sql_session)
                 for task in tasks:
@@ -592,12 +587,6 @@ class UserSetNewPWDHandler(BaseHandler):
                 if await self.db.user.challenge_md5(envs['adminmail'], envs['adminpwd'], sql_session=sql_session) and (adminuser['role'] == 'admin'):
                     if len(new_pwd) >= 6:
                         await self.db.user.mod(userid, password=new_pwd, sql_session=sql_session)
-                        user = await self.db.user.get(userid, fields=('email', 'password', 'password_md5'), sql_session=sql_session)
-                        hash = MD5.new()
-                        hash.update(new_pwd.encode('utf-8'))
-                        tmp = crypto.password_hash(hash.hexdigest(), await self.db.user.decrypt(userid, user['password'], sql_session=sql_session))
-                        if user['password_md5'] != tmp:
-                            await self.db.user.mod(userid, password_md5=tmp, sql_session=sql_session)
                         if not await self.db.user.challenge(envs['usermail'], new_pwd, sql_session=sql_session):
                             raise Exception('修改失败')
                     else:

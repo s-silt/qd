@@ -7,7 +7,6 @@
 import time
 
 import umsgpack
-from Crypto.Hash import MD5
 from sqlalchemy import VARBINARY, Column, Integer, String, text
 from sqlalchemy.dialects.mysql import INTEGER, TINYINT
 
@@ -121,7 +120,7 @@ class User(BaseDB, AlchemyMixin):
         userkey = umsgpack.unpackb(crypto.password_hash(password))[0]
 
         pw_hash = crypto.password_hash(password)
-        password_md5_hash = crypto.password_hash(MD5.new(password.encode('utf-8')).hexdigest(), pw_hash)
+        password_md5_hash = crypto.legacy_client_verifier(password, pw_hash)
 
         insert = dict(
             email=email,
@@ -165,9 +164,7 @@ class User(BaseDB, AlchemyMixin):
             pw_hash = crypto.password_hash(raw_password)
             kwargs['password'] = await self.encrypt(id, pw_hash, sql_session=sql_session)
             if 'password_md5' not in kwargs and isinstance(raw_password, str):
-                kwargs['password_md5'] = crypto.password_hash(
-                    MD5.new(raw_password.encode('utf-8')).hexdigest(), pw_hash
-                )
+                kwargs['password_md5'] = crypto.legacy_client_verifier(raw_password, pw_hash)
 
         if 'token' in kwargs:
             kwargs['token'] = await self.encrypt(id, crypto.password_hash(kwargs['token']), sql_session=sql_session)
