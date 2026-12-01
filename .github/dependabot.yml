@@ -5,13 +5,23 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    groups:
+      aiohttp-stack:
+        patterns:
+          - "aiohttp*"
+          - "yarl"
+          - "multidict"
+          - "propcache"
+          - "frozenlist"
+          - "aiosignal"
+          - "aiohappyeyeballs"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
-  - package-ecosystem: "npm"
-    directory: "/web"
+  - package-ecosystem: "gomod"
+    directory: "/services/playwright-go"
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 5

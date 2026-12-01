@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed & Fixed
 
+- 安全依赖：升级 `aiohttp 3.14.5`（含 `yarl 1.25.1` 等关联子依赖）、`tornado 6.6.1`、`cryptography 50.0.2`、`certifi 2026.11.20` 与 `setuptools 84.2.1`，清零 30 条 Dependabot 安全告警，并在 `.github/dependabot.yml` 配置 `aiohttp` 更新组与 `playwright-go` 模块扫描。
 - 移除三份已失效的内置签到示例和对应教程。
 - 移除旧版双栈冗余文件、静态构建化石、`Dockerfile.ja3`、`Dockerfile.lite` 及上游失效工作流，重构 `Dockerfile` 为 Python 3.12 两阶段精简镜像（支持 `INSTALL_PLAYWRIGHT=1`）。
 - 核心依赖延迟加载（`redis`/`faker`/`charset_normalizer`/`RSA`/`passlib`/`ddddocr`/`aiohttp`），新增闲置浏览器与 App Studio 会话收割器及 `SIGINT`/`SIGTERM` `WriteBatcher` 排空关停。
