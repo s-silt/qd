@@ -102,6 +102,12 @@
     ));
   }
 
+  function routeInteger(value) {
+    if (!/^\d+$/.test(value)) return null;
+    const number = Number(value);
+    return Number.isSafeInteger(number) ? number : null;
+  }
+
   // ---------- 2. Toast Notifications ----------
   const QDToast = {
     show(message, kind = 'info', opts = {}) {
@@ -1171,9 +1177,10 @@
     const totalLogBtn = event.target.closest('[data-total-log-go]');
     if (totalLogBtn) {
       event.preventDefault();
-      const days = document.getElementById('day')?.value?.trim();
-      const uid = totalLogBtn.dataset.totalLogGo;
-      if (days && uid) window.location.assign(`/task/${uid}/log/total/${days}`);
+      const days = routeInteger(document.getElementById('day')?.value.trim());
+      const uid = routeInteger(totalLogBtn.dataset.totalLogGo);
+      if (days > 0 && uid > 0) window.location.assign(`/task/${uid}/log/total/${days}`);
+      else QDToast.show('请输入有效的日志天数', 'warning');
       return;
     }
   });
@@ -1328,14 +1335,17 @@
     }
 
     if (mode === 'notepad') {
-      const uid = form.dataset.userid;
-      const email = form.querySelector('[name="email"]')?.value || '';
-      const pwd = md5Hex(form.querySelector('[name="pwd"]')?.value || '');
+      const uid = routeInteger(form.dataset.userid);
+      if (!uid) return;
       const nid = form.querySelector('#notepad_list')?.value || '1';
       if (action === 'view') {
-        window.location.assign(`/util/toolbox/${uid}/notepad/${nid || '0'}`);
+        const number = routeInteger(nid.trim());
+        if (number === null) QDToast.show('请输入有效的记事本编号', 'warning');
+        else window.location.assign(`/util/toolbox/${uid}/notepad/${number}`);
         return;
       }
+      const email = form.querySelector('[name="email"]')?.value || '';
+      const pwd = md5Hex(form.querySelector('[name="pwd"]')?.value || '');
       const isListOp = action === 'add' || action === 'delete';
       const url = isListOp ? `/util/toolbox/${uid}/notepad/list` : `/util/toolbox/${uid}/notepad`;
       const params = new URLSearchParams({
