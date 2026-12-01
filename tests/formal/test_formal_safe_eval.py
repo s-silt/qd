@@ -20,6 +20,16 @@ def test_numeric_fast_path_respects_scope_and_variable_types():
         se.unsafe_eval(compile("1 + 1", "<test>", "eval"), {})
 
 
+def test_interpreted_template_expressions_and_assignment():
+    values = {"items": [1, 2, 3]}
+    assert se.safe_eval("sum(x for x in items if x > 1)", values) == 5
+    assert se.safe_eval("list(map(lambda x: x + 1, items))", values) == [2, 3, 4]
+    assert se.safe_eval("total = sum(items)", values, mode="exec", nocopy=True) is None
+    assert values["total"] == 6 and "x" not in values
+    with pytest.raises(ZeroDivisionError):
+        se.safe_eval("1 / 0")
+
+
 def test_formal_z3_opcode_partition_disjointness() -> None:
     """Prove via Z3 bitmask constraints that safe opcodes and blacklisted opcodes are disjoint."""
     s = z3.Solver()

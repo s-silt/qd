@@ -24,6 +24,7 @@ import sys
 import threading
 import types
 import unicodedata
+from collections import ChainMap
 from types import CodeType
 
 # import multiprocessing
@@ -331,8 +332,17 @@ def _numeric_step(node):
 
 
 @timeout(config.unsafe_eval_timeout)
-def _timed_eval(validated_code, globals_dict, locals_dict=None):
-    return eval(validated_code, globals_dict, locals_dict)  # pylint: disable=eval-used
+def _timed_eval(tree, expr, globals_dict, locals_dict=None):
+    from libs._utils.expression_interpreter import TemplateInterpreter
+
+    symbols = ChainMap(globals_dict, globals_dict.get("__builtins__", {}))
+    if locals_dict is not None:
+        symbols = symbols.new_child(locals_dict)
+    interpreter = TemplateInterpreter(symbols)
+    if isinstance(tree, ast.Expression):
+        return interpreter.run(tree.body, expr=expr, with_raise=True)
+    interpreter.run(tree, expr=expr, with_raise=True)
+    return None
 
 
 def unsafe_eval(expr, globals_dict=None, locals_dict=None):
@@ -422,6 +432,10 @@ def _check_safe_ast(expr, mode="eval") -> bool:
     tree = ast.parse(expr, mode=mode)
     fast_pure = (mode == "eval")
     for node in ast.walk(tree):
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            name = node.id if isinstance(node, ast.Name) else node.attr
+            if "__" in name or name in _UNSAFE_ATTRIBUTES:
+                raise NameError(f"Access to forbidden name {name!r}")
         if isinstance(node, ast.Pow):
             raise BadCompilingInput("Power operation is not allowed")
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
@@ -457,13 +471,14 @@ def _compile_expr_cached(expr: str, allowed_codes: frozenset, mode: str, filenam
     fast_pure = _check_safe_ast(expr, mode=mode)
     code_obj = compile(expr, filename, mode)
     assert_valid_codeobj(allowed_codes, code_obj, expr)
+    tree = ast.parse(expr, filename=filename, mode=mode)
     numeric = None
     if fast_pure and len(expr) <= 512:
         try:
-            numeric = _numeric_step(ast.parse(expr, mode="eval").body)
+            numeric = _numeric_step(tree.body)
         except _UseTimedEvaluator:
             pass
-    return code_obj, numeric
+    return code_obj, numeric, tree
 
 
 def _validated_expr(expr, allowed_codes, mode="eval", filename=None):
@@ -490,7 +505,7 @@ def _validated_expr(expr, allowed_codes, mode="eval", filename=None):
 
 
 def test_expr(expr, allowed_codes, mode="eval", filename=None):
-    code, _ = _validated_expr(expr, allowed_codes, mode, filename)
+    code, _, _ = _validated_expr(expr, allowed_codes, mode, filename)
     return code
 
 
@@ -509,8 +524,8 @@ def const_eval(expr):
     ...
     ValueError: opcode BINARY_ADD not allowed
     """
-    c = test_expr(expr, _CONST_OPCODES)
-    return _timed_eval(c, {"__builtins__": {}})
+    _, _, tree = _validated_expr(expr, _CONST_OPCODES)
+    return _timed_eval(tree, expr, {})
 
 
 def expr_eval(expr):
@@ -528,8 +543,8 @@ def expr_eval(expr):
     ...
     ValueError: opcode LOAD_NAME not allowed
     """
-    c = test_expr(expr, _EXPR_OPCODES)
-    return _timed_eval(c, {"__builtins__": {}})
+    _, _, tree = _validated_expr(expr, _EXPR_OPCODES)
+    return _timed_eval(tree, expr, {})
 
 
 def _import(name, globals=None, locals=None, fromlist=None, level=-1):
@@ -628,14 +643,14 @@ def safe_eval(expr, globals_dict=None, locals_dict=None, mode="eval", nocopy=Fal
         if locals_dict is None:
             locals_dict = {}
         locals_dict.update(_BUILTINS)
-    c, numeric = _validated_expr(expr, _SAFE_OPCODES, mode=mode, filename=filename)
+    _, numeric, tree = _validated_expr(expr, _SAFE_OPCODES, mode=mode, filename=filename)
     try:
         if numeric is not None and locals_dict is None and type(globals_dict) is dict:
             try:
                 return _number(numeric(globals_dict))
             except _UseTimedEvaluator:
                 pass
-        return _timed_eval(c, globals_dict, locals_dict)
+        return _timed_eval(tree, expr, globals_dict, locals_dict)
     except ZeroDivisionError:
         raise
     except Exception as e:
