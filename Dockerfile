@@ -38,12 +38,14 @@ COPY --from=builder /opt/venv /opt/venv
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
+    libatomic1 \
     libglib2.0-0 \
     libgomp1 \
     tzdata \
     && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone \
-    && if [ "$INSTALL_PLAYWRIGHT" = "1" ] && [ -x /opt/venv/bin/playwright ]; then \
-        /opt/venv/bin/playwright install --with-deps chromium; \
+    && if [ "$INSTALL_PLAYWRIGHT" = "1" ]; then \
+        playwright install --with-deps chromium \
+        && python -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); b = p.chromium.launch(); b.close(); p.stop()"; \
     fi \
     && rm -rf /var/lib/apt/lists/* /root/.cache
 
