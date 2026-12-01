@@ -94,7 +94,7 @@
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2.5">
           <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">我的任务</h2>
-          <span class="qd-badge qd-badge-neutral hidden" data-selected-count>0</span>
+          <span class="qd-badge qd-badge-neutral" data-selected-count hidden>0</span>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <a href="/task/new" class="qd-btn qd-btn-primary text-xs modal_load" title="新建任务">+ 新建任务</a>
@@ -168,16 +168,11 @@
                 <button type="button" class="qd-pin-btn" data-pin-task="{{ task.id }}" aria-pressed="false" title="置顶任务">☆</button>
                 <div class="min-w-0 flex-1">
                   <div class="flex flex-wrap items-center gap-1.5">
-                    {% if task.disabled %}
-                    <span class="qd-badge qd-badge-warning" data-task-disabled-badge>禁用</span>
-                    {% else %}
-                    <span class="qd-badge qd-badge-warning hidden" data-task-disabled-badge>禁用</span>
-                    {% endif %}
+                    {% set clean_note = (task.note or '') | trim %}
+                    <span class="qd-badge qd-badge-warning" data-task-disabled-badge {% if not task.disabled %}hidden{% endif %}>禁用</span>
                     {{ utils.tplname(task.tpl) if task.tpl else "[已删除]" }}
-                    <button type="button" class="qd-inline-note text-xs px-1.5 py-0.5 truncate max-w-[12rem]" data-quick-note="{{ task.id }}" data-note-val="{{ task.note or '' }}" title="{{ task.note or '点击添加备注' }}">{{ (task.note | truncate(18, killwords=True, leeway=0)) if task.note else '+ 备注' }}</button>
-                    {% if task.note %}
-                    <button type="button" class="qd-copy-chip text-[11px]" data-copy-text="{{ task.note }}" title="复制完整备注">复制</button>
-                    {% endif %}
+                    <button type="button" class="qd-inline-note text-xs px-1.5 py-0.5 truncate max-w-[12rem]" data-quick-note="{{ task.id }}" data-note-val="{{ clean_note }}" title="{{ clean_note or '点击添加备注' }}">{{ (clean_note | truncate(18, killwords=True, leeway=0)) if clean_note else '+ 备注' }}</button>
+                    <button type="button" class="qd-copy-chip text-[11px]" data-task-note-copy data-copy-text="{{ clean_note }}" title="复制完整备注" {% if not clean_note %}hidden{% endif %}>复制</button>
                   </div>
                 </div>
               </div>

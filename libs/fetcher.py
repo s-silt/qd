@@ -37,10 +37,16 @@ from libs.rolling_session import (
     classify_signin_outcome,
     compute_session_expires_at,
     merge_rfc6265_cookies,
+    parse_set_cookie_header,
 )
 from libs.safe_eval import safe_eval
 from libs.security import resolve_blocked_reason
-from libs.signin_receipt import receipt_log, site_signin_receipt
+from libs.signin_receipt import (
+    collect_trial_known_values,
+    receipt_log,
+    sanitize_trial_error,
+    site_signin_receipt,
+)
 
 logger_fetcher = Log("QD.Http.Fetcher").getlogger()
 if config.use_pycurl:
@@ -1147,15 +1153,32 @@ class Fetcher(object):
             if hasattr(response.headers, "get_list")
             else []
         )
+        effective_url = str(getattr(response, "effective_url", None) or response.request.url)
         if raw_set_cookies and isinstance(env, dict):
-            env["_last_set_cookies"] = list(env.get("_last_set_cookies") or []) + raw_set_cookies
+            existing = list(env.get("_last_set_cookies") or [])
+            existing.extend((hdr, effective_url) for hdr in raw_set_cookies)
+            deduped: Dict[Any, Any] = {}
+            for idx, item in enumerate(existing):
+                if isinstance(item, (tuple, list)) and len(item) == 2:
+                    raw_hdr, hdr_url = item
+                else:
+                    raw_hdr, hdr_url = item, effective_url
+                parsed = parse_set_cookie_header(raw_hdr, request_url=str(hdr_url or ""))
+                ck_key: Any = (
+                    (parsed["domain"].lstrip("."), parsed["path"], parsed["name"])
+                    if parsed is not None
+                    else ("_raw", idx)
+                )
+                deduped.pop(ck_key, None)
+                deduped[ck_key] = item
+            env["_last_set_cookies"] = list(deduped.values())[-256:]
         if env["session"] is not _EMPTY_COOKIES:
             env["session"].extract_cookies_to_jar(response.request, response)
             if raw_set_cookies:
                 cleaned = merge_rfc6265_cookies(
                     env["session"].to_json() if hasattr(env["session"], "to_json") else env["session"],
                     set_cookie_headers=raw_set_cookies,
-                    request_url=str(response.request.url),
+                    request_url=effective_url,
                 )
                 rebuilt = cookie_utils.CookieSession()
                 rebuilt.from_json(cleaned)
@@ -1599,7 +1622,9 @@ class Fetcher(object):
                     env = result["env"]
                 except Exception as e:
                     if observe_step:
-                        observe_step(entry, None, False, {})
+                        known_vals = collect_trial_known_values(env.get("variables"))
+                        err_raw = str(e) or type(e).__name__
+                        observe_step(entry, None, False, {"error": sanitize_trial_error(err_raw, known_vals)})
                     if config.debug:
                         logger_fetcher.exception(e)
                     raise Exception(

@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed & Fixed
 
+- 会话与控制台修复：修复 `CookieSession.from_json` 在响应含 `HttpOnly` / `SameSite` 或浏览器扩展属性时抛出 `create_cookie()` 参数异常的问题，补齐 RFC 6265 `Domain=` 规范化、跨域隔离、历史重复裸域 Cookie 自愈与 `_last_set_cookies` 按键去重；统一 `/task/<id>/run` 手动运行与定时 `worker` 的滚动会话读写、分组共享缓存及任务级异步互斥锁（含等锁后调度态与删除态复核）；模板试跑（`/tpl/<id>/run?format=json`）透传经多层编码与代理口令脱敏的具体异常原因；修复控制台 `/my/` 启用任务误显黄色禁用徽章与空白备注误显复制按钮的问题。
 - 安全依赖：升级 `aiohttp 3.14.5`（含 `yarl 1.25.1` 等关联子依赖）、`tornado 6.6.1`、`cryptography 50.0.2`、`certifi 2026.11.20` 与 `setuptools 84.2.1`，清零 30 条 Dependabot 安全告警，并在 `.github/dependabot.yml` 配置 `aiohttp` 更新组与 `playwright-go` 模块扫描。
 - 移除三份已失效的内置签到示例和对应教程。
 - 移除旧版双栈冗余文件、静态构建化石、`Dockerfile.ja3`、`Dockerfile.lite` 及上游失效工作流，重构 `Dockerfile` 为 Python 3.12 两阶段精简镜像（支持 `INSTALL_PLAYWRIGHT=1`）。
@@ -28,7 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Tests
 
-- `pytest tests/ -q`：**451 passed, 4 skipped**；AST 变异测试：**60/64 killed (93.75%)**。
+- `pytest tests/ -q`：**453 passed, 4 skipped**；AST 变异测试：**60/64 killed (93.75%)**。
 
 ## [20261002] - 2026-10-02
 

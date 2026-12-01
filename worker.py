@@ -13,7 +13,8 @@ import random
 import re
 import time
 import traceback
-from typing import Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
+import weakref
 
 import tornado.ioloop
 import tornado.log
@@ -38,8 +39,19 @@ from libs.signin_workbench import PageVerification, VerificationNeeded, Workbenc
 
 logger_worker = Log('QD.Worker').getlogger()
 browser_task_locks = set()
+_TASK_EXEC_LOCKS: "weakref.WeakValueDictionary[int, asyncio.Lock]" = weakref.WeakValueDictionary()
 _SHARED_GROUP_SESSIONS: Dict[tuple, tuple] = {}
 _MAX_SHARED_GROUP_SESSIONS = 512
+
+
+def get_task_exec_lock(task_id: int) -> asyncio.Lock:
+    """Return an ephemeral per-task lock serializing scheduled worker and manual TaskRunHandler runs."""
+    tid = int(task_id)
+    lock = _TASK_EXEC_LOCKS.get(tid)
+    if lock is None:
+        lock = asyncio.Lock()
+        _TASK_EXEC_LOCKS[tid] = lock
+    return lock
 
 
 def _put_shared_group_session(key: tuple, value: tuple) -> None:
@@ -48,6 +60,73 @@ def _put_shared_group_session(key: tuple, value: tuple) -> None:
     elif len(_SHARED_GROUP_SESSIONS) >= _MAX_SHARED_GROUP_SESSIONS:
         _SHARED_GROUP_SESSIONS.pop(next(iter(_SHARED_GROUP_SESSIONS)), None)
     _SHARED_GROUP_SESSIONS[key] = value
+
+
+async def load_task_runtime_env(
+    db: DB,
+    task: Dict[str, Any],
+    sql_session=None,
+) -> Tuple[Dict[str, Any], Dict[str, Any], List[Dict[str, Any]]]:
+    """Load task init_env merged with persisted rolling session vars, metadata, cookies, and shared group cache."""
+    init_vars = await db.user.decrypt(task['userid'], task['init_env'], sql_session=sql_session)
+    if not isinstance(init_vars, dict):
+        init_vars = {}
+    prior_vars: Dict[str, Any] = {}
+    raw_env = task.get('env')
+    if raw_env:
+        dec_env = await db.user.decrypt(task['userid'], raw_env, sql_session=sql_session)
+        if isinstance(dec_env, dict):
+            prior_vars = dec_env
+            for rk in RollingSessionJar.ROLLING_KEYS:
+                if rk in dec_env and dec_env[rk] and not init_vars.get(rk):
+                    init_vars[rk] = dec_env[rk]
+            for mk in ('_expires_at', '_auth_gen', '_retired_refresh_tokens', '_account_group'):
+                if mk in dec_env and mk not in init_vars:
+                    init_vars[mk] = dec_env[mk]
+    prior_cookies: List[Dict[str, Any]] = []
+    raw_sess = task.get('session')
+    if raw_sess:
+        dec_sess = await db.user.decrypt(task['userid'], raw_sess, sql_session=sql_session)
+        if isinstance(dec_sess, list):
+            prior_cookies = dec_sess
+    acct_group = init_vars.get('_account_group')
+    if acct_group and (task['userid'], acct_group) in _SHARED_GROUP_SESSIONS:
+        g_vars, g_cookies = _SHARED_GROUP_SESSIONS[(task['userid'], acct_group)]
+        for rk in RollingSessionJar.ROLLING_KEYS:
+            if g_vars.get(rk):
+                init_vars[rk] = g_vars[rk]
+                prior_vars[rk] = g_vars[rk]
+        if g_cookies:
+            prior_cookies = list(g_cookies)
+    init_vars.setdefault('_userid', task['userid'])
+    init_vars.setdefault('_task_id', task['id'])
+    return dict(variables=init_vars, session=list(prior_cookies)), prior_vars, prior_cookies
+
+
+def commit_task_runtime_session(
+    userid: int,
+    prior_vars: Any,
+    prior_cookies: Any,
+    new_env: Dict[str, Any],
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """Atomically merge rolling vars/cookies on success and publish to the shared account-group cache."""
+    raw_out_sess = (
+        new_env['session'].to_json()
+        if hasattr(new_env.get('session'), 'to_json')
+        else new_env.get('session')
+    )
+    merged_vars, merged_cookies = RollingSessionJar.merge_atomic(
+        prior_vars,
+        prior_cookies,
+        new_env.get('variables'),
+        raw_out_sess,
+        succeeded=True,
+        set_cookie_headers=new_env.get('_last_set_cookies') or (),
+    )
+    acct_group = merged_vars.get('_account_group')
+    if acct_group:
+        _put_shared_group_session((userid, acct_group), (merged_vars, merged_cookies))
+    return merged_vars, merged_cookies
 
 
 @functools.lru_cache(maxsize=512)
@@ -424,7 +503,24 @@ class BaseWorker:
 
     async def do(self, task, *, manual=False):
         if not task.get('browser_state'):
-            return await self._do(task)
+            async with get_task_exec_lock(task['id']):
+                batcher = getattr(self.db, 'batcher', None)
+                if batcher is not None:
+                    await batcher.flush()
+                task_getter = getattr(self.db.task, 'get', None)
+                if callable(task_getter):
+                    fresh = await task_getter(task['id'])
+                    if not fresh:
+                        return False
+                    if not manual:
+                        if bool(fresh.get('disabled')) and not bool(task.get('disabled')):
+                            return False
+                        if fresh.get('next') != task.get('next') and (
+                            fresh.get('next') is None or fresh['next'] > time.time()
+                        ):
+                            return False
+                    task = fresh
+                return await self._do(task, manual=manual)
         taskid = task['id']
         if taskid in browser_task_locks:
             return False
@@ -472,37 +568,10 @@ class BaseWorker:
 
         async def _build_task_env(sql_sess=None):
             nonlocal prior_vars, prior_cookies
-            init_vars = await self.db.user.decrypt(task['userid'], task['init_env'], sql_session=sql_sess)
-            if not isinstance(init_vars, dict):
-                init_vars = {}
-            raw_env = task.get('env')
-            if raw_env:
-                dec_env = await self.db.user.decrypt(task['userid'], raw_env, sql_session=sql_sess)
-                if isinstance(dec_env, dict):
-                    prior_vars = dec_env
-                    for rk in RollingSessionJar.ROLLING_KEYS:
-                        if rk in dec_env and dec_env[rk] and not init_vars.get(rk):
-                            init_vars[rk] = dec_env[rk]
-                    for mk in ('_expires_at', '_auth_gen', '_retired_refresh_tokens', '_account_group'):
-                        if mk in dec_env and mk not in init_vars:
-                            init_vars[mk] = dec_env[mk]
-            raw_sess = task.get('session')
-            if raw_sess:
-                dec_sess = await self.db.user.decrypt(task['userid'], raw_sess, sql_session=sql_sess)
-                if isinstance(dec_sess, list):
-                    prior_cookies = dec_sess
-            acct_group = init_vars.get('_account_group')
-            if acct_group and (task['userid'], acct_group) in _SHARED_GROUP_SESSIONS:
-                g_vars, g_cookies = _SHARED_GROUP_SESSIONS[(task['userid'], acct_group)]
-                for rk in RollingSessionJar.ROLLING_KEYS:
-                    if g_vars.get(rk):
-                        init_vars[rk] = g_vars[rk]
-                        prior_vars[rk] = g_vars[rk]
-                if g_cookies:
-                    prior_cookies = list(g_cookies)
-            init_vars.setdefault('_userid', task['userid'])
-            init_vars.setdefault('_task_id', task['id'])
-            return dict(variables=init_vars, session=list(prior_cookies))
+            env, prior_vars, prior_cookies = await load_task_runtime_env(
+                self.db, task, sql_session=sql_sess
+            )
+            return env
 
         # ------------------------------------------------------------------ #
         # Phase 1: 取数 + 校验 + 解密输入 + 执行签到 (HAR / Browser 分离执行).
@@ -592,22 +661,9 @@ class BaseWorker:
             # --- 成功善后: 算下次时间 / 写成功日志 / 更新 task (独立事务或批量写) ---
             next_committed = False
             try:
-                raw_out_sess = (
-                    new_env['session'].to_json()
-                    if hasattr(new_env['session'], 'to_json')
-                    else new_env['session']
+                merged_vars, merged_cookies = commit_task_runtime_session(
+                    task['userid'], prior_vars, prior_cookies, new_env
                 )
-                merged_vars, merged_cookies = RollingSessionJar.merge_atomic(
-                    prior_vars,
-                    prior_cookies,
-                    new_env.get('variables'),
-                    raw_out_sess,
-                    succeeded=True,
-                    set_cookie_headers=new_env.get('_last_set_cookies') or (),
-                )
-                acct_group = merged_vars.get('_account_group')
-                if acct_group:
-                    _put_shared_group_session((task['userid'], acct_group), (merged_vars, merged_cookies))
                 if use_batcher:
                     variables = await self.db.user.encrypt(task['userid'], merged_vars)
                     session = await self.db.user.encrypt(task['userid'], merged_cookies)

@@ -7,6 +7,7 @@
 # form requests&tornado
 
 import http.cookiejar as cookielib
+import math
 import time
 from http.cookiejar import _warn_unhandled_exception  # type:ignore
 from http.cookiejar import parse_ns_headers  # type:ignore
@@ -31,13 +32,93 @@ def _debug(*args):
 setattr(cookielib, '_debug', _debug)
 
 
+_SAMESITE_MAP = {'strict': 'Strict', 'lax': 'Lax', 'none': 'None', 'no_restriction': 'None'}
+_SAMESITE_IGNORE = frozenset({'unspecified'})
+
+
+def _as_bool(val, default=False):
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        return val.strip().lower() not in ('', '0', 'false', 'no', 'off')
+    return bool(val)
+
+
 def dump_cookie(cookie: cookielib.Cookie):
     result = {}
     for key in ('name', 'value', 'expires', 'secure', 'port', 'domain', 'path',
                 'discard', 'comment', 'comment_url', 'rfc2109'):
         result[key] = getattr(cookie, key)
-    result['rest'] = cookie._rest  # type: ignore # pylint:disable=protected-access
+    rest = dict(cookie._rest) if isinstance(getattr(cookie, '_rest', None), dict) else {}  # type: ignore # pylint:disable=protected-access
+    result['rest'] = rest
+    if any(str(k).lower() == 'httponly' for k in rest):
+        result['httpOnly'] = True
+    for k, v in rest.items():
+        if str(k).lower() == 'samesite' and isinstance(v, str) and v.strip():
+            low = v.strip().lower()
+            if low not in _SAMESITE_IGNORE:
+                result['sameSite'] = _SAMESITE_MAP.get(low, v.strip())
+            break
     return result
+
+
+def _normalize_cookie_kwargs(cookie):
+    """Normalize persisted/browser cookie dicts into requests.cookies.create_cookie kwargs."""
+    if not isinstance(cookie, dict):
+        return None
+    name = str(cookie.get('name') or '').strip()
+    if not name:
+        return None
+    raw_val = cookie.get('value')
+    value = '' if raw_val is None else str(raw_val)
+
+    rest = dict(cookie['rest']) if isinstance(cookie.get('rest'), dict) else {}
+    http_only = cookie.get('httpOnly', cookie.get('httponly'))
+    if http_only is True:
+        if not any(str(k).lower() == 'httponly' for k in rest):
+            rest['HttpOnly'] = None
+    elif http_only is False:
+        for k in [k for k in rest if str(k).lower() == 'httponly']:
+            rest.pop(k, None)
+    same_site = cookie.get('sameSite', cookie.get('samesite'))
+    if isinstance(same_site, str) and same_site.strip():
+        low_ss = same_site.strip().lower()
+        for k in [k for k in rest if str(k).lower() == 'samesite']:
+            rest.pop(k, None)
+        if low_ss not in _SAMESITE_IGNORE:
+            rest['SameSite'] = _SAMESITE_MAP.get(low_ss, same_site.strip())
+
+    expires = None
+    if not _as_bool(cookie.get('session'), False):
+        raw_exp = cookie.get('expires', cookie.get('expirationDate'))
+        if isinstance(raw_exp, (int, float)) and not isinstance(raw_exp, bool) and math.isfinite(raw_exp):
+            expires = int(raw_exp) if raw_exp >= 0 else None
+        elif isinstance(raw_exp, str) and raw_exp.strip():
+            try:
+                parsed_exp = float(raw_exp.strip())
+                if math.isfinite(parsed_exp) and parsed_exp >= 0:
+                    expires = int(parsed_exp)
+            except (ValueError, OverflowError):
+                expires = None
+
+    raw_version = cookie.get('version')
+    return {
+        'name': name,
+        'value': value,
+        'version': int(raw_version) if isinstance(raw_version, int) and not isinstance(raw_version, bool) else 0,
+        'port': str(cookie['port']) if cookie.get('port') else None,
+        'domain': str(cookie['domain']) if isinstance(cookie.get('domain'), str) else '',
+        'path': str(cookie['path']) if isinstance(cookie.get('path'), str) and cookie.get('path') else '/',
+        'secure': _as_bool(cookie.get('secure'), False),
+        'expires': expires,
+        'discard': _as_bool(cookie['discard'], expires is None) if 'discard' in cookie else (expires is None),
+        'comment': str(cookie['comment']) if cookie.get('comment') is not None else None,
+        'comment_url': str(cookie['comment_url']) if cookie.get('comment_url') is not None else None,
+        'rfc2109': _as_bool(cookie.get('rfc2109'), False),
+        'rest': rest,
+    }
 
 
 class CookieSession(RequestsCookieJar):
@@ -120,8 +201,18 @@ class CookieSession(RequestsCookieJar):
         return cookies
 
     def from_json(self, data):
+        if not data:
+            return
+        if isinstance(data, dict):
+            for name, val in data.items():
+                key = str(name or '').strip()
+                if key:
+                    self.set(key, '' if val is None else str(val))
+            return
         for cookie in data:
-            self.set(**cookie)
+            normalized = _normalize_cookie_kwargs(cookie)
+            if normalized is not None:
+                self.set(**normalized)
 
     def to_json(self):
         result = []

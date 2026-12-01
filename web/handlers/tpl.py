@@ -14,7 +14,7 @@ from tornado.web import HTTPError, authenticated
 import config
 from db import TaskState as Task
 from libs.parse_url import parse_url
-from libs.signin_receipt import SigninTrial
+from libs.signin_receipt import SigninTrial, collect_trial_known_values, sanitize_trial_error
 from libs.signin_tasks import load_browser_template_detail
 from libs.signin_workbench import WorkbenchError, WorkbenchPermissionError
 from web.handlers.base import BaseHandler, logger_web_handler
@@ -189,14 +189,24 @@ class TPLRunHandler(BaseHandler):
                     logger_web_handler.info(
                         'Template editor trial failed for user %d (%s)', user['id'], type(e).__name__
                     )
-                    detail = str(e)
+                    detail = str(e) or type(e).__name__
                     match = re.match(r"^Failed at (\d+)/\d+", detail)
+                    known_vals = collect_trial_known_values(env.get("variables"))
+                    safe_err = sanitize_trial_error(detail, known_vals)
                     if "Fail assert" in detail:
-                        message = "响应没有通过这一步的判定。请检查成功条件、失败条件或前一步传入的值。"
+                        message = (
+                            f"响应没有通过这一步的判定（{safe_err}）。请检查成功条件、失败条件或前一步传入的值。"
+                            if safe_err else
+                            "响应没有通过这一步的判定。请检查成功条件、失败条件或前一步传入的值。"
+                        )
                     elif "未发起任何 HTTP 请求" in detail:
                         message = "没有发出任何请求。请检查已启用的步骤及流程条件。"
                     else:
-                        message = "这一步未能完成。请检查请求地址、输入变量和网络连接。"
+                        message = (
+                            f"这一步未能完成（{safe_err}）。请检查请求地址、输入变量和网络连接。"
+                            if safe_err else
+                            "这一步未能完成。请检查请求地址、输入变量和网络连接。"
+                        )
                     return await self.finish(trial.payload(False, int(match.group(1)) if match else None, message))
                 logger_web_handler.error('UserID:%d tplID:%d failed! \r\n%s', user.get(
                     'id', -1) or -1, int(tplid or -1), str(e).replace('\\r\\n', '\r\n'), exc_info=config.traceback_print)

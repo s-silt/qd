@@ -26,13 +26,17 @@ from db import basedb
 from db.db_converter import DBconverter
 from libs.ai.har_pipeline import split_auth_lifecycle_flows
 import libs.fetcher as fetcher_mod
+from libs.cookie_utils import CookieSession
 from libs.fetcher import Fetcher
 from libs.rolling_session import (
+    RollingSessionJar,
     create_signed_session_token,
     extract_jwt_exp,
     merge_rfc6265_cookies,
+    parse_set_cookie_header,
     verify_signed_session_token,
 )
+from libs.signin_receipt import collect_trial_known_values, sanitize_trial_error
 from run import _init_database
 from web.app import Application
 import worker as worker_mod
@@ -371,3 +375,461 @@ def test_ai_auth_lifecycle_splitter_and_mv3_extension_manifest() -> None:
     assert "domainMatchesAllowlist" in sw_text
     opt_html = (ext_dir / "options" / "options.html").read_text(encoding="utf-8")
     assert "syncToken" in opt_html and "syncDomains" in opt_html
+
+
+@pytest.mark.asyncio
+async def test_my_dashboard_enabled_task_hides_disabled_badge_and_css_layers(tmp_path, monkeypatch) -> None:
+    import re
+
+    css_text = (_ROOT / "web" / "static" / "css" / "app.css").read_text(encoding="utf-8")
+    assert css_text.count("@layer components{") == 1
+    comp_idx = css_text.find("@layer components{")
+    badge_idx = css_text.find(".qd-badge{")
+    util_idx = css_text.find("@layer utilities{")
+    assert 0 <= comp_idx < badge_idx < util_idx, "Custom .qd-badge must live inside @layer components before @layer utilities"
+    assert "until-found" in css_text
+
+    db_path = tmp_path / "dashboard_badge_test.db"
+    monkeypatch.setattr(config.sqlite3, "path", str(db_path))
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    monkeypatch.setattr(
+        basedb,
+        "async_session",
+        async_scoped_session(
+            sessionmaker(engine, class_=AsyncSession, expire_on_commit=False),
+            scopefunc=asyncio.current_task,
+        ),
+    )
+    db = await _init_database(logging.getLogger(__name__))
+    await DBconverter().convert_new_type(db)
+    await db.user.add("dash@example.com", "dash-pass-123", "127.0.0.1")
+    user = await db.user.get(email="dash@example.com", fields=("id",))
+
+    tpl_id = await db.tpl.add(user["id"], b"", await db.user.encrypt(user["id"], []), "[]", init_env="{}")
+    await db.tpl.mod(tpl_id, sitename="DashSite", siteurl="https://api.dash.example.com/checkin")
+    enabled_tid = await db.task.add(tpl_id, user["id"], await db.user.encrypt(user["id"], {}))
+    await db.task.mod(enabled_tid, disabled=0, note="   ")
+    disabled_tid = await db.task.add(tpl_id, user["id"], await db.user.encrypt(user["id"], {}))
+    await db.task.mod(disabled_tid, disabled=1, note="real_note")
+
+    cookie = create_signed_value(config.cookie_secret, "user", umsgpack.packb({"id": user["id"]})).decode()
+    app = Application(db)
+    server = HTTPServer(app)
+    sockets = bind_sockets(0, address="127.0.0.1")
+    server.add_sockets(sockets)
+    base = f"http://127.0.0.1:{sockets[0].getsockname()[1]}"
+
+    try:
+        async with aiohttp.ClientSession(cookies={"user": cookie}) as client:
+            resp = await client.get(f"{base}/my/")
+            assert resp.status == 200
+            html = await resp.text()
+
+        en_row = re.search(rf'<tr[^>]*data-task-row="{enabled_tid}"[\s\S]*?</tr>', html)
+        dis_row = re.search(rf'<tr[^>]*data-task-row="{disabled_tid}"[\s\S]*?</tr>', html)
+        assert en_row and dis_row
+
+        en_html = en_row.group(0)
+        dis_html = dis_row.group(0)
+        en_badge = re.search(r'<span[^>]*data-task-disabled-badge[^>]*>', en_html)
+        dis_badge = re.search(r'<span[^>]*data-task-disabled-badge[^>]*>', dis_html)
+        assert en_badge and re.search(r'\shidden(?=[\s>/])', en_badge.group(0))
+        en_cls = re.search(r'class="([^"]*)"', en_badge.group(0))
+        assert en_cls and "hidden" not in en_cls.group(1).split()
+        assert dis_badge and not re.search(r'\shidden(?=[\s>/])', dis_badge.group(0))
+
+        en_copy = re.search(r'<button[^>]*data-task-note-copy[^>]*>', en_html)
+        dis_copy = re.search(r'<button[^>]*data-task-note-copy[^>]*>', dis_html)
+        assert en_copy and re.search(r'\shidden(?=[\s>/])', en_copy.group(0))
+        assert dis_copy and not re.search(r'\shidden(?=[\s>/])', dis_copy.group(0))
+        assert "+ 备注" in en_html
+    finally:
+        await app.fetcher.close()
+        server.stop()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_httponly_set_cookie_multistep_and_trial_diagnostics(tmp_path, monkeypatch) -> None:
+    from urllib.parse import quote_plus
+    from libs.ai.har_redaction import redact_text
+    import tests.test_worker_do as twd
+
+    monkeypatch.setattr(worker_mod, "_SHARED_GROUP_SESSIONS", {})
+
+    # 1. CookieSession.from_json cleanly accepts Playwright storage_state, MV3 cookies, Domain= dedup & Max-Age=0 deletion
+    now = time.time()
+    merged = merge_rfc6265_cookies(
+        [],
+        new_cookies=[
+            {
+                "name": "pw_sess",
+                "value": "pw_val",
+                "domain": "www.kejiwanjia.net",
+                "path": "/",
+                "expires": -1,
+                "httpOnly": True,
+                "secure": True,
+                "sameSite": "no_restriction",
+            },
+            {
+                "name": "ext_sess",
+                "value": "ext_val",
+                "domain": ".kejiwanjia.net",
+                "path": "/",
+                "expirationDate": now + 3600,
+                "httpOnly": True,
+                "hostOnly": False,
+                "storeId": "0",
+                "session": False,
+                "sameSite": "unspecified",
+            },
+        ],
+        request_url="https://www.kejiwanjia.net/wp-json/jwt-auth/v1/token",
+        now=now,
+    )
+    assert {c["name"] for c in merged} == {"pw_sess", "ext_sess"}
+    jar = CookieSession()
+    jar.from_json(merged)
+    assert jar["pw_sess"] == "pw_val"
+    assert jar["ext_sess"] == "ext_val"
+    dumped_pw = next(c for c in jar.to_json() if c["name"] == "pw_sess")
+    dumped_ext = next(c for c in jar.to_json() if c["name"] == "ext_sess")
+    assert dumped_pw.get("sameSite") == "None" and dumped_pw.get("httpOnly") is True
+    assert "sameSite" not in dumped_ext
+
+    class _ReqStub:
+        def __init__(self, url: str) -> None:
+            self.url = url
+            self.headers = {}
+
+    cookie_hdr = jar.get_cookie_header(_ReqStub("https://www.kejiwanjia.net/wp-json/b2/v1/userMission"))
+    assert "pw_sess=pw_val" in cookie_hdr and "ext_sess=ext_val" in cookie_hdr
+
+    # P1-1 / P2-1 / N2: Domain=example.com canonicalizes, self-heals legacy bare+dot duplicates, deletes cleanly, rejects cross-domain
+    assert parse_set_cookie_header("evil=1; Domain=victim.com; Path=/", request_url="https://attacker.example.com/p", now=now) is None
+    assert parse_set_cookie_header("tld=1; Domain=com; Path=/", request_url="https://api.example.com/p", now=now) is None
+    for legacy_prior in (
+        [
+            {"name": "leg", "value": "stale", "domain": "example.com", "path": "/"},
+            {"name": "leg", "value": "fresh", "domain": ".example.com", "path": "/"},
+        ],
+        [
+            {"name": "leg", "value": "fresh", "domain": ".example.com", "path": "/"},
+            {"name": "leg", "value": "stale", "domain": "example.com", "path": "/"},
+        ],
+    ):
+        _, healed = RollingSessionJar.merge_atomic({}, legacy_prior, {}, [], succeeded=True, now=now)
+        assert len(healed) == 1 and healed[0]["domain"] == ".example.com" and healed[0]["value"] == "fresh"
+
+    dom_hdr = ("dom_sid=d1; Domain=example.com; Path=/; HttpOnly; Max-Age=3600", "https://api.example.com/login")
+    dom_jar = CookieSession()
+    dom_jar.from_json(merge_rfc6265_cookies([], set_cookie_headers=[dom_hdr], now=now))
+    _, dom_persisted_1 = RollingSessionJar.merge_atomic(
+        {}, [], {}, dom_jar.to_json(), succeeded=True, set_cookie_headers=[dom_hdr], now=now,
+    )
+    assert len([c for c in dom_persisted_1 if c["name"] == "dom_sid"]) == 1
+    assert dom_persisted_1[0]["domain"] == ".example.com"
+    dom_jar_check = CookieSession()
+    dom_jar_check.from_json(dom_persisted_1)
+    assert dom_jar_check.get_cookie_header(_ReqStub("https://api.example.com/checkin")).count("dom_sid=d1") == 1
+    del_hdr = ("dom_sid=; Domain=example.com; Path=/; Max-Age=0", "https://api.example.com/logout")
+    _, dom_persisted_2 = RollingSessionJar.merge_atomic(
+        {}, dom_persisted_1, {}, [], succeeded=True, set_cookie_headers=[del_hdr], now=now + 10,
+    )
+    assert not any(c["name"] == "dom_sid" for c in dom_persisted_2)
+
+    # P3-2: COOKIE_HDR_VALUE does not double-wrap {{cookie}}}} or swallow the rest of a minified JS line
+    assert redact_text(
+        'Cookie: a=1; b=CookieSecret666\n{"cookie": "JsonSecret"}\n{cookie:e,x:1}'
+    ) == 'Cookie: {{cookie}}\n{"cookie": "{{cookie}}"}\n{cookie:{{cookie}},x:1}'
+
+    # 2. Full 5-step kejiwanjia.net-style flow across Run 1, Run 2 (worker), Run 3 (/task/<id>/run), Run 4 (lock race) + trial redaction
+    seen_login_cookies: list[str] = []
+    seen_mission_auth: list[str] = []
+    run4_entered = asyncio.Event()
+    run4_release = asyncio.Event()
+
+    async def handle_token(request):
+        seen_login_cookies.append(request.headers.get("Cookie", ""))
+        form = await request.post()
+        assert form.get("username") == "u@example.com"
+        assert form.get("password") == "SuperSecretPwd999"
+        run_no = len(seen_login_cookies)
+        if run_no == 4:
+            run4_entered.set()
+            await run4_release.wait()
+        resp = web.Response(
+            status=200,
+            text=json.dumps(
+                {
+                    "token": f"jwt_tok_{run_no}",
+                    "link": "https://www.kejiwanjia.net/u/101",
+                },
+                separators=(",", ":"),
+            ),
+            content_type="application/json",
+        )
+        sid_val = ("xyz", "xyz2", "xyz3", "xyz4")[min(run_no - 1, 3)]
+        resp.headers.add(
+            "Set-Cookie",
+            f"PHPSESSID={sid_val}; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600",
+        )
+        return resp
+
+    async def handle_get_mission(request):
+        assert request.headers.get("Authorization", "").startswith("Bearer jwt_tok_")
+        assert "PHPSESSID=" in request.headers.get("Cookie", "")
+        return web.json_response([])
+
+    async def handle_user_mission(request):
+        auth = request.headers.get("Authorization", "")
+        seen_mission_auth.append(auth)
+        assert "PHPSESSID=" in request.headers.get("Cookie", "")
+        return web.json_response("15")
+
+    async def handle_user_info(request):
+        assert "PHPSESSID=" in request.headers.get("Cookie", "")
+        return web.Response(
+            status=200,
+            text='{"credit":"115","name":"u1","other":{},"lv":{"name":"VIP","desc":""}}',
+            content_type="application/json",
+        )
+
+    site_app = web.Application()
+    site_app.router.add_post("/wp-json/jwt-auth/v1/token", handle_token)
+    site_app.router.add_post("/wp-json/b2/v1/getUserMission", handle_get_mission)
+    site_app.router.add_post("/wp-json/b2/v1/userMission", handle_user_mission)
+    site_app.router.add_post("/wp-json/b2/v1/getUserInfo", handle_user_info)
+    site_runner = web.AppRunner(site_app)
+    await site_runner.setup()
+    await web.TCPSite(site_runner, "127.0.0.1", 0).start()
+    site_base = f"http://127.0.0.1:{site_runner.addresses[0][1]}"
+
+    db_path = tmp_path / "httponly_multistep.db"
+    monkeypatch.setattr(config.sqlite3, "path", str(db_path))
+    monkeypatch.setattr(config.redis, "host", "")
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    monkeypatch.setattr(
+        basedb,
+        "async_session",
+        async_scoped_session(
+            sessionmaker(engine, class_=AsyncSession, expire_on_commit=False),
+            scopefunc=asyncio.current_task,
+        ),
+    )
+    db = await _init_database(logging.getLogger(__name__))
+    await DBconverter().convert_new_type(db)
+    await db.user.add("multi@example.com", "multi-pass-123", "127.0.0.1")
+    user = await db.user.get(email="multi@example.com", fields=("id",))
+
+    tpl_steps = [
+        {
+            "request": {
+                "method": "POST",
+                "url": f"{site_base}/wp-json/jwt-auth/v1/token",
+                "headers": [{"name": "Content-Type", "value": "application/x-www-form-urlencoded"}],
+                "cookies": [],
+                "data": "username={{username|urlencode}}&password={{password|urlencode}}",
+            },
+            "rule": {
+                "success_asserts": [{"re": "200", "from": "status"}],
+                "failed_asserts": [{"re": '"code"', "from": "content"}],
+                "extract_variables": [
+                    {"name": "token", "re": '"token":"(.+?)"', "from": "content"},
+                ],
+            },
+        },
+        {
+            "request": {
+                "method": "POST",
+                "url": f"{site_base}/wp-json/b2/v1/getUserMission",
+                "headers": [{"name": "Authorization", "value": "Bearer {{token}}"}],
+                "cookies": [],
+                "data": "count=1&paged=1",
+            },
+            "rule": {"success_asserts": [{"re": "200", "from": "status"}], "failed_asserts": [], "extract_variables": []},
+        },
+        {
+            "request": {
+                "method": "POST",
+                "url": f"{site_base}/wp-json/b2/v1/userMission",
+                "headers": [{"name": "Authorization", "value": "Bearer {{token}}"}],
+                "cookies": [],
+                "data": "",
+            },
+            "rule": {
+                "success_asserts": [{"re": "200", "from": "status"}],
+                "failed_asserts": [],
+                "extract_variables": [{"name": "credit", "re": r'"(\d+)"', "from": "content"}],
+            },
+        },
+        {
+            "request": {
+                "method": "POST",
+                "url": f"{site_base}/wp-json/b2/v1/getUserInfo",
+                "headers": [{"name": "Authorization", "value": "Bearer {{token}}"}],
+                "cookies": [],
+                "data": "ref=null",
+            },
+            "rule": {
+                "success_asserts": [{"re": "200", "from": "status"}],
+                "failed_asserts": [],
+                "extract_variables": [
+                    {"name": "zjf", "re": r'"credit":"(\d+)",', "from": "content"},
+                    {"name": "name", "re": r'"name":"(.+?)"', "from": "content"},
+                    {"name": "lvname", "re": r'},"lv":{"name":"(.+?)",', "from": "content"},
+                ],
+            },
+        },
+        {
+            "request": {
+                "method": "POST",
+                "url": "api://util/unicode",
+                "headers": [],
+                "cookies": [],
+                "data": "content=用户名：{{name}}，等级：{{lvname}}，总积分：{{zjf}}\\r\\n 签到结果：恭喜！您今天获得了 {{credit}} 积分",
+            },
+            "rule": {
+                "success_asserts": [
+                    {"re": "200", "from": "status"},
+                    {"re": '"状态": "200"', "from": "content"},
+                ],
+                "failed_asserts": [],
+                "extract_variables": [{"name": "__log__", "re": '"转换后": "(.*)"', "from": "content"}],
+            },
+        },
+    ]
+
+    tpl_id = await db.tpl.add(
+        user["id"],
+        b"",
+        await db.user.encrypt(user["id"], tpl_steps),
+        json.dumps(["username", "password"]),
+        init_env="{}",
+    )
+    task_id = await db.task.add(
+        tpl_id,
+        user["id"],
+        await db.user.encrypt(
+            user["id"],
+            {"username": "u@example.com", "password": "SuperSecretPwd999", "_account_group": "grp_kjwj"},
+        ),
+    )
+
+    monkeypatch.setattr(fetcher_mod, "resolve_blocked_reason", lambda host, **kw: "")
+    monkeypatch.setattr(worker_mod, "Pusher", twd._FakePusher)
+
+    app = Application(db)
+    server = HTTPServer(app)
+    sockets = bind_sockets(0, address="127.0.0.1")
+    server.add_sockets(sockets)
+    qd_base = f"http://127.0.0.1:{sockets[0].getsockname()[1]}"
+    monkeypatch.setattr(fetcher_mod, "local_host", qd_base)
+
+    bw = worker_mod.BaseWorker(db=db)
+    try:
+        # Run 1 persists httpOnly Set-Cookie into task.session
+        task1 = await db.task.get(task_id)
+        assert await bw.do(task1) is True
+        if getattr(db, "batcher", None) is not None:
+            await db.batcher.flush()
+        task_after_1 = await db.task.get(task_id)
+        saved_sess_1 = await db.user.decrypt(user["id"], task_after_1["session"])
+        assert any(c["name"] == "PHPSESSID" and c["value"] == "xyz" and c.get("httpOnly") is True for c in saved_sess_1)
+
+        # Run 2 loads httpOnly cookie via CookieSession.from_json without raising TypeError
+        assert await bw.do(task_after_1) is True
+        if getattr(db, "batcher", None) is not None:
+            await db.batcher.flush()
+        assert "PHPSESSID=xyz" in seen_login_cookies[1]
+        assert seen_mission_auth == ["Bearer jwt_tok_1", "Bearer jwt_tok_2"]
+        task_after_2 = await db.task.get(task_id)
+        saved_sess_2 = await db.user.decrypt(user["id"], task_after_2["session"])
+        assert len([c for c in saved_sess_2 if c["name"] == "PHPSESSID"]) == 1
+        assert any(c["name"] == "PHPSESSID" and c["value"] == "xyz2" and c.get("httpOnly") is True for c in saved_sess_2)
+
+        # 3. Live manual /task/<id>/run writes back rotated session + metadata + shared group cache
+        cookie = create_signed_value(config.cookie_secret, "user", umsgpack.packb({"id": user["id"]})).decode()
+        async with aiohttp.ClientSession(cookies={"user": cookie}) as client:
+            manual_resp = await client.post(f"{qd_base}/task/{task_id}/run")
+            assert manual_resp.status == 200
+            manual_html = await manual_resp.text()
+            assert "运行成功" in manual_html
+            assert "PHPSESSID=xyz2" in seen_login_cookies[2]
+
+        task_after_3 = await db.task.get(task_id)
+        saved_sess_3 = await db.user.decrypt(user["id"], task_after_3["session"])
+        saved_env_3 = await db.user.decrypt(user["id"], task_after_3["env"])
+        assert len([c for c in saved_sess_3 if c["name"] == "PHPSESSID"]) == 1
+        assert any(c["name"] == "PHPSESSID" and c["value"] == "xyz3" and c.get("httpOnly") is True for c in saved_sess_3)
+        assert saved_env_3.get("_account_group") == "grp_kjwj"
+        assert isinstance(saved_env_3.get("_expires_at"), (int, float)) and saved_env_3["_expires_at"] > time.time()
+        assert (user["id"], "grp_kjwj") in worker_mod._SHARED_GROUP_SESSIONS
+        _, grp_cookies = worker_mod._SHARED_GROUP_SESSIONS[(user["id"], "grp_kjwj")]
+        assert any(c["name"] == "PHPSESSID" and c["value"] == "xyz3" for c in grp_cookies)
+
+        # N1: Concurrent manual /task/<id>/run vs scheduled worker.do skips duplicate run after lock release
+        await db.task.mod(task_id, next=int(time.time()) - 5)
+        stale_due_task = await db.task.get(task_id)
+        async with aiohttp.ClientSession(cookies={"user": cookie}) as client:
+            manual_fut = asyncio.create_task(client.post(f"{qd_base}/task/{task_id}/run"))
+            await asyncio.wait_for(run4_entered.wait(), timeout=10.0)
+            sched_fut = asyncio.create_task(bw.do(stale_due_task))
+            await asyncio.sleep(0.05)
+            run4_release.set()
+            manual_resp4 = await manual_fut
+            sched_ran = await sched_fut
+            assert manual_resp4.status == 200
+            assert "运行成功" in await manual_resp4.text()
+            assert sched_ran is False
+            assert len(seen_login_cookies) == 4
+
+        # 4. Trial error redaction covers raw, URL-encoded, JSON-escaped, Bearer, Cookie header & proxy secrets
+        pwd_special = 'Sec"ret+Pass!999'
+        proxy_url = "http://puser:ProxySecret888@127.0.0.1:8080"
+        trial_known = collect_trial_known_values({"password": pwd_special, "_binux_proxy": proxy_url})
+        for raw_msg, forbidden in (
+            (f"err urlenc {quote_plus(pwd_special)}", quote_plus(pwd_special)),
+            (f"err json {json.dumps(pwd_special)}", json.dumps(pwd_special)[1:-1]),
+            ("Authorization: Bearer BearerSecret777 failed", "BearerSecret777"),
+            ("Cookie: a=1; b=CookieSecret666 rejected", "CookieSecret666"),
+            ("proxy auth failed ProxySecret888", "ProxySecret888"),
+        ):
+            scrubbed = sanitize_trial_error(raw_msg, trial_known)
+            assert forbidden not in scrubbed and pwd_special not in scrubbed
+
+        async def _broken_step_fetch(*args, **kwargs):
+            raise TypeError(f"broken loader {quote_plus(pwd_special)} Authorization: Bearer BearerSecret777 ProxySecret888")
+
+        monkeypatch.setattr(app.fetcher, "fetch", _broken_step_fetch)
+        async with aiohttp.ClientSession(cookies={"user": cookie}) as client:
+            trial_resp = await client.post(
+                f"{qd_base}/tpl/{tpl_id}/run?format=json",
+                headers={"X-QD-Editor": "1"},
+                json={
+                    "env": {
+                        "variables": {
+                            "username": "u@example.com",
+                            "password": pwd_special,
+                            "_binux_proxy": proxy_url,
+                        },
+                        "session": [],
+                    }
+                },
+            )
+            assert trial_resp.status == 200
+            payload = await trial_resp.json()
+            serialized_payload = json.dumps(payload)
+            assert payload["success"] is False
+            assert payload["failed_step"] == 1
+            assert "broken loader" in payload["message"]
+            assert "broken loader" in payload["steps"][0]["message"]
+            for secret_val in (pwd_special, quote_plus(pwd_special), "BearerSecret777", "ProxySecret888"):
+                assert secret_val not in serialized_payload
+    finally:
+        await bw.fetcher.close()
+        await app.fetcher.close()
+        server.stop()
+        await site_runner.cleanup()
+        await engine.dispose()
