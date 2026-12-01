@@ -15,8 +15,8 @@
   "microbenchmarks": {
     "safe_eval_10k": {
       "iterations": 10000,
-      "seconds": 0.0102,
-      "ops_per_sec": 982442.96
+      "seconds": 0.0528,
+      "ops_per_sec": 189322.08
     },
     "jinja_render_10k": {
       "iterations": 10000,

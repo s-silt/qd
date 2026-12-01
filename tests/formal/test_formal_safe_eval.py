@@ -9,6 +9,17 @@ import z3
 from libs import safe_eval as se
 
 
+def test_numeric_fast_path_respects_scope_and_variable_types():
+    expr = "min(100, a * 3 + len(items)) if ok else 0"
+    values = {"a": 12, "items": ["x", "y", "z"], "ok": True}
+    assert se.safe_eval(expr, values) == 39
+    assert se.safe_eval(expr, values, {"ok": False}) == 0
+    assert se.safe_eval("a + b", {"a": "x", "b": "y"}) == "xy"
+    assert se.safe_eval("len(items)", {**values, "len": lambda items: 17}) == 17
+    with pytest.raises(TypeError):
+        se.unsafe_eval(compile("1 + 1", "<test>", "eval"), {})
+
+
 def test_formal_z3_opcode_partition_disjointness() -> None:
     """Prove via Z3 bitmask constraints that safe opcodes and blacklisted opcodes are disjoint."""
     s = z3.Solver()

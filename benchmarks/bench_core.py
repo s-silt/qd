@@ -144,10 +144,10 @@ def bench_microbenchmarks(iterations: int = 10000) -> Dict[str, Any]:
     # 1. safe_eval (10,000 ops)
     ctx = {"a": 12, "items": ["x", "y", "z"], "ok": True}
     expr = "min(100, a * 3 + len(items)) if ok else 0"
-    assert safe_eval_mod.unsafe_eval(expr, ctx) == 39
+    assert safe_eval_mod.safe_eval(expr, ctx) == 39
     t0 = time.perf_counter()
     for _ in range(iterations):
-        safe_eval_mod.unsafe_eval(expr, ctx)
+        safe_eval_mod.safe_eval(expr, ctx)
     dt = time.perf_counter() - t0
     results["safe_eval_10k"] = {
         "iterations": iterations,

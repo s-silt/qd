@@ -67,8 +67,11 @@ GMT_FORMAT = "%a, %d %b %Y %H:%M:%S GMT"
 
 
 def _write_json_rtv(handler, rtv):
+    # Keep untrusted strings valid JSON even if the payload is embedded in an HTML page.
+    body = json.dumps(rtv, ensure_ascii=False).translate({60: r"\u003c", 62: r"\u003e", 38: r"\u0026"})
+    handler.set_header("Content-Type", "application/json; charset=UTF-8")
     handler.set_header("X-Content-Type-Options", "nosniff")
-    handler.write(rtv)
+    handler.write(body)
 
 
 def _tool_pattern(pattern, data, flags=0):
@@ -702,9 +705,12 @@ async def get_img_from_url(imgurl):
     timeout = ClientTimeout(total=config.request_timeout, connect=config.connect_timeout)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         for ip in addresses:
+            origin = URL.build(scheme=url.scheme, host=ip, port=url.explicit_port)
+            target = URL.build(scheme=origin.scheme, authority=origin.raw_authority,
+                               path=url.raw_path, query_string=url.raw_query_string, encoded=True)
             try:
                 async with session.get(
-                    url.with_host(ip), headers={"Host": url.host_port_subcomponent},
+                    target, headers={"Host": url.host_port_subcomponent},
                     server_hostname=host, allow_redirects=False,
                 ) as res:
                     if 300 <= res.status < 400:

@@ -18,6 +18,7 @@ import ast
 import ctypes
 import dis
 import functools
+import operator
 import signal
 import sys
 import threading
@@ -272,24 +273,71 @@ _FAST_PURE_BUILTINS = frozenset({
     'min', 'max', 'len', 'abs', 'int', 'float', 'str', 'bool',
     'round', 'ord', 'chr', 'divmod', 'isinstance',
 })
-_FAST_PURE_CODES: dict[int, CodeType] = {}
+_NUMERIC_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul}
+
+
+class _UseTimedEvaluator(Exception):
+    """The expression needs the full, time-limited interpreter."""
+
+
+def _number(value):
+    if type(value) in (float, bool) or (type(value) is int and value.bit_length() <= 256):
+        return value
+    raise _UseTimedEvaluator
+
+
+def _numeric_step(node):
+    """Build closures for bounded arithmetic; never invoke methods supplied by a template."""
+    if isinstance(node, ast.Constant) and type(node.value) in (bool, int, float):
+        value = _number(node.value)
+        return lambda env: value
+    if isinstance(node, ast.Name):
+        name = node.id
+
+        def lookup(env):
+            if name not in env:
+                raise _UseTimedEvaluator
+            return env[name]
+
+        return lookup
+    if isinstance(node, ast.BinOp) and type(node.op) in _NUMERIC_OPS:
+        left, right = _numeric_step(node.left), _numeric_step(node.right)
+        operation = _NUMERIC_OPS[type(node.op)]
+        return lambda env: operation(_number(left(env)), _number(right(env)))
+    if isinstance(node, ast.IfExp):
+        test, yes, no = (_numeric_step(n) for n in (node.test, node.body, node.orelse))
+        return lambda env: yes(env) if _number(test(env)) else no(env)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
+        name = node.func.id
+        args = tuple(_numeric_step(arg) for arg in node.args)
+        if name == "len" and len(args) == 1:
+            def length(env):
+                value = args[0](env)
+                if name in env or type(value) not in (str, bytes, list, tuple, dict, set, frozenset):
+                    raise _UseTimedEvaluator
+                return len(value)
+
+            return length
+        if name in ("min", "max") and 2 <= len(args) <= 8:
+            func = min if name == "min" else max
+
+            def extremum(env):
+                if name in env:
+                    raise _UseTimedEvaluator
+                return func(_number(arg(env)) for arg in args)
+
+            return extremum
+    raise _UseTimedEvaluator
 
 
 @timeout(config.unsafe_eval_timeout)
-def _timed_eval(*args, **kwargs):
-    return eval(*args, **kwargs)  # pylint: disable=eval-used
+def _timed_eval(validated_code, globals_dict, locals_dict=None):
+    return eval(validated_code, globals_dict, locals_dict)  # pylint: disable=eval-used
 
 
-def unsafe_eval(*args, **kwargs):
-    if args and not kwargs:
-        target = args[0]
-        if isinstance(target, CodeType) and _FAST_PURE_CODES.get(id(target)) is target:
-            return eval(target, *args[1:])  # pylint: disable=eval-used
-        if isinstance(target, str) and len(args) <= 3:
-            cached = _try_compile_fast_str(target)
-            if cached is not None:
-                return eval(cached, *args[1:])  # pylint: disable=eval-used
-    return _timed_eval(*args, **kwargs)
+def unsafe_eval(expr, globals_dict=None, locals_dict=None):
+    """Compatibility entry point; raw strings receive the same validation as safe_eval."""
+    return safe_eval(expr, globals_dict, locals_dict)
 
 
 class BadCompilingInput(Exception):
@@ -409,28 +457,16 @@ def _compile_expr_cached(expr: str, allowed_codes: frozenset, mode: str, filenam
     fast_pure = _check_safe_ast(expr, mode=mode)
     code_obj = compile(expr, filename, mode)
     assert_valid_codeobj(allowed_codes, code_obj, expr)
-    if fast_pure:
-        if len(_FAST_PURE_CODES) >= 4096:
-            _FAST_PURE_CODES.clear()
-        _FAST_PURE_CODES[id(code_obj)] = code_obj
-    return code_obj
+    numeric = None
+    if fast_pure and len(expr) <= 512:
+        try:
+            numeric = _numeric_step(ast.parse(expr, mode="eval").body)
+        except _UseTimedEvaluator:
+            pass
+    return code_obj, numeric
 
 
-@functools.lru_cache(maxsize=2048)
-def _try_compile_fast_str(expr: str):
-    try:
-        stripped = expr.strip()
-        check_for_pow(stripped)
-        if not _check_safe_ast(stripped, mode="eval"):
-            return None
-        code_obj = compile(stripped, "", "eval")
-        assert_valid_codeobj(_SAFE_OPCODES, code_obj, stripped)
-        return code_obj
-    except Exception:
-        return None
-
-
-def test_expr(expr, allowed_codes, mode="eval", filename=None):
+def _validated_expr(expr, allowed_codes, mode="eval", filename=None):
     """test_expr(expression, allowed_codes[, mode[, filename]]) -> code_object
     Test that the expression contains only the allowed opcodes.
     If the expression is valid and contains only allowed codes,
@@ -453,6 +489,11 @@ def test_expr(expr, allowed_codes, mode="eval", filename=None):
         raise ValueError(f'"{e}" while compiling\n{expr!r}') from e
 
 
+def test_expr(expr, allowed_codes, mode="eval", filename=None):
+    code, _ = _validated_expr(expr, allowed_codes, mode, filename)
+    return code
+
+
 def const_eval(expr):
     """const_eval(expression) -> value
     Safe Python constant evaluation
@@ -469,7 +510,7 @@ def const_eval(expr):
     ValueError: opcode BINARY_ADD not allowed
     """
     c = test_expr(expr, _CONST_OPCODES)
-    return unsafe_eval(c)
+    return _timed_eval(c, {"__builtins__": {}})
 
 
 def expr_eval(expr):
@@ -488,7 +529,7 @@ def expr_eval(expr):
     ValueError: opcode LOAD_NAME not allowed
     """
     c = test_expr(expr, _EXPR_OPCODES)
-    return unsafe_eval(c)
+    return _timed_eval(c, {"__builtins__": {}})
 
 
 def _import(name, globals=None, locals=None, fromlist=None, level=-1):
@@ -587,9 +628,14 @@ def safe_eval(expr, globals_dict=None, locals_dict=None, mode="eval", nocopy=Fal
         if locals_dict is None:
             locals_dict = {}
         locals_dict.update(_BUILTINS)
-    c = test_expr(expr, _SAFE_OPCODES, mode=mode, filename=filename)
+    c, numeric = _validated_expr(expr, _SAFE_OPCODES, mode=mode, filename=filename)
     try:
-        return unsafe_eval(c, globals_dict, locals_dict)
+        if numeric is not None and locals_dict is None and type(globals_dict) is dict:
+            try:
+                return _number(numeric(globals_dict))
+            except _UseTimedEvaluator:
+                pass
+        return _timed_eval(c, globals_dict, locals_dict)
     except ZeroDivisionError:
         raise
     except Exception as e:

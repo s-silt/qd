@@ -14,6 +14,7 @@
 import asyncio
 import base64
 import importlib.util
+import json
 import logging
 import os
 import sys
@@ -299,6 +300,18 @@ def test_ocr_handler_available_returns_result(util, monkeypatch):
     h = _make_handler(util, util.DdddOcrHandler, monkeypatch, _Server())
     h._args["img"] = base64.b64encode(b"x").decode()
     asyncio.run(h.get())
-    body = h._body["body"]
+    body = json.loads(h._body["body"])
     assert body["Result"] == "abcd"
     assert body["状态"] == "OK"
+
+
+def test_utility_json_preserves_text_and_escapes_html_delimiters(util):
+    headers = {}
+    bodies = []
+    handler = types.SimpleNamespace(set_header=headers.__setitem__, write=bodies.append)
+    value = {"转换后": "<map>A & B</map>"}
+    util._write_json_rtv(handler, value)
+    assert headers["Content-Type"].startswith("application/json")
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert json.loads(bodies[0]) == value
+    assert "<" not in bodies[0] and ">" not in bodies[0] and "&" not in bodies[0]

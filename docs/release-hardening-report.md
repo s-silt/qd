@@ -10,7 +10,7 @@ The `qd` extreme refactoring (`baseline commit 3e2f871`) across Waves 0–5, App
   - Static assets: `3,880,493` B (`135` files) -> **`461,513` B** (`42` files, **`-88.11%`**)
   - `/my/` first-load footprint: `33` assets (`1,136,446` B, `3` external CDN) -> **`4` local assets** (`132,812` B, `0` external, **`-88.31%`**)
 - **Internal Engine Throughput & Startup Footprint**:
-  - `safe_eval_10k`: `2,791.51` -> **`942,203.72 ops/s`** (**`337.52x`**)
+  - `safe_eval_10k`: `2,791.51` -> **`189,322.08 ops/s`** through the validated production entry point
   - `jinja_render_10k`: `461.45` -> **`87,249.79 ops/s`** (**`189.08x`**)
   - 1,000-task HTTP + SQLite WAL + crypto + SSRF pipeline: `17.49` -> **`1,094.87 tasks/s`** (**`62.60x`**, `57.1823s` -> `0.9133s`; P50 `22.617ms`, P99 `89.769ms`, `1000/1000` succeeded)
   - Process cold start (`benchmarks/footprint.json`): **`311.94 ms`** (`< 800 ms`), idle RSS **`52.35 MB`** (`<= 60 MB`, private `37.85 MB`), **`0` heavy modules loaded at startup**.
@@ -36,7 +36,7 @@ Source: [`benchmarks/baseline.json`](../benchmarks/baseline.json), [`benchmarks/
 | `static_bytes` | 3,880,493 | 461,513 | **-88.11%** |
 | `/my/` first-load assets | 33 (`1,136,446 B`) | 4 (`132,812 B`) | **-88.31% bytes** |
 | `/my/` external CDN assets | 3 | 0 | Zero CDN |
-| `safe_eval_10k` | 2,791.51 ops/s | 942,203.72 ops/s | **337.52x** |
+| `safe_eval_10k` | 2,791.51 ops/s | 189,322.08 ops/s | Current run includes validation at the public entry point |
 | `jinja_render_10k` | 461.45 ops/s | 87,249.79 ops/s | **189.08x** |
 | `har_redaction_10k` | 10,017.35 ops/s | 12,970.00 ops/s | **1.29x** |
 | `mcrypto_roundtrip_10k` | 20,446.14 ops/s | 16,427.85 ops/s | 0.80x (MAC hardened) |
