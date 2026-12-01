@@ -6,8 +6,10 @@ import re
 import time
 from collections import deque
 from datetime import date
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, quote_plus, unquote, urlsplit
 
+from libs.ai.har_redaction import redact_text
+from libs.ai.redact import redact_secrets
 from libs.signin_workbench import is_public_signin_query
 
 _MAX_BODY = 64 * 1024
@@ -42,6 +44,74 @@ _NUMBER = re.compile(r"-?\d{1,9}(?:\.\d{1,2})?")
 _REWARD_REPLY = re.compile(
     r"(?:签到成功|打卡成功)[。！!，,、\s]+(?:本次)?(?:获得|奖励)\s*(\d{1,9})\s*(?:积分|分)[。！!.]?"
 )
+_TRIAL_ERROR_DROP_LINE = re.compile(r"^(?:Failed at \d+/\d+|Request URL\s*:)", re.I)
+_TRIAL_ERROR_PREFIX = re.compile(r"^Error\s*:\s*", re.I)
+
+
+def collect_trial_known_values(variables) -> list:
+    """Gather user-supplied variable values and proxy credentials for trial error redaction."""
+    if not isinstance(variables, dict):
+        return []
+    values = []
+    for k, v in variables.items():
+        ks = str(k)
+        if ks in ("_proxy", "_binux_proxy") and isinstance(v, str) and v.strip():
+            try:
+                parsed = urlsplit(v.strip())
+                if parsed.password:
+                    values.append(parsed.password)
+                    values.append(unquote(parsed.password))
+                if parsed.username:
+                    values.append(parsed.username)
+                    values.append(unquote(parsed.username))
+            except ValueError:
+                pass
+            continue
+        if ks.startswith("_"):
+            continue
+        values.append(v)
+    return values
+
+
+def sanitize_trial_error(raw_error, known_values=()) -> str:
+    """Extract a concise, credential-scrubbed error summary for editor trial diagnostics."""
+    if not isinstance(raw_error, str) or not raw_error.strip():
+        return ""
+    text = raw_error.replace("\\r\\n", "\n").replace("\r\n", "\n").replace("\r", "\n")
+    kept = []
+    for line in text.splitlines():
+        item = line.strip()
+        if not item or _TRIAL_ERROR_DROP_LINE.match(item):
+            continue
+        item = _TRIAL_ERROR_PREFIX.sub("", item).strip().rstrip(",")
+        if item:
+            kept.append(item)
+    if not kept:
+        return ""
+    cleaned = "; ".join(kept)
+    expanded = []
+    seen = set()
+    for val in known_values or ():
+        if not isinstance(val, (str, int, float)) or isinstance(val, bool):
+            continue
+        s = str(val).strip()
+        if not (4 <= len(s) <= 1024):
+            continue
+        for variant in (
+            s,
+            quote(s, safe=""),
+            quote_plus(s),
+            json.dumps(s, ensure_ascii=False)[1:-1],
+            repr(s)[1:-1],
+        ):
+            if len(variant) >= 4 and variant not in seen:
+                seen.add(variant)
+                expanded.append(variant)
+    scrubbed = redact_secrets(redact_text(cleaned, known=tuple(expanded)))
+    collapsed = re.sub(r"\s+", " ", scrubbed).strip()
+    if len(collapsed) > 160:
+        return collapsed[:157] + "..."
+    return collapsed
 
 
 def _no_receipt(message="站点响应里没有可确认的签到回执。"):
@@ -172,10 +242,18 @@ class SigninTrial:
                 self.receipt = evidence
         if assertions.get("failed"):
             message = "命中失败条件。"
-        elif assertions.get("content") is False or assertions.get("status") is False:
+        elif assertions.get("status") is False:
+            message = f"HTTP {status} 未通过状态判定。" if status is not None else "响应未通过配置的判定。"
+        elif assertions.get("content") is False:
             message = "响应未通过配置的判定。"
         elif not success:
-            message = "请求未完成或没有通过 QD 判定。"
+            err = assertions.get("error")
+            if isinstance(err, str) and err:
+                message = f"请求执行异常：{err}"
+            elif status is not None and status >= 400:
+                message = f"站点返回 HTTP {status}，未通过 QD 判定。"
+            else:
+                message = "请求未完成或没有通过 QD 判定。"
         elif assertions.get("content") is True:
             message = "命中模板设置的响应判定。"
         else:

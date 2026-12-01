@@ -362,68 +362,77 @@ class TaskRunHandler(BaseHandler):
         pushsw = None
         title = f"QD 任务ID: {taskid} 完成"
         logtmp = ""
-        async with self.db.transaction() as sql_session:
-            task = self.check_permission(
-                await self.db.task.get(
-                    taskid,
-                    fields=(
-                        "id",
-                        "tplid",
-                        "userid",
-                        "init_env",
-                        "env",
-                        "session",
-                        "retry_count",
-                        "retry_interval",
-                        "last_success",
-                        "last_failed",
-                        "success_count",
-                        "note",
-                        "failed_count",
-                        "last_failed_count",
-                        "next",
-                        "disabled",
-                        "ontime",
-                        "ontimeflg",
-                        "pushsw",
-                        "newontime",
-                    ),
-                    sql_session=sql_session,
-                ),
-                "w",
-            )
+        from worker import (
+            commit_task_runtime_session,
+            get_task_exec_lock,
+            load_task_runtime_env,
+        )
 
-            tpl = self.check_permission(
-                await self.db.tpl.get(
-                    task["tplid"],
-                    fields=(
-                        "id",
-                        "userid",
-                        "sitename",
-                        "siteurl",
-                        "tpl",
-                        "interval",
-                        "last_success",
+        push_code = 0
+        response_html = ""
+        async with get_task_exec_lock(int(taskid)):
+            batcher = getattr(self.db, "batcher", None)
+            if batcher is not None:
+                await batcher.flush()
+
+            async with self.db.transaction() as sql_session:
+                task = self.check_permission(
+                    await self.db.task.get(
+                        taskid,
+                        fields=(
+                            "id",
+                            "tplid",
+                            "userid",
+                            "init_env",
+                            "env",
+                            "session",
+                            "retry_count",
+                            "retry_interval",
+                            "last_success",
+                            "last_failed",
+                            "success_count",
+                            "note",
+                            "failed_count",
+                            "last_failed_count",
+                            "next",
+                            "disabled",
+                            "ontime",
+                            "ontimeflg",
+                            "pushsw",
+                            "newontime",
+                        ),
+                        sql_session=sql_session,
                     ),
+                    "w",
+                )
+
+                tpl = self.check_permission(
+                    await self.db.tpl.get(
+                        task["tplid"],
+                        fields=(
+                            "id",
+                            "userid",
+                            "sitename",
+                            "siteurl",
+                            "tpl",
+                            "interval",
+                            "last_success",
+                        ),
+                        sql_session=sql_session,
+                    )
+                )
+
+                fetch_tpl = await self.db.user.decrypt(
+                    0 if not tpl["userid"] else task["userid"],
+                    tpl["tpl"],
                     sql_session=sql_session,
                 )
-            )
-
-            fetch_tpl = await self.db.user.decrypt(
-                0 if not tpl["userid"] else task["userid"],
-                tpl["tpl"],
-                sql_session=sql_session,
-            )
-            env = dict(
-                variables=await self.db.user.decrypt(
-                    task["userid"], task["init_env"], sql_session=sql_session
-                ),
-                session=[],
-            )
+                env, prior_vars, prior_cookies = await load_task_runtime_env(
+                    self.db, task, sql_session=sql_session
+                )
 
             pushsw = json.loads(task["pushsw"])
             newontime = json.loads(task["newontime"])
-            pushertool = Pusher(self.db, sql_session=sql_session)
             caltool = Cal()
 
             try:
@@ -459,89 +468,113 @@ class TaskRunHandler(BaseHandler):
                 title = f"QD任务 {tpl['sitename']}-{task['note']} 失败"
                 logtmp = f"{t} \\r\\n日志：{e}"
 
-                await self.db.tasklog.add(
-                    task["id"], success=False, msg=str(e), sql_session=sql_session
-                )
-                await self.db.task.mod(
-                    task["id"],
-                    last_failed=time.time(),
-                    failed_count=task["failed_count"] + 1,
-                    last_failed_count=task["last_failed_count"] + 1,
-                    sql_session=sql_session,
-                )
-                try:
-                    await self.finish(
-                        '<h1 class="alert alert-danger text-center">运行失败</h1><div class="showbut well autowrap" id="errmsg">%s<button class="btn hljs-button" data-clipboard-target="#errmsg" >复制</button></div>'
-                        % logtmp.replace("\\r\\n", "<br>")
+                async with self.db.transaction() as sql_session:
+                    await self.db.tasklog.add(
+                        task["id"], success=False, msg=str(e), sql_session=sql_session
                     )
-                except StreamClosedError as e:
-                    logger_web_handler.error(
-                        "stream closed error: %s", e, exc_info=config.traceback_print
+                    await self.db.task.mod(
+                        task["id"],
+                        last_failed=time.time(),
+                        failed_count=task["failed_count"] + 1,
+                        last_failed_count=task["last_failed_count"] + 1,
+                        sql_session=sql_session,
                     )
-
-                await pushertool.pusher(user["id"], pushsw, 0x4, title, logtmp)
-                return
-
-            await self.db.tasklog.add(
-                task["id"],
-                success=True,
-                msg=new_env["variables"].get("__log__"),
-                sql_session=sql_session,
-            )
-            if newontime["sw"]:
-                if "mode" not in newontime:
-                    newontime["mode"] = "ontime"
-
-                if newontime["mode"] == "ontime":
-                    newontime["date"] = (
-                        datetime.datetime.now() + datetime.timedelta(days=1)
-                    ).strftime("%Y-%m-%d")
-                next_time = caltool.cal_next_ts(newontime)["ts"]
+                response_html = (
+                    '<h1 class="alert alert-danger text-center">运行失败</h1><div class="showbut well autowrap" id="errmsg">%s<button class="btn hljs-button" data-clipboard-target="#errmsg" >复制</button></div>'
+                    % logtmp.replace("\\r\\n", "<br>")
+                )
+                push_code = 0x4
             else:
-                next_time = time.time() + (
-                    tpl["interval"] if tpl["interval"] else 24 * 60 * 60
-                )
+                if newontime["sw"]:
+                    if "mode" not in newontime:
+                        newontime["mode"] = "ontime"
 
-            await self.db.task.mod(
-                task["id"],
-                disabled=False,
-                last_success=time.time(),
-                last_failed_count=0,
-                success_count=task["success_count"] + 1,
-                mtime=time.time(),
-                next=next_time,
-                sql_session=sql_session,
-            )
+                    if newontime["mode"] == "ontime":
+                        newontime["date"] = (
+                            datetime.datetime.now() + datetime.timedelta(days=1)
+                        ).strftime("%Y-%m-%d")
+                    next_time = caltool.cal_next_ts(newontime)["ts"]
+                else:
+                    next_time = time.time() + (
+                        tpl["interval"] if tpl["interval"] else 24 * 60 * 60
+                    )
 
-            t = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            title = f"QD任务 {tpl['sitename']}-{task['note']} 成功"
-            logtmp = new_env["variables"].get("__log__")
-            logtmp = f"{t} \\r\\n日志：{logtmp}"
+                session_updates = {}
+                try:
+                    merged_vars, merged_cookies = commit_task_runtime_session(
+                        task["userid"], prior_vars, prior_cookies, new_env
+                    )
+                    session_updates["env"] = await self.db.user.encrypt(
+                        task["userid"], merged_vars
+                    )
+                    session_updates["session"] = await self.db.user.encrypt(
+                        task["userid"], merged_cookies
+                    )
+                except Exception as se:
+                    logger_web_handler.error(
+                        "taskid:%s session persist failed (keeping signin success): %s",
+                        task["id"],
+                        se,
+                        exc_info=config.traceback_print,
+                    )
 
-            await self.db.tpl.incr_success(tpl["id"], sql_session=sql_session)
-            try:
-                await self.finish(
+                async with self.db.transaction() as sql_session:
+                    await self.db.tasklog.add(
+                        task["id"],
+                        success=True,
+                        msg=new_env["variables"].get("__log__"),
+                        sql_session=sql_session,
+                    )
+                    await self.db.task.mod(
+                        task["id"],
+                        disabled=False,
+                        last_success=time.time(),
+                        last_failed_count=0,
+                        success_count=task["success_count"] + 1,
+                        mtime=time.time(),
+                        next=next_time,
+                        **session_updates,
+                        sql_session=sql_session,
+                    )
+                    await self.db.tpl.incr_success(tpl["id"], sql_session=sql_session)
+                    log_day = int(
+                        (
+                            await self.db.site.get(
+                                1, fields=("logDay",), sql_session=sql_session
+                            )
+                        )["logDay"]
+                    )
+                    for log in await self.db.tasklog.list(
+                        taskid=taskid, fields=("id", "ctime"), sql_session=sql_session
+                    ):
+                        if (time.time() - log["ctime"]) > (log_day * 24 * 60 * 60):
+                            await self.db.tasklog.delete(log["id"], sql_session=sql_session)
+
+                t = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                title = f"QD任务 {tpl['sitename']}-{task['note']} 成功"
+                logtmp = new_env["variables"].get("__log__")
+                logtmp = f"{t} \\r\\n日志：{logtmp}"
+                response_html = (
                     '<h1 class="alert alert-success text-center">运行成功</h1><div class="showbut well autowrap" id="errmsg"><pre>%s</pre><button class="btn hljs-button" data-clipboard-target="#errmsg" >复制</button></div>'
                     % logtmp.replace("\\r\\n", "<br>")
                 )
-            except StreamClosedError as e:
-                logger_web_handler.error(
-                    "stream closed error: %s", e, exc_info=config.traceback_print
-                )
+                push_code = 0x8
 
-            log_day = int(
-                (
-                    await self.db.site.get(
-                        1, fields=("logDay",), sql_session=sql_session
-                    )
-                )["logDay"]
+        try:
+            await self.finish(response_html)
+        except StreamClosedError as e:
+            logger_web_handler.error(
+                "stream closed error: %s", e, exc_info=config.traceback_print
             )
-            for log in await self.db.tasklog.list(
-                taskid=taskid, fields=("id", "ctime"), sql_session=sql_session
-            ):
-                if (time.time() - log["ctime"]) > (log_day * 24 * 60 * 60):
-                    await self.db.tasklog.delete(log["id"], sql_session=sql_session)
-        await pushertool.pusher(user["id"], pushsw, 0x8, title, logtmp)
+
+        try:
+            await Pusher(self.db, sql_session=None).pusher(
+                user["id"], pushsw, push_code, title, logtmp
+            )
+        except Exception as pe:
+            logger_web_handler.error(
+                "taskid:%s push failed! %s", task["id"], pe, exc_info=config.traceback_print
+            )
         return
 
 

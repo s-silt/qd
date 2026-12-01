@@ -10,6 +10,7 @@ import email.utils
 import hashlib
 import hmac
 import inspect
+import ipaddress
 import json
 import time
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
@@ -106,6 +107,16 @@ def compute_session_expires_at(variables: Mapping[str, Any], cookies: Sequence[M
     return min(candidates) if candidates else None
 
 
+def _is_ip_host(host: str) -> bool:
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
 def _default_cookie_path(raw_path: str) -> str:
     if not raw_path or not raw_path.startswith("/") or raw_path == "/":
         return "/"
@@ -134,7 +145,9 @@ def parse_set_cookie_header(
     value = value.strip()
 
     parsed_url = urlsplit(request_url or "")
-    domain = (parsed_url.hostname or "").lower()
+    req_host = (parsed_url.hostname or "").lower()
+    domain = req_host
+    explicit_domain: Optional[str] = None
     path = _default_cookie_path(parsed_url.path or "/")
     expires: Optional[float] = None
     has_max_age = False
@@ -150,7 +163,7 @@ def parse_set_cookie_header(
             akl = ak.strip().lower()
             avs = av.strip()
             if akl == "domain" and avs:
-                domain = avs.lower()
+                explicit_domain = avs.lower().lstrip(".")
             elif akl == "path" and avs.startswith("/"):
                 path = avs
             elif akl == "max-age":
@@ -183,6 +196,20 @@ def parse_set_cookie_header(
                 http_only = True
             elif akl == "secure":
                 secure = True
+
+    if explicit_domain is not None:
+        if not explicit_domain:
+            explicit_domain = None
+        else:
+            is_ip = _is_ip_host(explicit_domain)
+            if req_host:
+                if not (req_host == explicit_domain or req_host.endswith("." + explicit_domain)):
+                    return None
+                if ("." not in explicit_domain or is_ip) and req_host != explicit_domain:
+                    return None
+            elif "." not in explicit_domain and not is_ip:
+                return None
+            domain = ("." + explicit_domain) if ("." in explicit_domain and not is_ip) else explicit_domain
 
     if deleted:
         return {"name": name, "value": "", "domain": domain, "path": path, "expires": 0.0, "delete": True}
@@ -224,28 +251,47 @@ def merge_rfc6265_cookies(
         domain = str(item.get("domain") or "").lower()
         path = str(item.get("path") or "/") or "/"
         key = (domain, path, name)
-        exp = item.get("expires")
+        is_session = item.get("session") is True
+        exp = None if is_session else item.get("expires", item.get("expirationDate"))
         val = item.get("value")
-        is_expired = isinstance(exp, (int, float)) and not isinstance(exp, bool) and float(exp) <= now_ts
+        is_exp_num = isinstance(exp, (int, float)) and not isinstance(exp, bool)
+        is_expired = is_exp_num and 0 <= float(exp) <= now_ts
         if item.get("delete") or is_expired:
             jar.pop(key, None)
+            bare_dom = domain.lstrip(".")
+            if bare_dom:
+                jar.pop((bare_dom, path, name), None)
+                jar.pop(("." + bare_dom, path, name), None)
             return
         if val is None or (isinstance(val, str) and val == ""):
             if from_prior:
                 jar.pop(key, None)
             return
         clean = dict(item)
+        if is_session or (is_exp_num and float(exp) < 0):
+            clean.pop("expires", None)
+            clean.pop("expirationDate", None)
         clean["name"] = name
         if "domain" in clean:
             clean["domain"] = domain
         if "path" in clean:
             clean["path"] = path
+        if domain.startswith("."):
+            bare_dom = domain.lstrip(".")
+            if bare_dom:
+                jar.pop((bare_dom, path, name), None)
+        elif from_prior and domain and ("." + domain, path, name) in jar:
+            return
         jar[key] = clean
 
     for c in _normalize_cookies(prior_cookies):
         _apply(c, from_prior=True)
     for hdr in set_cookie_headers or ():
-        parsed = parse_set_cookie_header(hdr, request_url=request_url, now=now_ts)
+        if isinstance(hdr, (tuple, list)) and len(hdr) == 2:
+            raw_hdr, hdr_url = hdr
+            parsed = parse_set_cookie_header(raw_hdr, request_url=str(hdr_url or request_url), now=now_ts)
+        else:
+            parsed = parse_set_cookie_header(hdr, request_url=request_url, now=now_ts)
         if parsed is not None:
             _apply(parsed)
     for c in _normalize_cookies(new_cookies):

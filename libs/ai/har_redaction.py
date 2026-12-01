@@ -11,9 +11,12 @@ AUTH_ROUTE = re.compile(
 )
 VALUE_PAIR = re.compile(
     rf"(?i)(?<![\w.-])(?P<prefix>[\"']?(?P<name>{FIELD})[\"']?\s*[:=]\s*)"
-    r"""(?P<value>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,&;<>}\]"']+)"""
+    r"""(?!\{\{[A-Za-z_][A-Za-z0-9_]*\}\})(?P<value>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,&;<>}\]"']+)"""
 )
 AUTH_VALUE = re.compile(r"(?i)\b(?:Bearer|Basic|Digest)\s+[^\s,;\"'<>]+")
+COOKIE_HDR_VALUE = re.compile(
+    r"(?im)(?:^|(?<=[\s;]))(?P<hdr>(?:set-cookie2?|cookie)\s*:\s*)(?P<rest>[^\r\n\"'{}<>]{1,2048}=[^\r\n\"'{}<>]{0,2048})"
+)
 PERSONAL_VALUE = re.compile(r"(?i)[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b1[3-9]\d{9}\b|\bsk-[\w-]{8,}")
 OPAQUE_VALUE = re.compile(r"\b(?=[A-Za-z0-9_=-]*\d)(?=[A-Za-z0-9_=-]*[A-Za-z])[A-Za-z0-9_=-]{40,}\b")
 HTML_INPUT = re.compile(r"(?i)<input\b[^>]{0,1200}>")
@@ -67,14 +70,16 @@ def redact_text(text, known=()):
             seg = OPAQUE_VALUE.sub("[REDACTED]", seg)
         return without_raw_values(seg)
 
+    if " " in text and ("bearer" in text.lower() or "basic" in text.lower() or "digest" in text.lower()):
+        text = AUTH_VALUE.sub(lambda m: m[0].split()[0] + " {{token}}", text)
+    if ":" in text and "cookie" in text.lower():
+        text = COOKIE_HDR_VALUE.sub(lambda m: m["hdr"] + "{{cookie}}", text)
     if "=" in text or ":" in text:
         text = VALUE_PAIR.sub(replace_pair, text)
     if "<input" in text or "<INPUT" in text or "<in" in text.lower() and "<input" in text.lower():
         text = HTML_INPUT.sub(
             lambda match: "<input [REDACTED]>" if PRIVATE_INPUT.search(match[0]) else match[0], text
         )
-    if " " in text and ("bearer" in text.lower() or "basic" in text.lower() or "digest" in text.lower()):
-        text = AUTH_VALUE.sub(lambda m: m[0].split()[0] + " {{token}}", text)
     if "{{" not in text:
         return scrub_segment(text)
     parts = _PLACEHOLDER_SPAN.split(text)

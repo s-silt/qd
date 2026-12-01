@@ -772,22 +772,22 @@
       const prevPressed = optToggle.getAttribute('aria-pressed') === 'true';
       const prevClass = optToggle.className;
       const prevText = textSpan ? textSpan.textContent : '';
-      const prevBadgeHidden = badge ? badge.classList.contains('hidden') : true;
-      const prevOpacity = row ? row.classList.contains('opacity-70') : false;
+      const prevBadgeHidden = badge ? badge.hidden : true;
+      const prevOpacity = row ? row.classList.contains('opacity-85') : false;
 
       const applyState = (enabled) => {
         optToggle.setAttribute('aria-pressed', String(enabled));
         optToggle.className = `qd-pill-toggle ${enabled ? 'qd-badge-success' : 'qd-badge-warning'}`;
         if (textSpan) textSpan.textContent = enabled ? '运行中' : '已禁用';
-        if (badge) badge.classList.toggle('hidden', enabled);
-        if (row) row.classList.toggle('opacity-70', !enabled);
+        if (badge) badge.hidden = enabled;
+        if (row) row.classList.toggle('opacity-85', !enabled);
       };
       const rollback = () => {
         optToggle.setAttribute('aria-pressed', String(prevPressed));
         optToggle.className = prevClass;
         if (textSpan) textSpan.textContent = prevText;
-        if (badge) badge.classList.toggle('hidden', prevBadgeHidden);
-        if (row) row.classList.toggle('opacity-70', prevOpacity);
+        if (badge) badge.hidden = prevBadgeHidden;
+        if (row) row.classList.toggle('opacity-85', prevOpacity);
       };
       const attemptToggle = async () => {
         optToggle.dataset.busy = '1';
@@ -866,6 +866,11 @@
           noteBtn.dataset.noteVal = val;
           noteBtn.textContent = val ? (val.length > 18 ? `${val.slice(0, 15)}...` : val) : '+ 备注';
           noteBtn.title = val || '点击添加备注';
+          const copyBtn = noteBtn.parentElement?.querySelector('[data-task-note-copy]');
+          if (copyBtn) {
+            copyBtn.dataset.copyText = val;
+            copyBtn.hidden = !val;
+          }
         };
         const attemptSave = async () => {
           renderNote(nextVal);
