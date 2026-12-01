@@ -2,41 +2,37 @@
 
 {% block title %}QD 注册{% endblock %}
 
-{% block head %}
-{{ super() }}
-<link href="{{ static_url('css/register.css') }}" rel="stylesheet" type="text/css">
-{% endblock %}
-
 {% block body %}
-<div class="container">
-  <form method="POST">
-    {{ utils.qd_title() }}
-	<hr>
-    {% block reg %}<p class="alert alert-info">欢迎注册私有QD平台</p>{% endblock %}
-    <div class="form-group {{ 'has-error' if email_error }}">
-      <label class="control-label" for="email">Email 地址</label>
-      <input type="email" class="form-control" name="email" id="email" value="{{ email }}" placeholder="请输入 email 地址">
-	  <!-- 登录页面-Email地址-增加图标 -->
-	  <span class="glyphicon glyphicon-check form-control-feedback" aria-hidden="true"></span>
-      {% if email_error %}<p class="text-danger">{{ email_error }}</p>{% endif %}
+{{ utils.header(current_user) }}
+<main class="qd-container min-h-[calc(100vh-3.5rem)] flex items-center justify-center py-10">
+  <div class="qd-card w-full max-w-md p-6 sm:p-8 space-y-6">
+    <div class="text-center space-y-2">
+      {{ utils.qd_title("QD 账号系统") }}
+      {% block reg %}<p class="text-xs text-slate-500 dark:text-slate-400">欢迎注册私有 QD 自动化平台</p>{% endblock %}
     </div>
-    <div class="form-group {{ 'has-error' if password_error }}">
-      <label for="password">密码</label>
-      <input type="password" class="form-control" name="password" id="password" placeholder="请输入 密码">
-	  <!-- 登录页面-密码地址-增加图标 -->
-	  <span class="glyphicon glyphicon-asterisk form-control-feedback" aria-hidden="true"></span>
-      {% if password_error %}<p class="text-danger">{{ password_error }}</p>{% endif %}
-    </div>
-	<hr>
-    <div class="text-right">
 
-      <button type="submit" class="btn btn-default" onclick="document.forms[0].action='/login'+location.search">登录</button>
-      {% if regFlg %}
-      <button type="submit" class="btn btn-default" onclick="document.forms[0].action='/register'+location.search">注册</button>
-      {% endif %}
-	  <!-- 登录页面-忘记密码增加按钮效果 -->
-    <button type="submit" class="btn btn-default" onclick="document.forms[0].action='/password_reset'+location.search">忘记密码?</button>
-    </div>
-</div>
-{{ utils.submit_loading() }}
+    <form method="POST" class="space-y-4">
+      <div class="qd-field">
+        <label class="qd-label" for="email">Email 地址</label>
+        <input type="email" class="qd-input {{ 'border-rose-500' if email_error }}" name="email" id="email" value="{{ email }}" placeholder="you@example.com" required autocomplete="email">
+        {% if email_error %}<p class="text-xs text-rose-600 dark:text-rose-400">{{ email_error }}</p>{% endif %}
+      </div>
+
+      <div class="qd-field">
+        <label class="qd-label" for="password">密码</label>
+        <input type="password" class="qd-input {{ 'border-rose-500' if password_error }}" name="password" id="password" placeholder="请输入密码" required autocomplete="current-password">
+        {% if password_error %}<p class="text-xs text-rose-600 dark:text-rose-400">{{ password_error }}</p>{% endif %}
+      </div>
+
+      {% set q = '?' ~ request.query if request.query else '' %}
+      <div class="flex flex-wrap items-center justify-end gap-2 pt-2">
+        <button type="submit" class="qd-btn qd-btn-primary flex-1 justify-center" formaction="/login{{ q }}">登录</button>
+        {% if regFlg %}
+        <button type="submit" class="qd-btn qd-btn-secondary" formaction="/register{{ q }}">注册</button>
+        {% endif %}
+        <button type="submit" class="qd-btn qd-btn-ghost text-xs" formaction="/password_reset{{ q }}" formnovalidate>忘记密码?</button>
+      </div>
+    </form>
+  </div>
+</main>
 {% endblock %}

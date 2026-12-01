@@ -7,8 +7,7 @@
 
 import time
 
-from sqlalchemy import (INTEGER, Column, Integer, LargeBinary, String, delete,
-                        select, text, update)
+from sqlalchemy import INTEGER, Column, Integer, LargeBinary, String, text, update
 from sqlalchemy.dialects.mysql import TINYINT
 
 import config
@@ -53,7 +52,6 @@ class Task(BaseDB, AlchemyMixin):
 
     def add(self, tplid, userid, env, sql_session=None):
         now = time.time()
-
         insert = dict(
             tplid=tplid,
             userid=userid,
@@ -84,49 +82,30 @@ class Task(BaseDB, AlchemyMixin):
             statement = statement.where(*(getattr(Task, key) == value for key, value in expected.items()))
         return self._update(statement.values(**kwargs), sql_session=sql_session)
 
-    async def get(self, id, fields=None, one_or_none=False, first=True, to_dict=True, sql_session=None):
+    def get(self, id, fields=None, one_or_none=False, first=True, to_dict=True, sql_session=None):
         assert id, 'need id'
-        if fields is None:
-            smtm = select(Task).where(Task.id == id)
-        else:
-            _fields = [getattr(Task, field) for field in fields]
-            smtm = select(*_fields).where(Task.id == id)
-
-        result = await self._get(smtm, one_or_none=one_or_none, first=first, sql_session=sql_session)
-        if to_dict and result is not None:
-            return self.to_dict(result, fields)
-        return result
+        return self._crud_get(
+            Task, Task.id == id, fields=fields, one_or_none=one_or_none,
+            first=first, to_dict=to_dict, sql_session=sql_session,
+        )
 
     async def list(self, userid=None, fields=None, limit=1000, to_dict=True, scan=False, scan_time=None, sql_session=None, **kwargs):
-        if fields is None:
-            _fields = [Task]
-        else:
-            _fields = [getattr(Task, field) for field in fields]
-
-        smtm = select(*_fields)
+        extra = []
         if userid is not None:
-            smtm = smtm.where(Task.userid == userid)
-
+            extra.append(Task.userid == userid)
         if scan and scan_time is not None:
-            smtm = smtm.where(Task.next <= scan_time, Task.browser_state != self.BROWSER_VERIFY)
-
-        for key, value in kwargs.items():
-            col = getattr(Task, key)
-            if isinstance(value, (list, tuple, set)):
-                smtm = smtm.where(col.in_(list(value)))
-            else:
-                smtm = smtm.where(col == value)
-
-        if limit:
-            smtm = smtm.limit(limit)
-
-        result = await self._get(smtm, sql_session=sql_session)
-        if to_dict and result is not None:
-            return [self.to_dict(row, fields) for row in result]
-        return result
+            extra.extend((
+                Task.disabled == 0,
+                Task.next <= scan_time,
+                Task.browser_state != self.BROWSER_VERIFY,
+            ))
+        return await self._crud_list(
+            Task, fields=fields, limit=limit, to_dict=to_dict,
+            extra_where=extra, sql_session=sql_session, **kwargs,
+        )
 
     def delete(self, id, sql_session=None):
-        return self._delete(delete(Task).where(Task.id == id), sql_session=sql_session)
+        return self._crud_delete(Task, Task.id == id, sql_session=sql_session)
 
     async def scan(self, now=None, fields=None, sql_session=None):
         if now is None:

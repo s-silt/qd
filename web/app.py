@@ -5,6 +5,7 @@
 #         http://binux.me
 # Created on 2014-07-30 12:22:52
 
+import functools
 import os
 
 import jinja2
@@ -13,7 +14,6 @@ import tornado.web
 import config
 from db import DB
 from libs import utils
-from libs.fetcher import Fetcher
 from libs.log import Log
 from web.handlers import handlers, ui_methods, ui_modules
 
@@ -49,8 +49,6 @@ class Application(tornado.web.Application):
         self.workbench_sessions = {}
         self.version = default_version or 'Debug'
 
-        self.fetcher = Fetcher()
-
         self.jinja_env.globals.update({
             'config': config,
             'format_date': utils.format_date,
@@ -58,3 +56,8 @@ class Application(tornado.web.Application):
             'version': self.version,
         })
         self.jinja_env.filters.update(ui_methods)
+
+    @functools.cached_property
+    def fetcher(self):
+        from libs.fetcher import Fetcher
+        return Fetcher()

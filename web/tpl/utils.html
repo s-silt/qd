@@ -1,217 +1,79 @@
-{% macro qd_title(title="QD框架20261002", sup=False) %}
-<h2 class="text-center">{{ title }}<sup id="qd_header_sup">{% if sup %}{{ version }}{% endif %}</sup></h2>
-<script>
-  var qd_header_sup = document.getElementById('qd_header_sup')
-  qd_header_sup.innerHTML = get_holiday_or_version(qd_header_sup.innerHTML)
-</script>
+{% macro qd_title(title="QD签到", sup=False) %}
+<div class="flex items-center justify-center gap-2">
+  <span class="qd-brand-badge">QD</span>
+  <h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">{{ title }}</h1>
+  {% if sup and version %}<span class="qd-badge qd-badge-accent">{{ version }}</span>{% endif %}
+</div>
 {% endmacro %}
 
-{% macro header(current_user=True, title="QD框架20261002", sup=False, about=True) %}
-<header>
-  <div class="container">
-    {{ qd_title(title, sup) }}
-    <div class="buttons">
-      <a href="/" class="btn btn-default pull-left">首页</a>
-      {% if about %}
-      <a href="/about/" class="btn btn-default pull-left">常用API/过滤器</a>
-      {% endif %}
-      {% if current_user %}
-      <a href="/logout" class="btn btn-default pull-right">登出</a>
-      {% else %}
-      <a href="/register" class="btn btn-default pull-right">注册</a>
-      {% endif %}
+{% macro header(current_user=True, title="QD签到", sup=False, about=True) %}
+<header class="qd-navbar">
+  <div class="qd-container flex items-center justify-between gap-2 sm:gap-3 h-14">
+    <div class="flex items-center gap-4 min-w-0">
+      <a href="{{ '/my/' if current_user else '/' }}" class="flex items-center gap-2 font-bold tracking-tight text-slate-900 dark:text-slate-100 no-underline min-w-0">
+        <span class="w-2.5 h-2.5 rounded-full bg-teal-600 dark:bg-sky-400 shrink-0"></span>
+        <span class="truncate text-sm sm:text-base">QD签到</span>{% if title and title != "QD签到" %}<span class="hidden sm:inline text-xs font-medium text-slate-400 truncate">/ {{ title }}</span>{% endif %}
+        {% if sup and version %}<span class="qd-badge qd-badge-neutral hidden sm:inline-flex">{{ version }}</span>{% endif %}
+      </a>
+      <nav class="hidden md:flex items-center gap-1 text-sm" aria-label="主导航">
+        <a href="{{ '/my/' if current_user else '/' }}" class="qd-nav-link">任务面板</a>
+        {% if current_user %}
+        <a href="/har/edit" class="qd-nav-link">HAR Studio</a>
+        <a href="/app-studio/" class="qd-nav-link">App Studio</a>
+        <a href="/ai-workbench/" class="qd-nav-link">AI 工作台</a>
+        <a href="/subscribe/{{ current_user.id }}/" class="qd-nav-link">公共模板</a>
+        {% endif %}
+        {% if about %}
+        <a href="/about/" class="qd-nav-link">API / 过滤器</a>
+        {% endif %}
+      </nav>
+    </div>
 
+    <div class="flex items-center gap-1 sm:gap-2 shrink-0">
+      {% if current_user %}
+      <button type="button" class="qd-btn qd-btn-secondary text-xs" data-open-cmdk title="全局命令面板 (Ctrl+K / ⌘K)">
+        <svg class="w-3.5 h-3.5 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span class="hidden sm:inline">命令</span>
+        <kbd class="qd-kbd hidden sm:inline-flex">⌘K</kbd>
+      </button>
+      {% endif %}
+      <button type="button" class="qd-btn qd-btn-ghost text-xs" data-theme-toggle aria-pressed="false" title="切换深浅色模式">
+        <svg class="w-4 h-4 dark:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+        <svg class="w-4 h-4 hidden dark:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+        <span data-theme-label>深色</span>
+      </button>
+      {% if current_user %}
+      <a href="/logout" class="qd-btn qd-btn-ghost text-xs">登出</a>
+      {% else %}
+      <a href="/login" class="qd-btn qd-btn-primary text-xs">登录</a>
+      <a href="/register" class="qd-btn qd-btn-ghost text-xs">注册</a>
+      {% endif %}
     </div>
   </div>
 </header>
 {% endmacro %}
 
-{% macro modal_load() %}
-<div class="modal fade" id="modal_load" tabindex="-1" role="dialog" aria-hidden="true">
-  <div class="modal-dialog">
-    <div class="modal-content">
-    </div>
-  </div>
-</div>
-
-<script>
-  $(function() {
-    var lock = false;
-    $('#modal_load').on('hide.bs.modal', function() {
-      return !lock;
-    });
-    $(document).on('click', ".modal_load", function() {
-      if (lock) return false;
-
-      var $this = $(this);
-      var text = $this.text();
-      //$this.text('loading...');
-      lock = true;
-      $('#modal_load .modal-content').html('<h1 class="text-center alert alert-info">loading...</h1>');
-      $('#modal_load').modal('show');
-
-      $.ajax($this.attr('href'), {
-        type: $this.data('load-method') || 'GET',
-        data: $this.data('data-callback') && $this.data('data-callback')($this) || '',
-      })
-      .done(function(data) {
-        $('#modal_load .modal-content').html(data);
-      })
-      .fail(function(jxhr, data) {
-        $('#modal_load .modal-content')
-        .html('<h1 class="text-center alert alert-danger">运行失败</h1><div class="well"></div>')
-        .find('.well').text(jxhr.responseText);
-      })
-      .always(function(jxhr) {
-        if (jxhr.status == 504) {
-          $('#modal_load .modal-content')
-          .html('<h1 class="text-center alert alert-danger">超时</h1><div class="well"></div>')
-          .find('.well').text('前端回调获取响应超时, 请耐心等待或刷新页面后查看执行结果');
-        }
-        lock = false;
-      })
-      return false;
-    })
-  })
-</script>
-{% endmacro %}
-
-{% macro apost() %}
-<script>
-  $(function() {
-    $(document).on('click', 'a[data-method]', function() {
-      var $this = $(this);
-      if ($this.data('confirm') && !window.confirm($this.data('confirm'))) {
-        return false;
-      }
-      var prompt_result = '';
-      if ($this.data('prompt') && !(prompt_result = window.prompt($this.data('prompt')))) {
-        return false;
-      }
-      var form = $('<form></form>')
-        .attr('method', $this.data('method'))
-        .attr('action', $this.attr('href'));
-      if (prompt_result) {
-        $('<input>')
-          .attr('name', 'prompt')
-          .attr('value', prompt_result)
-          .appendTo(form);
-      }
-      form
-        .appendTo(document.body)
-        .submit();
-      return false;
-    })
-  })
-</script>
-{% endmacro %}
-
-{% macro submit_loading() %}
-<script>
-  $(document).on('submit', 'form', function() {
-    $("button[type=submit]").button('loading');
-  })
-</script>
-{% endmacro %}
+{% macro modal_load() %}{% endmacro %}
+{% macro apost() %}{% endmacro %}
+{% macro submit_loading() %}{% endmacro %}
+{% macro task_new_scripts() %}{% endmacro %}
+{% macro form_select2(id=".form-control", width="100%") %}{% endmacro %}
 
 {% macro input(name, label=None, type="text", value=None, placeholder=None) %}
 {% set label = label if label else name %}
-<div class="form-group">
-  <label class="control-label" for="input-{{ name }}">{{ label }}</label>
-  <input type="{{ type }}" class="form-control" name="{{ name }}" id="input-{{ name }}"
-  placeholder="{% if placeholder %}{{ placeholder }}{% else %}请输入 {{ label }}{% endif %}"
-  {% if value is not none %}value="{{ value }}"{% endif %}>
-  {% if p %}<p class="help-block">{{ p }}</p>{% endif %}
+<div class="qd-field">
+  <label class="qd-label" for="input-{{ name }}">{{ label }}</label>
+  <input type="{{ type }}" class="qd-input" name="{{ name }}" id="input-{{ name }}"
+    placeholder="{{ placeholder if placeholder else '请输入 ' ~ label }}"
+    {% if value is not none %}value="{{ value }}"{% endif %}>
 </div>
 {% endmacro %}
 
 {% macro tplname(tpl) %}
-{% if tpl.note %}
-<span data-toggle="popover" title="{{ tpl.siteurl }}" data-content="{{ tpl.note }}">{{ tpl.sitename or "未命名" }}</span>
-{% else %}
-<span data-toggle="popover" data-content="{{ tpl.siteurl }}">{{ tpl.sitename or "未命名" }}</span>
-{% endif %}
+<span class="font-medium text-slate-900 dark:text-slate-100" title="{{ tpl.note or tpl.siteurl or '' }}">{{ tpl.sitename or "未命名" }}</span>
 {% endmacro %}
 
 {% macro username(user) %}
-{% if user.email %}
-<span data-toggle="popover" data-content="{{ user.email }}">{{ user.nickname or '无名氏' }}</span> {{ '\u2714\ufe0e' if user.email_verified }}
-{% else %}
-<span>{{ user.nickname or '无名氏' }}</span> {{ '\u2714\ufe0e' if user.email_varified }}
-{% endif %}
-{% endmacro %}
-
-{% macro task_new_scripts() %}
-<script>
-$(function() {
-  // load tpl variables
-  $('select[name=_binux_tplid]').on('change', function() {
-    $('#variables').load("/tpl/"+$(this).val()+"/var");
-  });
-
-  // auto fill note
-  $('#variables').on('change', '[name=username]', function() {
-    if ($('#note').val() == '') {
-      $('#note').val($(this).val());
-    }
-  });
-
-  //if ($('body').attr('get-cookie') == 'true') {
-  //  $('[data-toggle=get-cookie][disabled]').attr('disabled', false);
-  //}
-
-  // fill cookie
-  $('#variables').on('click', '[data-toggle=get-cookie]', function() {
-    var $this = $(this);
-    if ($this.attr('disabled'))
-      return;
-
-    if ($('body').attr('get-cookie')  != 'true') {
-        //$this.html('没有插件，详情F12')
-        //console.log('如需要插件请访问 https://github.com/qd-today/get-cookies/ 下载并手动安装插件');
-        if($this.attr('getmod')==1){
-          $this.attr('href', 'https://github.com/qd-today/get-cookies/').attr('target', '_blank').html('安装插件后请刷新');
-        }else{$this.attr('getmod',1).html('再次点击前往安装 Get-Cookies 插件')}
-    }
-  });
-  window.addEventListener("message", function(event) {
-    var cookie, cookie_str, key, ref, value;
-    if (event.origin != window.location.origin) {
-      return ;
-    }
-    cookie = event.data;
-    cookie_str = "";
-    //排除未带特定key的postMessage
-    if (!cookie.info) {
-      return;
-    }
-    //if (!cookie.info){cookie_str=="你可能在使用旧版get-cookies插件,请获取更新"};
-    if (cookie.info === 'cookieRaw') {
-      ref = cookie.data;
-      for (key in ref) {
-        value = ref[key];
-        cookie_str += key + '=' + value + '; ';
-      }
-      if (cookie_str === '') {
-        console.warn('没有获得cookie, 您是否已经登录?');
-        return;
-      }
-    } else if (cookie.info === 'get-cookieModReady') {
-      cookie_str = "get-cookie扩展已就绪";
-    }
-    $('#input-cookie').val(cookie_str);
-  }, false);
-})
-</script>
-{% endmacro %}
-
-{% macro form_select2(id = ".form-control", width = "100%") %}
-<script>
-  var _id = {{ id|tojson }};
-  var _width = {{ width|tojson }};
-  $.fn.modal.Constructor.prototype.enforceFocus = function(){}
-  $(document).ready(function() {
-    $(_id).select2({width: _width });
-});
-</script>
+<span class="font-medium" title="{{ user.email or '' }}">{{ user.nickname or '无名氏' }}</span>
+{% if user.email_verified or user.email_varified %}<span class="text-emerald-600 dark:text-emerald-400 text-xs" title="已验证">✓</span>{% endif %}
 {% endmacro %}

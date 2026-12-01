@@ -14,7 +14,6 @@ import time
 from typing import Dict
 from urllib.parse import quote, urlparse
 
-import aiohttp
 from tornado.web import addslash, authenticated
 
 import config
@@ -148,6 +147,7 @@ class SubscribeUpdatingHandler(BaseWebSocketHandler):
 
                         hfile_link = url + "/tpls_history.json"
                         hfile = {"har": {}}
+                        import aiohttp
                         async with aiohttp.ClientSession(
                             timeout=aiohttp.ClientTimeout(
                                 total=config.connect_timeout * 10,

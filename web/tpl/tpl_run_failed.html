@@ -1,10 +1,11 @@
-<link href="{{ static_url('css/base.css') }}" rel="stylesheet" type="text/css">
-<h1 class="alert alert-danger text-center">运行失败</h1>
-<div class="well showbut" id="errmsg">
+<div class="qd-alert qd-alert-danger alert alert-danger text-center space-y-2" id="errmsg">
+  <div class="flex items-center justify-between gap-2">
+    <h2 class="text-sm font-semibold">运行失败</h2>
+    {% if log %}<button type="button" class="qd-btn qd-btn-ghost text-xs" data-copy-target="#errmsg-body">复制</button>{% endif %}
+  </div>
   {% if log %}
-  <button class="btn hljs-button" data-clipboard-target="#errmsg" >复制</button>
-  {% for _log in log.split('\\r\\n') %}
-    {{ _log  }}<br>
-  {% endfor %}
-  {% endif%}
+  <div id="errmsg-body" class="text-left text-xs font-mono whitespace-pre-wrap break-all bg-white/60 dark:bg-slate-900/50 rounded p-2.5">
+    {% for _log in log.split('\\r\\n') %}{{ _log }}<br>{% endfor %}
+  </div>
+  {% endif %}
 </div>

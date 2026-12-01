@@ -1,118 +1,33 @@
-# QD 项目指南
+# QD签到 · 开发与协作指南
 
-## 项目概述
+## 项目定位与技术栈
 
-QD 是一个基于 HAR Editor 和 Tornado Server 的 HTTP 请求定时任务自动执行框架，用于自动化 HTTP 请求任务。该项目使用 Python 构建，支持定时任务调度、请求模板管理和会话管理等功能。
+**QD签到**（`https://github.com/s-silt/qd`）是基于 Python 3.12 + Tornado 的高性能异步定时签到与自动化管理平台：
 
-## 架构
+- **运行入口**：[`run.py`](../run.py)（启动 Web 服务、`QueueWorker` 与闲置资源收割器，`SIGINT`/`SIGTERM` 触发 `graceful_shutdown` 排空 WAL 写入批次）；[`qd.py`](../qd.py)（单模板命令行调试入口）。
+- **任务调度与批量落盘**：[`worker.py`](../worker.py) 实现 `QueueWorker`、时间轮调度、SQLite WAL `WriteBatcher` 批量提交与 `BaseWorker.run_keepalive_once` 静默心跳。
+- **协议引擎与会话自愈**：
+  - [`libs/fetcher.py`](../libs/fetcher.py)：异步 HTTP、`GraphQL`、`SSE` 与 `ws://`/`wss://` WebSocket 执行器，强制流式分块限额防解压炸弹。
+  - [`libs/rolling_session.py`](../libs/rolling_session.py)：有状态 `RollingSessionJar.merge_atomic`、RFC 6265 Cookie 合并、JWT `exp` 解码、单飞锁 `SingleflightAuthCoordinator`、签名恢复令牌及 5 态结果机 `SigninStatus`（遇验证码 `CHALLENGE_BLOCKED` 严格熔断）。
+  - [`libs/_utils/`](../libs/_utils/)：包含 `hmac_sha256`、`hmac_sha512`、`aes_gcm_encrypt`、`rsa_encrypt`、`totp` (RFC 6238)、`uuid4`、`timestamp_ms`、`nonce` 等 Jinja2 过滤器与加密原语（由 `libs/utils.py` 兼容导出）。
+- **AI 与抓包工作室**：
+  - [`libs/ai/`](../libs/ai/) + [`web/handlers/ai_workbench.py`](../web/handlers/ai_workbench.py)：HAR 本地深度凭据脱敏（`har_redaction.py`）、三段式生命周期拆分（`relogin_flow` / `refresh_flow` / `signin_flow`）与浏览器在线录制。
+  - [`libs/apk_workbench.py`](../libs/apk_workbench.py) + [`web/handlers/app_studio.py`](../web/handlers/app_studio.py) + [`services/apk-sandbox/`](../services/apk-sandbox/)：合规调试版 APK/APKS/XAPK 与静态 HAR 三栏抓包工作台。
+- **前端栈**：无构建化石的纯原生 ESM JavaScript（`web/static/js/*.js`）+ Tailwind CSS v4 预编译样式（`web/static/css/*.css`），严格遵守 `default-src 'self'` CSP（禁止在 `web/tpl/*.html` 中写内联 `<script>`、`on*=` 或 `style=`）。
 
-QD 项目的主要组件包括：
+## 开发与验证门禁
 
-1. **Web 服务器**：基于 Tornado 的异步 web 服务器，提供 Web UI 和 API
-2. **任务调度系统**：管理和执行定时任务，基于 APScheduler
-3. **请求执行引擎**：Fetcher 负责执行 HTTP 请求，处理模板和环境变量
-4. **数据存储**：支持多种数据库后端（如 SQLite、MySQL、PostgreSQL）
-5. **Push 系统**：支持通过多种渠道（如 Telegram、钉钉等）推送通知
-
-## 核心组件
-
-- `qd.py`: 命令行入口，用于执行单个 HAR 模板
-- `run.py`: 启动 Web 服务的入口点
-- `libs/fetcher.py`: 核心请求执行引擎，处理 HTTP 请求执行和结果解析
-- `libs/utils.py`: 通用工具函数
-- `web/handlers/`: Web 请求处理程序，包含各种功能的路由处理
-- `web/tpl/`: 前端模板文件
-- `config.py`: 应用程序配置，定义系统全局设置和参数
-
-## 工作流程
-
-### 开发环境设置
-
-1. 克隆仓库
-2. 安装依赖 (推荐使用 pipenv)
-   ```bash
-   pipenv install
-   ```
-3. 配置 `config.py`
-4. 运行 `run.py` 启动服务器
-   ```bash
-   python run.py
-   ```
-
-### 模板执行
-
-模板执行可以通过命令行或 Web UI 完成：
-
-```bash
-python qd.py tpl.har [--key=value] [env.json]
-```
-
-其中：
-
-- `tpl.har` 是 HAR 格式的请求模板
-- `--key=value` 设置环境变量
-- `env.json` 是包含环境变量的配置文件
-
-### 代码约定
-
-- **异步处理**：项目广泛使用 `asyncio` 进行异步操作，大部分 handler 和核心函数都是异步的
-- **日志记录**：使用 `libs/log.py` 中的 Log 类进行日志记录，支持多种输出级别
-- **错误处理**：根据 `config.traceback_print` 决定是否打印详细错误堆栈
-- **环境变量**：模板中的变量使用 `{{ variable }}` 语法，在执行时会被替换
-
-## 关键功能实现
-
-### HAR 请求解析和执行
-
-`libs/fetcher.py` 中的 Fetcher 类负责解析 HAR 文件并执行请求。它支持：
-
-- 变量替换与渲染
-- 会话管理与 Cookie 处理
-- 结果提取与响应处理
-- 错误重试机制
-
-### 任务调度
-
-任务调度使用 APScheduler 实现，在 `web/handlers/task.py` 中定义。定时任务支持：
-
-- Cron 表达式定义执行时间
-- 灵活的任务参数设置
-- 任务日志记录与状态跟踪
-
-### 消息推送
-
-`libs/push.py` 实现了多种推送渠道，包括：
-
-- Telegram
-- 钉钉
-- 企业微信
-- Bark
-- Serverchan 等
-
-## 扩展和集成
-
-- 可以通过 Docker 部署：项目提供了完整的 Docker 支持
+- **完整单测、属性测试与形式化验证**：
   ```bash
-  docker build -t qd .
-  docker run -d -p 8923:8923 qd
+  pytest tests/ -q
   ```
-- 支持自定义插件扩展功能（在 `libs/handler.py` 中扩展）
-- 支持 WebUI 与 CLI 两种使用方式
-
-## 调试技巧
-
-- 启用调试日志：修改 config.py 中的 `debug` 为 `True`
-- 单独测试请求：使用 `python qd.py` 命令行工具测试单个模板
-- 查看任务日志：通过 Web UI 的任务页面访问详细执行记录
-
-## 常见问题
-
-- 端口冲突：`qd.py` 会检查端口是否被占用，如果被占用会自动启动服务
-- 会话管理：请求之间的会话状态通过环境变量中的 `session` 字段维护
-- 数据库连接问题：确保 `config.py` 中的数据库配置正确
-
-## 参考文件
-
-- `README.md`: 项目的主要文档
-- `CHANGELOG.md`: 项目更新日志
-- `/web/docs/`: 详细的用户指南
+- **内部吞吐与进程内存基准**：
+  ```bash
+  python benchmarks/bench_core.py --output benchmarks/final.json --compare benchmarks/baseline.json
+  python benchmarks/bench_footprint.py
+  ```
+- **AST 变异测试（核心安全与状态机模块，要求 >= 90%）**：
+  ```bash
+  python tests/mutation/run_mutations.py
+  ```
+- **严禁事项**：不得在 SSRF 校验、Encrypt-then-MAC、`safe_eval` 沙箱或 WAL 落盘路径上引入绕过或短路缓存；不得向项目提交任何越权破盾/验证码识别/TLS 指纹伪造/Frida 注入逻辑。

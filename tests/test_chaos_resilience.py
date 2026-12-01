@@ -1,0 +1,280 @@
+"""Wave 5 Gate 5 Chaos & Resilience tests: malicious upstreams, offline sidecars, and graceful shutdown."""
+
+from __future__ import annotations
+
+import asyncio
+import gzip
+import json
+import logging
+import pathlib
+import tracemalloc
+
+import aiohttp
+from aiohttp import web
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_scoped_session, create_async_engine
+from sqlalchemy.orm import sessionmaker
+from tornado import httpclient
+from tornado.httpserver import HTTPServer
+from tornado.netutil import bind_sockets
+from tornado.web import create_signed_value
+import umsgpack
+
+import config
+import db.basedb as basedb
+from db.db_converter import DBconverter
+import libs.fetcher as fetcher_mod
+from run import _init_database, graceful_shutdown
+from web.app import Application
+import worker as worker_mod
+
+
+@pytest.fixture
+def isolated_sqlite_db(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch):
+    db_file = tmp_path / "chaos.db"
+    monkeypatch.setattr(config.sqlite3, "path", str(db_file))
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_file}", connect_args={"timeout": 15})
+    monkeypatch.setattr(basedb, "engine", engine)
+    monkeypatch.setattr(
+        basedb,
+        "async_session",
+        async_scoped_session(
+            sessionmaker(engine, class_=AsyncSession, expire_on_commit=False),
+            scopefunc=asyncio.current_task,
+        ),
+    )
+    return engine
+
+
+@pytest.mark.asyncio
+async def test_chaos_malicious_upstreams_decompression_bomb_slowloris_bad_charset(monkeypatch: pytest.MonkeyPatch) -> None:
+    orig_ssrf = fetcher_mod.resolve_blocked_reason
+    monkeypatch.setattr(
+        fetcher_mod,
+        "resolve_blocked_reason",
+        lambda host, public_only=False: "" if host == "127.0.0.1" else orig_ssrf(host, public_only=public_only),
+    )
+
+    bomb_gz = gzip.compress(b"A" * (16 * 1024 * 1024), compresslevel=9)
+
+    async def handle_raw_bomb(request):
+        resp = web.StreamResponse(status=200, headers={"Content-Type": "text/plain"})
+        await resp.prepare(request)
+        chunk = b"X" * (256 * 1024)
+        for _ in range(200):  # 50MB stream
+            try:
+                await resp.write(chunk)
+            except Exception:
+                break
+        return resp
+
+    async def handle_gzip_bomb(_request):
+        # Compressed wire size < 30KB (< 1MB limit), expands to 16MB in memory if unguarded
+        return web.Response(
+            body=bomb_gz,
+            headers={"Content-Type": "text/plain", "Content-Encoding": "gzip"},
+        )
+
+    async def handle_corrupt_gzip(_request):
+        return web.Response(
+            body=b"\x1f\x8b\x08\x00\xde\xad\xbe\xefcorrupted_gzip_payload",
+            headers={"Content-Type": "text/plain", "Content-Encoding": "gzip"},
+        )
+
+    async def handle_slowloris(request):
+        resp = web.StreamResponse(status=200, headers={"Content-Type": "text/plain"})
+        await resp.prepare(request)
+        try:
+            await resp.write(b"hi")
+            await asyncio.sleep(5.0)
+        except Exception:
+            pass
+        return resp
+
+    async def handle_bad_charset(_request):
+        return web.Response(
+            body=b"\xff\xfe\x80\x81\x99status=ok_decoded\xfe\xff",
+            headers={"Content-Type": "text/html; charset=utf-8"},
+        )
+
+    mock_app = web.Application()
+    mock_app.router.add_get("/raw-bomb", handle_raw_bomb)
+    mock_app.router.add_get("/gzip-bomb", handle_gzip_bomb)
+    mock_app.router.add_get("/corrupt-gzip", handle_corrupt_gzip)
+    mock_app.router.add_get("/slowloris", handle_slowloris)
+    mock_app.router.add_get("/bad-charset", handle_bad_charset)
+
+    runner = web.AppRunner(mock_app, access_log=None)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = runner.addresses[0][1]
+
+    f = fetcher_mod.Fetcher(download_size_limit=512 * 1024)
+
+    def _tpl(path: str, timeout: float = 5.0):
+        return (
+            [
+                {
+                    "request": {"method": "GET", "url": f"http://127.0.0.1:{port}{path}", "headers": [], "cookies": []},
+                    "rule": {"success_asserts": [{"re": "status=ok_decoded", "from": "content"}], "failed_asserts": [], "extract_variables": []},
+                }
+            ],
+            {"variables": {"_request_timeout": timeout, "_connect_timeout": timeout}, "session": []},
+        )
+
+    try:
+        def _req(path: str, timeout: float = 5.0) -> httpclient.HTTPRequest:
+            return httpclient.HTTPRequest(
+                url=f"http://127.0.0.1:{port}{path}",
+                method="GET",
+                connect_timeout=timeout,
+                request_timeout=timeout,
+                allow_ipv6=False,
+            )
+
+        # 1. Raw 50MB chunked bomb halted without OOM
+        with pytest.raises(httpclient.HTTPError) as exc1:
+            await f._fetch_aiohttp(_req("/raw-bomb"))
+        assert exc1.value.code == 599
+        tpl, env = _tpl("/raw-bomb")
+        with pytest.raises(Exception):
+            await f.do_fetch(tpl, env)
+
+        # 2. Gzip bomb (<30KB wire, 16MB expanded) halted cleanly at <= 512KB + 64KB chunk
+        tracemalloc.start()
+        try:
+            with pytest.raises(httpclient.HTTPError) as exc2:
+                await f._fetch_aiohttp(_req("/gzip-bomb"))
+            assert exc2.value.code == 599
+            _, peak_bytes = tracemalloc.get_traced_memory()
+            assert peak_bytes < 8 * 1024 * 1024
+        finally:
+            tracemalloc.stop()
+
+        # 3. Corrupted gzip fails cleanly with HTTPError 599
+        with pytest.raises(httpclient.HTTPError) as exc3:
+            await f._fetch_aiohttp(_req("/corrupt-gzip"))
+        assert exc3.value.code == 599
+        tpl, env = _tpl("/corrupt-gzip")
+        with pytest.raises(Exception):
+            await f.do_fetch(tpl, env)
+
+        # 4. Infinite Slowloris stream aborts cleanly within short request timeout
+        with pytest.raises(httpclient.HTTPError) as exc4:
+            await f._fetch_aiohttp(_req("/slowloris", timeout=0.35))
+        assert exc4.value.code == 599
+
+        # 5. Invalid byte sequence with lying UTF-8 charset decodes safely and matches content assertion
+        tpl, env = _tpl("/bad-charset")
+        out_env, _ = await f.do_fetch(tpl, env)
+        assert out_env is not None
+    finally:
+        await f.close()
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_chaos_sidecar_offline_isolation_and_graceful_shutdown(
+    isolated_sqlite_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    orig_ssrf = fetcher_mod.resolve_blocked_reason
+    monkeypatch.setattr(
+        fetcher_mod,
+        "resolve_blocked_reason",
+        lambda host, public_only=False: "" if host == "127.0.0.1" else orig_ssrf(host, public_only=public_only),
+    )
+    monkeypatch.setenv("QD_APK_SANDBOX_RPC", "http://127.0.0.1:1/rpc")
+    monkeypatch.setenv("QD_APK_SANDBOX_ALLOW_LOCAL", "1")
+    monkeypatch.setattr(config, "ai_workbench_browser", False)
+
+    # Local healthy upstream for pure-protocol tasks
+    async def ok_checkin(_req):
+        return web.json_response({"ok": True, "msg": "pure_ok"})
+
+    mock_app = web.Application()
+    mock_app.router.add_get("/pure", ok_checkin)
+    runner = web.AppRunner(mock_app, access_log=None)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    http_port = runner.addresses[0][1]
+
+    database = await _init_database(logging.getLogger(__name__))
+    await DBconverter().convert_new_type(database)
+    await database.user.add("chaos@example.com", "chaos-pass-123", "127.0.0.1")
+    user = await database.user.get(email="chaos@example.com", fields=("id",))
+    uid = user["id"]
+
+    # Create 1 offline sidecar macro template + 1 pure-protocol HTTP template
+    macro_doc = {"kind": "apk_ui_macro", "version": 1, "steps": [{"type": "tap", "nx": 0.5, "ny": 0.5}]}
+    macro_tpl_id = await database.tpl.add(uid, b"", await database.user.encrypt(uid, macro_doc), "[]", init_env="{}")
+    macro_task_id = await database.task.add(macro_tpl_id, uid, await database.user.encrypt(uid, {}))
+
+    pure_rules = [
+        {
+            "request": {"method": "GET", "url": f"http://127.0.0.1:{http_port}/pure", "headers": [], "cookies": []},
+            "rule": {"success_asserts": [{"re": "pure_ok", "from": "content"}], "failed_asserts": [], "extract_variables": []},
+        }
+    ]
+    pure_tpl_id = await database.tpl.add(uid, b"", await database.user.encrypt(uid, pure_rules), "[]", init_env="{}")
+    pure_task_ids = []
+    for _ in range(5):
+        tid = await database.task.add(pure_tpl_id, uid, await database.user.encrypt(uid, {}))
+        pure_task_ids.append(tid)
+
+    # Verify HTTP routes degrade cleanly (never 500) when browser sidecar is offline
+    app = Application(database)
+    srv = HTTPServer(app)
+    socks = bind_sockets(0, address="127.0.0.1")
+    srv.add_sockets(socks)
+    qd_base = f"http://127.0.0.1:{socks[0].getsockname()[1]}"
+    cookie = create_signed_value(config.cookie_secret, "user", umsgpack.packb({"id": uid})).decode()
+
+    qw = worker_mod.QueueWorker(database)
+    try:
+        async with aiohttp.ClientSession(cookies={"user": cookie}) as cl:
+            resp = await cl.post(
+                f"{qd_base}/ai-workbench/browser",
+                headers={"Content-Type": "application/json", "X-QD-Workbench": "1"},
+                json={"url": "https://example.com"},
+            )
+            assert resp.status == 400
+            body = await resp.json()
+            assert "error" in body and resp.status < 500
+
+        # Sidecar task fails cleanly while all 5 pure-protocol tasks succeed
+        macro_task = await database.task.get(macro_task_id)
+        assert await qw.do(macro_task, manual=True) is False
+        for ptid in pure_task_ids:
+            pt = await database.task.get(ptid)
+            assert await qw.do(pt, manual=False) is True
+        await database.flush()
+        for ptid in pure_task_ids:
+            row = await database.task.get(ptid)
+            assert row["success_count"] == 1
+
+        # Enqueue 50 buffered tasklogs with long flush_delay to simulate abrupt SIGTERM before flush
+        database.batcher.flush_delay = 30.0
+        target_next = 1893456000.0
+        for idx in range(50):
+            tid = pure_task_ids[idx % len(pure_task_ids)]
+            database.batcher.enqueue_post_execution(
+                tid,
+                {"next": target_next + idx, "mtime": 1700000000.0 + idx},
+                log_success=True,
+                log_msg=f"buffered_log_{idx}",
+            )
+        assert len(database.batcher._tasklogs) == 50
+
+        # Trigger graceful_shutdown -> must drain WriteBatcher 100% into SQLite
+        await graceful_shutdown(http_server=srv, app=app, database=database, worker=qw, drain_timeout=3.0)
+        assert len(database.batcher._tasklogs) == 0
+        persisted_logs = []
+        for ptid in pure_task_ids:
+            persisted_logs.extend(await database.tasklog.list(taskid=ptid, limit=100))
+        buffered_msgs = {r["msg"] for r in persisted_logs if str(r.get("msg", "")).startswith("buffered_log_")}
+        assert len(buffered_msgs) == 50
+    finally:
+        await runner.cleanup()
+        await isolated_sqlite_db.dispose()

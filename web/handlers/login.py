@@ -9,7 +9,6 @@ import base64
 import time
 
 import umsgpack
-from Crypto.Hash import MD5
 from tornado import gen
 
 import config
@@ -72,9 +71,8 @@ class LoginHandler(BaseHandler):
 
                 # 如果用户MD5不一致就更新MD5
                 user = await self.db.user.get(email=email, fields=('id', 'password', 'password_md5'), sql_session=sql_session)
-                hash = MD5.new()
-                hash.update(password.encode('utf-8'))
-                tmp = crypto.password_hash(hash.hexdigest(), await self.db.user.decrypt(user['id'], user['password'], sql_session=sql_session))
+                stored_password = await self.db.user.decrypt(user['id'], user['password'], sql_session=sql_session)
+                tmp = crypto.legacy_client_verifier(password, stored_password)
                 if user['password_md5'] != tmp:
                     await self.db.user.mod(user['id'], password_md5=tmp, sql_session=sql_session)
             else:

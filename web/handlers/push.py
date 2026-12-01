@@ -10,6 +10,7 @@ import time
 
 from tornado.web import HTTPError, authenticated
 
+from libs import utils
 from web.handlers.base import BaseHandler
 
 
@@ -186,8 +187,25 @@ class PushActionHandler(BaseHandler):
 
 class PushViewHandler(BaseHandler):
     @authenticated
-    async def get(self, prid):  # pylint: disable=unused-argument
-        return await self.render('har/editor.html')
+    async def get(self, prid):
+        self.set_header('Cache-Control', 'no-store')
+        self.set_header(
+            'Content-Security-Policy',
+            "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; "
+            "base-uri 'none'; form-action 'self'",
+        )
+        return await self.render(
+            'har/template_editor.html',
+            tplid='',
+            owner=self.current_user['id'],
+            workbench=False,
+            source_name='',
+            source_repo='',
+            init_url='',
+            init_cookie='',
+            push_id=prid,
+            jinja_globals=sorted(utils.jinja_globals),
+        )
 
     @authenticated
     async def post(self, prid):

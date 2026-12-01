@@ -155,11 +155,11 @@ class TestCalNextTsCron(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 class TestButtonFinderScore(unittest.TestCase):
-    """Tests for services/playwright/button_finder.score_candidate."""
+    """Tests for libs/button_finder.score_candidate."""
 
     @classmethod
     def _score(cls, text, hint=""):
-        from services.playwright.button_finder import score_candidate
+        from libs.button_finder import score_candidate
         return score_candidate(text, hint)
 
     def test_empty_text_scores_zero(self):
@@ -189,10 +189,10 @@ class TestButtonFinderScore(unittest.TestCase):
 
 
 class TestPickButton(unittest.TestCase):
-    """Tests for services/playwright/button_finder.pick_button."""
+    """Tests for libs/button_finder.pick_button."""
 
     def _pick(self, candidates, hint=""):
-        from services.playwright.button_finder import pick_button
+        from libs.button_finder import pick_button
         return pick_button(candidates, hint=hint)
 
     def test_returns_none_when_all_scores_zero_or_negative(self):

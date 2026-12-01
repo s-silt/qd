@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block title %}会话自愈恢复 · QD签到{% endblock %}
+
+{% block body %}
+<main class="qd-container min-h-[100dvh] flex items-center justify-center py-10">
+  <div class="qd-card w-full max-w-lg p-6 space-y-5">
+    <div class="space-y-1">
+      <div class="text-xs font-mono uppercase tracking-wider text-indigo-500">Tier 4 Session Recovery</div>
+      <h1 class="text-lg font-semibold">{{ tpl.sitename or ('任务 #' ~ task.id) }} · 会话续期与恢复</h1>
+      <p class="text-xs text-slate-500 dark:text-slate-400">
+        该定时任务因凭证失效或触发风控已安全暂停。请通过交互登录工作台完成人机/扫码验证，或直接提交最新 Cookie / Token 恢复调度。
+      </p>
+    </div>
+
+    {% if saved %}
+    <div class="p-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs">
+      新凭据已原子化加密写回任务运行池，任务已重新启用并将在数秒内恢复调度。
+    </div>
+    {% endif %}
+
+    <div class="flex flex-wrap gap-2">
+      <a href="/ai-workbench/?task={{ task.id }}" class="qd-btn qd-btn-primary">打开 AI 工作台扫码/重登</a>
+      <a href="/app-studio/" class="qd-btn">打开 App Studio</a>
+      <a href="/my/" class="qd-btn">返回任务台</a>
+    </div>
+
+    <form method="post" action="/session/recover" class="space-y-4 pt-2 border-t border-slate-200 dark:border-slate-800">
+      <input type="hidden" name="token" value="{{ token }}">
+      <div class="qd-field">
+        <label class="qd-label" for="cookie_header">最新 Cookie（可选，标准 k1=v1; k2=v2）</label>
+        <textarea class="qd-input font-mono text-xs min-h-20 py-2" id="cookie_header" name="cookie_header" placeholder="sid=...; csrf_token=..."></textarea>
+      </div>
+      <div class="qd-field">
+        <label class="qd-label" for="access_token">最新 Access Token（可选）</label>
+        <input class="qd-input font-mono text-xs" type="text" id="access_token" name="access_token" placeholder="eyJ...">
+      </div>
+      <button type="submit" class="qd-btn qd-btn-primary w-full justify-center">提交最新凭据并恢复调度</button>
+    </form>
+  </div>
+</main>
+{% endblock %}

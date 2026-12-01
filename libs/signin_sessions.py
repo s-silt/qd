@@ -11,9 +11,35 @@ def touch_session(sessions, session):
         async with session.lock:
             if session.expires is deadline and sessions.pop(session.id, None) is session:
                 await session.close()
+                playwright_capture._touch_browser_activity()
 
+    playwright_capture._touch_browser_activity()
     session.touch(lambda: asyncio.create_task(expire()))
     deadline = session.expires
+
+
+async def reap_idle_sidecars(
+    *,
+    idle_ttl=None,
+    sessions=None,
+    app_studio_mgr=None,
+    now=None,
+):
+    """Scale-to-zero sidecar reaper: prune expired browser/app sessions and idle Chromium."""
+    pruned_workbench = 0
+    if sessions is not None:
+        before = len(sessions)
+        await prune_stale_sessions(sessions)
+        pruned_workbench = max(0, before - len(sessions))
+    reaped_browser = False
+    if not sessions:
+        reaped_browser = await playwright_capture.reap_idle_browser(idle_ttl=idle_ttl, now=now)
+    pruned_app = app_studio_mgr.prune(ttl=idle_ttl) if app_studio_mgr is not None else 0
+    return {
+        "pruned_workbench_sessions": pruned_workbench,
+        "reaped_browser": reaped_browser,
+        "pruned_app_studio_sessions": pruned_app,
+    }
 
 
 def get_owned_session(sessions, sessionid, owner):

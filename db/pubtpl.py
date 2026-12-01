@@ -5,7 +5,7 @@
 #         http://binux.me
 # Created on 2014-08-08 19:53:09
 
-from sqlalchemy import Column, Integer, Text, delete, select, update
+from sqlalchemy import Column, Integer, Text
 
 from db.basedb import AlchemyMixin, BaseDB
 
@@ -38,40 +38,17 @@ class Pubtpl(BaseDB, AlchemyMixin):
 
     def mod(self, id, sql_session=None, **kwargs):
         assert id, 'need id'
-        return self._update(update(Pubtpl).where(Pubtpl.id == id).values(**kwargs), sql_session=sql_session)
+        return self._crud_mod(Pubtpl, Pubtpl.id == id, sql_session=sql_session, **kwargs)
 
-    async def get(self, id, fields=None, one_or_none=False, first=True, to_dict=True, sql_session=None):
+    def get(self, id, fields=None, one_or_none=False, first=True, to_dict=True, sql_session=None):
         assert id, 'need id'
-        if fields is None:
-            _fields = [Pubtpl]
-        else:
-            _fields = [getattr(Pubtpl, field) for field in fields]
+        return self._crud_get(
+            Pubtpl, Pubtpl.id == id, fields=fields, one_or_none=one_or_none,
+            first=first, to_dict=to_dict, sql_session=sql_session,
+        )
 
-        smtm = select(*_fields).where(Pubtpl.id == id)
-
-        result = await self._get(smtm, one_or_none=one_or_none, first=first, sql_session=sql_session)
-        if to_dict and result is not None:
-            return self.to_dict(result, fields)
-        return result
-
-    async def list(self, fields=None, limit=1000, to_dict=True, sql_session=None, **kwargs):
-        if fields is None:
-            _fields = [Pubtpl]
-        else:
-            _fields = [getattr(Pubtpl, field) for field in fields]
-
-        smtm = select(*_fields)
-
-        for key, value in kwargs.items():
-            smtm = smtm.where(getattr(Pubtpl, key) == value)
-
-        if limit:
-            smtm = smtm.limit(limit)
-
-        result = await self._get(smtm, sql_session=sql_session)
-        if to_dict and result is not None:
-            return [self.to_dict(row, fields) for row in result]
-        return result
+    def list(self, fields=None, limit=1000, to_dict=True, sql_session=None, **kwargs):
+        return self._crud_list(Pubtpl, fields=fields, limit=limit, to_dict=to_dict, sql_session=sql_session, **kwargs)
 
     def delete(self, id, sql_session=None):
-        return self._delete(delete(Pubtpl).where(Pubtpl.id == id), sql_session=sql_session)
+        return self._crud_delete(Pubtpl, Pubtpl.id == id, sql_session=sql_session)

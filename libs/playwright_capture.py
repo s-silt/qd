@@ -32,6 +32,7 @@ PLAYWRIGHT_HEADLESS = os.getenv("PLAYWRIGHT_HEADLESS", "true").lower() not in (
 )
 PLAYWRIGHT_MAX_CONCURRENT = int(os.getenv("PLAYWRIGHT_MAX_CONCURRENT", "2"))
 PLAYWRIGHT_DEFAULT_TIMEOUT_MS = int(os.getenv("PLAYWRIGHT_DEFAULT_TIMEOUT_MS", "60000"))
+PLAYWRIGHT_IDLE_TTL_SECONDS = int(os.getenv("PLAYWRIGHT_IDLE_TTL", "300"))
 PLAYWRIGHT_CHROMIUM_PATH = os.getenv("PLAYWRIGHT_CHROMIUM_PATH") or None
 PLAYWRIGHT_ALLOW_HOSTS = [
     h.strip()
@@ -58,6 +59,13 @@ _playwright_ctx = None
 _semaphore = None
 _initialized = False
 _init_lock = None  # asyncio.Lock, 懒加载防并发重复 launch
+_last_browser_activity = 0.0
+_active_contexts = 0
+
+
+def _touch_browser_activity(now: Optional[float] = None) -> None:
+    global _last_browser_activity
+    _last_browser_activity = time.monotonic() if now is None else float(now)
 
 # 事件驱动登录检测的轮询间隔(秒); 测试可调小
 _LOGIN_POLL_INTERVAL = 1.0
@@ -269,7 +277,27 @@ async def init_browser():
             ],
         )
         _initialized = True
+        _touch_browser_activity()
         logger.info("Playwright 浏览器就绪")
+
+
+async def reap_idle_browser(
+    idle_ttl: Optional[float] = None,
+    *,
+    now: Optional[float] = None,
+) -> bool:
+    """Scale-to-zero reaper: tear down idle Chromium when unused for idle_ttl seconds."""
+    ttl = PLAYWRIGHT_IDLE_TTL_SECONDS if idle_ttl is None else float(idle_ttl)
+    if _browser is None and _playwright_ctx is None:
+        return False
+    if _active_contexts > 0:
+        return False
+    cur = time.monotonic() if now is None else float(now)
+    if _last_browser_activity > 0 and (cur - _last_browser_activity) < max(0.0, ttl):
+        return False
+    await _teardown_browser()
+    logger.info("Playwright 空闲超限 (ttl=%.1fs), 已自动回收浏览器进程", ttl)
+    return True
 
 
 async def _teardown_browser():
@@ -392,8 +420,11 @@ async def capture_har(
     os.close(har_fd)
 
     try:
+        global _active_contexts
         # 并发限制
         async with _semaphore:
+            _active_contexts += 1
+            _touch_browser_activity()
             context = await _browser.new_context(
                 user_agent=user_agent or DEFAULT_UA,
                 viewport=viewport or {"width": 1280, "height": 800},
@@ -494,6 +525,8 @@ async def capture_har(
                     "elapsed_ms": int((time.time() - started) * 1000),
                 }
             finally:
+                _active_contexts = max(0, _active_contexts - 1)
+                _touch_browser_activity()
                 # context + 临时 HAR 文件 try/finally 兜底, 不泄漏
                 if context is not None:
                     try:
@@ -550,7 +583,10 @@ async def capture_cookies(
     deadline = started + min(max(timeout_ms, 0) / 1000.0, 120.0)
 
     # 纳入信号量, 避免独占浏览器并发名额
+    global _active_contexts
     async with _semaphore:
+        _active_contexts += 1
+        _touch_browser_activity()
         context = await _browser.new_context(
             user_agent=user_agent or DEFAULT_UA,
             viewport=viewport or {"width": 1280, "height": 800},
@@ -643,6 +679,8 @@ async def capture_cookies(
                 "elapsed_ms": int((time.time() - started) * 1000),
             }
         finally:
+            _active_contexts = max(0, _active_contexts - 1)
+            _touch_browser_activity()
             # context try/finally 兜底, 不泄漏
             try:
                 await context.close()

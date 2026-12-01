@@ -5,7 +5,9 @@
 # Created on 2014-08-09 14:43:13
 
 import asyncio
+from collections import OrderedDict
 import datetime
+import functools
 import json
 import random
 import re
@@ -25,10 +27,32 @@ from libs.fetcher import Fetcher
 from libs.funcs import Cal, Pusher
 from libs.log import Log
 from libs.parse_url import parse_url
+from libs.apk_workbench import replay_apk_ui_macro
+from libs.rolling_session import (
+    RollingSessionJar,
+    SigninStatus,
+    classify_signin_outcome,
+    create_signed_session_token,
+)
 from libs.signin_workbench import PageVerification, VerificationNeeded, WorkbenchError, replay
 
 logger_worker = Log('QD.Worker').getlogger()
 browser_task_locks = set()
+_SHARED_GROUP_SESSIONS: Dict[tuple, tuple] = {}
+_MAX_SHARED_GROUP_SESSIONS = 512
+
+
+def _put_shared_group_session(key: tuple, value: tuple) -> None:
+    if key in _SHARED_GROUP_SESSIONS:
+        _SHARED_GROUP_SESSIONS.pop(key, None)
+    elif len(_SHARED_GROUP_SESSIONS) >= _MAX_SHARED_GROUP_SESSIONS:
+        _SHARED_GROUP_SESSIONS.pop(next(iter(_SHARED_GROUP_SESSIONS)), None)
+    _SHARED_GROUP_SESSIONS[key] = value
+
+
+@functools.lru_cache(maxsize=512)
+def _parse_json_cached(raw: str):
+    return json.loads(raw)
 
 
 class TaskRunResult:
@@ -49,6 +73,7 @@ class BaseWorker:
         self.db = db
         self.fetcher = Fetcher()
         self.last_result = None
+        self._tpl_decrypt_cache: OrderedDict = OrderedDict()
 
     async def clear_log(self, taskid, sql_session=None):
         """清理单个 task 过期日志，使用批量删除。"""
@@ -268,6 +293,11 @@ class BaseWorker:
         Returns:
             Seconds to wait before next attempt, or None if the task should be disabled.
         """
+        last_failed_count = max(0, int(last_failed_count or 0))
+        if retry_count is not None and retry_count < -1:
+            retry_count = 0
+        explicit_interval = retry_interval if (retry_interval is not None and retry_interval > 0) else None
+
         # Temporary failures never exhaust the budget (unless the user disabled
         # retries entirely with retry_count == 0).
         effective_retry_count = retry_count
@@ -276,8 +306,8 @@ class BaseWorker:
 
         next = None
         if last_failed_count < effective_retry_count or effective_retry_count == -1:
-            if retry_interval:
-                next = retry_interval
+            if explicit_interval:
+                next = explicit_interval
             else:
                 if last_failed_count == 0:
                     next = 10 * 60
@@ -295,7 +325,7 @@ class BaseWorker:
             next = None
 
         if next:
-            if not retry_interval:
+            if not explicit_interval:
                 if interval is None:
                     interval = 12 * 60 * 60
                 next = min(next, interval)
@@ -310,7 +340,7 @@ class BaseWorker:
         return next
 
     @staticmethod
-    def fix_next_time(next: float, gmt_offset=time.timezone / 60) -> float:
+    def fix_next_time(next: float, gmt_offset=time.timezone / 60, *, now: Optional[float] = None) -> float:
         """
         fix next time to 2:00 - 21:00 (local time), while tpl interval is unset.
 
@@ -321,17 +351,45 @@ class BaseWorker:
         Returns:
             next (float): fixed next timestamp
         """
+        if now is None:
+            now = time.time()
+        was_future = next > now
         date = datetime.datetime.fromtimestamp(next, tz=datetime.timezone.utc)
         local_date = date - datetime.timedelta(minutes=gmt_offset)
         if local_date.hour < 2:
             next += 2 * 60 * 60
         if local_date.hour > 21:
-            next -= 3 * 60 * 60
+            shifted = next - 3 * 60 * 60
+            # Never shift a future schedule backward into the past; advance to next morning window instead.
+            next = (next + 4 * 60 * 60) if (was_future and shifted <= now) else shifted
         return next
 
     async def _execute_har_signin(self, task, tpl, env, sql_session):
-        fetch_tpl = await self.db.user.decrypt(
-            0 if not tpl['userid'] else task['userid'], tpl['tpl'], sql_session=sql_session
+        cache_key = (tpl.get('id'), tpl['tpl']) if isinstance(tpl.get('tpl'), (bytes, str)) else None
+        cached_tpl = self._tpl_decrypt_cache.get(cache_key) if cache_key is not None else None
+        if cached_tpl is None:
+            cached_tpl = await self.db.user.decrypt(
+                0 if not tpl['userid'] else task['userid'], tpl['tpl'], sql_session=sql_session
+            )
+            if cache_key is not None and isinstance(cached_tpl, list):
+                if len(self._tpl_decrypt_cache) >= 256:
+                    self._tpl_decrypt_cache.popitem(last=False)
+                self._tpl_decrypt_cache[cache_key] = cached_tpl
+        if isinstance(cached_tpl, dict) and cached_tpl.get('kind') == 'apk_ui_macro':
+            return await replay_apk_ui_macro(cached_tpl, env)
+        fetch_tpl = (
+            [
+                {
+                    **step,
+                    'request': dict(step['request']),
+                    'rule': dict(step['rule']),
+                }
+                if isinstance(step, dict) and 'request' in step and 'rule' in step
+                else (dict(step) if isinstance(step, dict) else step)
+                for step in cached_tpl
+            ]
+            if isinstance(cached_tpl, list)
+            else cached_tpl
         )
         url = parse_url(env['variables'].get('_proxy'))
         if not url:
@@ -391,7 +449,7 @@ class BaseWorker:
 
         # [#23] pushsw 解析失败不得逃出 do(); 用安全默认值兜底, 保证流程继续推进.
         try:
-            pushsw = json.loads(task['pushsw'])
+            pushsw = _parse_json_cached(task['pushsw']) if isinstance(task.get('pushsw'), str) else json.loads(task['pushsw'])
         except Exception as e:
             logger_worker.error('taskid:%s parse pushsw failed: %s', task.get('id'), e,
                                 exc_info=config.traceback_print)
@@ -405,55 +463,118 @@ class BaseWorker:
             key: task[key] for key in ('browser_state', 'browser_session', 'disabled', 'newontime', 'next')
         } if task.get('browser_state') else {}
         write_guard = {'expected': browser_expected} if browser_expected else {}
+        batcher = getattr(self.db, 'batcher', None)
+        use_batcher = batcher is not None and not manual and not browser_expected
         exec_error = None
+        prior_vars = {}
+        prior_cookies = []
         start = time.perf_counter()
+
+        async def _build_task_env(sql_sess=None):
+            nonlocal prior_vars, prior_cookies
+            init_vars = await self.db.user.decrypt(task['userid'], task['init_env'], sql_session=sql_sess)
+            if not isinstance(init_vars, dict):
+                init_vars = {}
+            raw_env = task.get('env')
+            if raw_env:
+                dec_env = await self.db.user.decrypt(task['userid'], raw_env, sql_session=sql_sess)
+                if isinstance(dec_env, dict):
+                    prior_vars = dec_env
+                    for rk in RollingSessionJar.ROLLING_KEYS:
+                        if rk in dec_env and dec_env[rk] and not init_vars.get(rk):
+                            init_vars[rk] = dec_env[rk]
+                    for mk in ('_expires_at', '_auth_gen', '_retired_refresh_tokens', '_account_group'):
+                        if mk in dec_env and mk not in init_vars:
+                            init_vars[mk] = dec_env[mk]
+            raw_sess = task.get('session')
+            if raw_sess:
+                dec_sess = await self.db.user.decrypt(task['userid'], raw_sess, sql_session=sql_sess)
+                if isinstance(dec_sess, list):
+                    prior_cookies = dec_sess
+            acct_group = init_vars.get('_account_group')
+            if acct_group and (task['userid'], acct_group) in _SHARED_GROUP_SESSIONS:
+                g_vars, g_cookies = _SHARED_GROUP_SESSIONS[(task['userid'], acct_group)]
+                for rk in RollingSessionJar.ROLLING_KEYS:
+                    if g_vars.get(rk):
+                        init_vars[rk] = g_vars[rk]
+                        prior_vars[rk] = g_vars[rk]
+                if g_cookies:
+                    prior_cookies = list(g_cookies)
+            init_vars.setdefault('_userid', task['userid'])
+            init_vars.setdefault('_task_id', task['id'])
+            return dict(variables=init_vars, session=list(prior_cookies))
 
         # ------------------------------------------------------------------ #
         # Phase 1: 取数 + 校验 + 解密输入 + 执行签到 (HAR / Browser 分离执行).
-        #   只有"真正执行签到"的步骤(取数/解密/执行)决定成功失败.
-        #   [#23] 取数/解密异常也纳入兜底(下方 except), 保证 next 一定推进,
-        #         不再 ~500ms 紧抓重试且永不退避.
         # ------------------------------------------------------------------ #
         try:
-            async with self.db.transaction() as sql_session:
-                user = await self.db.user.get(task['userid'], fields=('id', 'email', 'email_verified', 'nickname', 'logtime'), sql_session=sql_session)
+            if use_batcher:
+                user = await self.db.user.get(task['userid'], fields=('id', 'email', 'email_verified', 'nickname', 'logtime'))
                 if not user:
-                    await self.db.tasklog.add(task['id'], False, msg='no such user, disabled.', sql_session=sql_session)
-                    await self.db.task.mod(task['id'], next=None, disabled=1, sql_session=sql_session)
+                    async with self.db.transaction() as sql_session:
+                        await self.db.tasklog.add(task['id'], False, msg='no such user, disabled.', sql_session=sql_session)
+                        await self.db.task.mod(task['id'], next=None, disabled=1, sql_session=sql_session)
                     return False
                 userid = user['id']
 
-                tpl = await self.db.tpl.get(task['tplid'], fields=('id', 'userid', 'sitename', 'siteurl', 'tpl', 'browser', 'interval', 'last_success'), sql_session=sql_session)
+                tpl = await self.db.tpl.get(task['tplid'], fields=('id', 'userid', 'sitename', 'siteurl', 'tpl', 'browser', 'interval', 'last_success'))
                 if not tpl:
-                    await self.db.tasklog.add(task['id'], False, msg='tpl missing, task disabled.', sql_session=sql_session)
-                    await self.db.task.mod(task['id'], next=None, disabled=1, sql_session=sql_session)
+                    async with self.db.transaction() as sql_session:
+                        await self.db.tasklog.add(task['id'], False, msg='tpl missing, task disabled.', sql_session=sql_session)
+                        await self.db.task.mod(task['id'], next=None, disabled=1, sql_session=sql_session)
                     return False
 
-                if task['disabled'] and not manual:
-                    if browser_expected:
-                        await self.db.task.mod(task['id'], next=None, **write_guard, sql_session=sql_session)
-                        return False
-                    await self.db.tasklog.add(task['id'], False, msg='task disabled.', sql_session=sql_session)
-                    await self.db.task.mod(task['id'], next=None, disabled=1, sql_session=sql_session)
+                if task['disabled']:
+                    async with self.db.transaction() as sql_session:
+                        await self.db.tasklog.add(task['id'], False, msg='task disabled.', sql_session=sql_session)
+                        await self.db.task.mod(task['id'], next=None, disabled=1, sql_session=sql_session)
                     return False
 
                 if tpl['userid'] and tpl['userid'] != user['id']:
-                    await self.db.tasklog.add(task['id'], False, msg='no permission error, task disabled.', sql_session=sql_session)
-                    await self.db.task.mod(task['id'], next=None, disabled=1, sql_session=sql_session)
+                    async with self.db.transaction() as sql_session:
+                        await self.db.tasklog.add(task['id'], False, msg='no permission error, task disabled.', sql_session=sql_session)
+                        await self.db.task.mod(task['id'], next=None, disabled=1, sql_session=sql_session)
                     return False
 
-                env = dict(
-                    variables=await self.db.user.decrypt(task['userid'], task['init_env'], sql_session=sql_session),
-                    session=[],
-                )
+                env = await _build_task_env(None)
+                new_env = await self._execute_har_signin(task, tpl, env, None)
+            else:
+                async with self.db.transaction() as sql_session:
+                    user = await self.db.user.get(task['userid'], fields=('id', 'email', 'email_verified', 'nickname', 'logtime'), sql_session=sql_session)
+                    if not user:
+                        await self.db.tasklog.add(task['id'], False, msg='no such user, disabled.', sql_session=sql_session)
+                        await self.db.task.mod(task['id'], next=None, disabled=1, sql_session=sql_session)
+                        return False
+                    userid = user['id']
+
+                    tpl = await self.db.tpl.get(task['tplid'], fields=('id', 'userid', 'sitename', 'siteurl', 'tpl', 'browser', 'interval', 'last_success'), sql_session=sql_session)
+                    if not tpl:
+                        await self.db.tasklog.add(task['id'], False, msg='tpl missing, task disabled.', sql_session=sql_session)
+                        await self.db.task.mod(task['id'], next=None, disabled=1, sql_session=sql_session)
+                        return False
+
+                    if task['disabled'] and not manual:
+                        if browser_expected:
+                            await self.db.task.mod(task['id'], next=None, **write_guard, sql_session=sql_session)
+                            return False
+                        await self.db.tasklog.add(task['id'], False, msg='task disabled.', sql_session=sql_session)
+                        await self.db.task.mod(task['id'], next=None, disabled=1, sql_session=sql_session)
+                        return False
+
+                    if tpl['userid'] and tpl['userid'] != user['id']:
+                        await self.db.tasklog.add(task['id'], False, msg='no permission error, task disabled.', sql_session=sql_session)
+                        await self.db.task.mod(task['id'], next=None, disabled=1, sql_session=sql_session)
+                        return False
+
+                    env = await _build_task_env(sql_session)
+
+                    if task.get('browser_state'):
+                        script, state = await self._prepare_browser_signin(userid, task, tpl, env, sql_session)
+                    else:
+                        new_env = await self._execute_har_signin(task, tpl, env, sql_session)
 
                 if task.get('browser_state'):
-                    script, state = await self._prepare_browser_signin(userid, task, tpl, env, sql_session)
-                else:
-                    new_env = await self._execute_har_signin(task, tpl, env, sql_session)
-
-            if task.get('browser_state'):
-                new_env, browser_state = await self._execute_browser_signin(script, state)
+                    new_env, browser_state = await self._execute_browser_signin(script, state)
             is_success = True
         except Exception as e:
             # 取数/解密/do_fetch 任一失败 -> 本次签到失败.
@@ -466,72 +587,122 @@ class BaseWorker:
         # Phase 2: 善后(bookkeeping). 独立事务, 失败只记日志,
         #          [B] 绝不回退已成立的成功/失败判定.
         # ------------------------------------------------------------------ #
+        stats_handled_in_batch = False
         if is_success:
-            # --- 成功善后: 算下次时间 / 写成功日志 / 更新 task (独立事务) ---
+            # --- 成功善后: 算下次时间 / 写成功日志 / 更新 task (独立事务或批量写) ---
             next_committed = False
             try:
-                async with self.db.transaction() as sql_session:
-                    variables = await self.db.user.encrypt(task['userid'], new_env['variables'], sql_session=sql_session)
-                    session = await self.db.user.encrypt(task['userid'],
-                                                         new_env['session'].to_json() if hasattr(new_env['session'], 'to_json') else new_env['session'], sql_session=sql_session)
+                raw_out_sess = (
+                    new_env['session'].to_json()
+                    if hasattr(new_env['session'], 'to_json')
+                    else new_env['session']
+                )
+                merged_vars, merged_cookies = RollingSessionJar.merge_atomic(
+                    prior_vars,
+                    prior_cookies,
+                    new_env.get('variables'),
+                    raw_out_sess,
+                    succeeded=True,
+                    set_cookie_headers=new_env.get('_last_set_cookies') or (),
+                )
+                acct_group = merged_vars.get('_account_group')
+                if acct_group:
+                    _put_shared_group_session((task['userid'], acct_group), (merged_vars, merged_cookies))
+                if use_batcher:
+                    variables = await self.db.user.encrypt(task['userid'], merged_vars)
+                    session = await self.db.user.encrypt(task['userid'], merged_cookies)
                     next = self._cal_success_next(task, tpl)
-                    browser_fields = {}
-                    if browser_state is not None:
-                        browser_fields['browser_session'] = await self.db.user.encrypt(
-                            task['userid'], browser_state, sql_session=sql_session,
-                        )
-                    if browser_expected and manual and task['disabled']:
-                        browser_fields['disabled'] = False
-                    changed = await self.db.task.mod(task['id'],
-                                           last_success=time.time(),
-                                           last_failed_count=0,
-                                           success_count=task['success_count'] + 1,
-                                           env=variables,
-                                           session=session,
-                                           mtime=time.time(),
-                                           next=next,
-                                           **browser_fields,
-                                           **write_guard,
-                                           sql_session=sql_session)
-                    if browser_expected and changed == 0:
-                        return False
-                    await self.db.tasklog.add(task['id'], success=True, msg=new_env['variables'].get('__log__'), sql_session=sql_session)
-                next_committed = True  # 事务已成功提交, next 已落库
-                t = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-                title = f"QD定时任务 {tpl['sitename']}-{task['note']} 成功"
-                content = new_env['variables'].get('__log__')
-                content = f"{t} \\r\\n日志：{content}"
-                should_push = 0x8 if manual else 0x2
+                    now_ts = time.time()
+                    site_cfg = await self.db.site.get(1, fields=('logDay',))
+                    clear_before = (now_ts - int(site_cfg['logDay']) * 86400) if site_cfg else None
+                    batcher.enqueue_post_execution(
+                        task['id'],
+                        dict(
+                            last_success=now_ts,
+                            last_failed_count=0,
+                            success_count=task['success_count'] + 1,
+                            env=variables,
+                            session=session,
+                            mtime=now_ts,
+                            next=next,
+                        ),
+                        log_success=True,
+                        log_msg=new_env['variables'].get('__log__'),
+                        tpl_id=tpl['id'] if tpl and tpl.get('id') else None,
+                        clear_before_ts=clear_before,
+                    )
+                    next_committed = True
+                    stats_handled_in_batch = True
+                else:
+                    async with self.db.transaction() as sql_session:
+                        variables = await self.db.user.encrypt(task['userid'], merged_vars, sql_session=sql_session)
+                        session = await self.db.user.encrypt(task['userid'], merged_cookies, sql_session=sql_session)
+                        next = self._cal_success_next(task, tpl)
+                        browser_fields = {}
+                        if browser_state is not None:
+                            browser_fields['browser_session'] = await self.db.user.encrypt(
+                                task['userid'], browser_state, sql_session=sql_session,
+                            )
+                        if browser_expected and manual and task['disabled']:
+                            browser_fields['disabled'] = False
+                        changed = await self.db.task.mod(task['id'],
+                                               last_success=time.time(),
+                                               last_failed_count=0,
+                                               success_count=task['success_count'] + 1,
+                                               env=variables,
+                                               session=session,
+                                               mtime=time.time(),
+                                               next=next,
+                                               **browser_fields,
+                                               **write_guard,
+                                               sql_session=sql_session)
+                        if browser_expected and changed == 0:
+                            return False
+                        await self.db.tasklog.add(task['id'], success=True, msg=new_env['variables'].get('__log__'), sql_session=sql_session)
+                    next_committed = True  # 事务已成功提交, next 已落库
+                if pushsw.get('pushen') or manual:
+                    t = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+                    title = f"QD定时任务 {tpl['sitename']}-{task['note']} 成功"
+                    content = new_env['variables'].get('__log__')
+                    content = f"{t} \\r\\n日志：{content}"
+                    should_push = 0x8 if manual else 0x2
+                else:
+                    should_push = 0
                 logger_worker.info('taskid:%d tplid:%d successed! %.5fs',
                                    task['id'], task['tplid'], time.perf_counter() - start)
             except Exception as e:
                 # [B] 成功善后写库失败: 仅记日志, 不回退成功判定, 不写失败记录.
                 logger_worker.error('taskid:%s tplid:%s post-success bookkeeping failed: %s',
                                     task.get('id'), task.get('tplid'), e, exc_info=config.traceback_print)
-                # 兜底推进 next: 仅当事务未提交(next 未落库)才兜底; 若事务已提交、只是随后的
-                # 格式化/日志抛错, 正确的 next 已在库里, 绝不能用兜底覆盖(否则当天早重跑重复签到)。
                 if not next_committed:
                     await self._safe_advance_next(task, tpl, success=True)
 
-            # --- 清理旧日志: 独立事务, 失败只记日志, 不影响成功判定 ([B]) ---
-            try:
-                async with self.db.transaction() as sql_session:
-                    await self.clear_log(task['id'], sql_session=sql_session)
-                logger_worker.info(
-                    'taskid:%d tplid:%d clear log.', task['id'], task['tplid'])
-            except Exception as e:
-                logger_worker.error('taskid:%s tplid:%s clear log failed: %s',
-                                    task.get('id'), task.get('tplid'), e, exc_info=config.traceback_print)
+            if not stats_handled_in_batch:
+                # --- 清理旧日志: 独立事务, 失败只记日志, 不影响成功判定 ([B]) ---
+                try:
+                    async with self.db.transaction() as sql_session:
+                        await self.clear_log(task['id'], sql_session=sql_session)
+                    logger_worker.info(
+                        'taskid:%d tplid:%d clear log.', task['id'], task['tplid'])
+                except Exception as e:
+                    logger_worker.error('taskid:%s tplid:%s clear log failed: %s',
+                                        task.get('id'), task.get('tplid'), e, exc_info=config.traceback_print)
         else:
             # --- 失败善后: 计算退避 / 写失败日志 / 更新 task (独立事务) ---
             e = exec_error
             next_committed = False
             try:
                 verification = isinstance(e, VerificationNeeded) and task.get('browser_state')
+                challenge_blocked = (
+                    not verification
+                    and classify_signin_outcome(False, None, str(e)) == SigninStatus.CHALLENGE_BLOCKED
+                )
                 next_time_delta = None
                 browser_fields = {}
                 if verification:
                     browser_fields['browser_state'] = Task.BROWSER_VERIFY
+                elif challenge_blocked:
+                    next_time_delta = None
                 else:
                     next_time_delta = self.failed_count_to_time(
                         task['last_failed_count'], task['retry_count'], task['retry_interval'],
@@ -554,41 +725,62 @@ class BaseWorker:
                 else:
                     disabled = True
                     next = None
-                    # [reliability] 保留失败原因: 永久禁用是最需要"为什么"的告警, 旧实现直接用
-                    # "任务已禁用" 覆盖了含时间戳与错误详情的 content, 用户收到告警却无从下手。
+                    recover_tok = create_signed_session_token(task['userid'], task['id'], purpose='recover', ttl=3600)
+                    recover_hint = f" \\r\\n一键扫码/续期恢复: /session/recover?token={recover_tok}"
                     if verification:
-                        content += f" \\r\\n任务已暂停，请前往 /ai-workbench/?task={task['id']} 验证后恢复"
+                        content += f" \\r\\n任务已暂停，请前往 /ai-workbench/?task={task['id']} 验证后恢复{recover_hint}"
+                    elif challenge_blocked:
+                        content += f" \\r\\n检测到风控/人机验证（CHALLENGE_BLOCKED），已停止自动重试，请前往控制台手动验证{recover_hint}"
+                    elif classify_signin_outcome(False, None, str(e)) == SigninStatus.AUTH_EXPIRED:
+                        content += f" \\r\\n登录凭证已过期（AUTH_EXPIRED），任务已暂停{recover_hint}"
                     else:
-                        content += " \\r\\n任务已禁用(重试已耗尽), 请检查凭据/模板后手动启用"
+                        content += f" \\r\\n任务已禁用(重试已耗尽), 请检查凭据/模板后手动启用{recover_hint}"
                     should_push = 0x4 if manual else 0x1
 
-                async with self.db.transaction() as sql_session:
-                    if isinstance(e, PageVerification):
-                        browser_fields['browser_session'] = await self.db.user.encrypt(
-                            task['userid'], e.state, sql_session=sql_session,
-                        )
-                    changed = await self.db.task.mod(task['id'],
-                                           last_failed=time.time(),
-                                           failed_count=task['failed_count'] + 1,
-                                           last_failed_count=task['last_failed_count'] + 1,
-                                           disabled=disabled,
-                                           mtime=time.time(),
-                                           next=next,
-                                           **browser_fields,
-                                           **write_guard,
-                                           sql_session=sql_session)
-                    if browser_expected and changed == 0:
-                        return False
-                    await self.db.tasklog.add(task['id'], success=False, msg=str(e), sql_session=sql_session)
-                next_committed = True  # 失败善后事务已提交(含 next/disabled), 下面抛错不再兜底覆盖
+                if use_batcher and not browser_fields:
+                    now_ts = time.time()
+                    batcher.enqueue_post_execution(
+                        task['id'],
+                        dict(
+                            last_failed=now_ts,
+                            failed_count=task['failed_count'] + 1,
+                            last_failed_count=task['last_failed_count'] + 1,
+                            disabled=disabled,
+                            mtime=now_ts,
+                            next=next,
+                        ),
+                        log_success=False,
+                        log_msg=str(e),
+                        tpl_id=tpl['id'] if tpl and tpl.get('id') else None,
+                    )
+                    next_committed = True
+                    stats_handled_in_batch = True
+                else:
+                    async with self.db.transaction() as sql_session:
+                        if isinstance(e, PageVerification):
+                            browser_fields['browser_session'] = await self.db.user.encrypt(
+                                task['userid'], e.state, sql_session=sql_session,
+                            )
+                        changed = await self.db.task.mod(task['id'],
+                                               last_failed=time.time(),
+                                               failed_count=task['failed_count'] + 1,
+                                               last_failed_count=task['last_failed_count'] + 1,
+                                               disabled=disabled,
+                                               mtime=time.time(),
+                                               next=next,
+                                               **browser_fields,
+                                               **write_guard,
+                                               sql_session=sql_session)
+                        if browser_expected and changed == 0:
+                            return False
+                        await self.db.tasklog.add(task['id'], success=False, msg=str(e), sql_session=sql_session)
+                    next_committed = True
 
                 logger_worker.error('taskid:%s tplid:%s failed! %.4fs \r\n%s', task.get('id'), task.get('tplid'), time.perf_counter(
                 ) - start, str(e).replace('\\r\\n', '\r\n'))
             except Exception as e2:
-                # 失败善后本身写库失败: 仅记日志, 不再抛出 (避免 next 不推进).
                 logger_worker.error('taskid:%s failure bookkeeping failed: %s',
                                     task.get('id'), e2, exc_info=config.traceback_print)
-                # 兜底推进 next: 仅当事务未提交才兜底(否则会把已写好的 disabled/next 覆盖掉)。
                 if not next_committed:
                     await self._safe_advance_next(task, tpl, success=False)
 
@@ -596,7 +788,7 @@ class BaseWorker:
         # [#36] 观测层: 统计 / 推送. 各自独立 try, 在判定提交之后执行,
         #       任何异常都不得影响签到成功/失败判定.
         # ------------------------------------------------------------------ #
-        if tpl and tpl.get('id'):
+        if tpl and tpl.get('id') and not stats_handled_in_batch:
             try:
                 async with self.db.transaction() as sql_session:
                     if is_success:
@@ -662,7 +854,9 @@ class BaseWorker:
         ontime/cron expression is invalid; in that case we degrade to the
         interval-based schedule instead of raising KeyError.
         """
-        newontime = json.loads(task["newontime"])
+        now = time.time()
+        raw_ontime = task["newontime"]
+        newontime = dict(_parse_json_cached(raw_ontime)) if isinstance(raw_ontime, str) else json.loads(raw_ontime)
         caltool = Cal()
         if newontime.get('sw'):
             if 'mode' not in newontime:
@@ -671,15 +865,72 @@ class BaseWorker:
                 newontime['date'] = (datetime.datetime.now(
                 ) + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
             next = caltool.cal_next_ts(newontime).get('ts')
-            if next is None:
+            if next is None or next <= now:
                 next = self._interval_next(tpl)
         else:
             next = self._interval_next(tpl)
+        if next <= now:
+            next = now + max(BaseWorker.MIN_BACKOFF, 60)
         return next
 
     # 调度抖动上限(秒): 打散"同一时刻创建/所有按天"的任务在同一秒集中触发的洪峰(thundering herd),
     # 减少对同一站点/同一出口 IP 的瞬时并发, 降低踩限流与被判定为脚本批量的概率。
     SCHEDULE_JITTER = 300
+
+    async def run_keepalive_once(self, task) -> bool:
+        """Tier 1 lightweight keepalive: refresh runtime_session silently without writing tasklog."""
+        try:
+            async with self.db.transaction() as sql_session:
+                init_vars = await self.db.user.decrypt(task['userid'], task.get('init_env') or b'', sql_session=sql_session)
+                prior_vars = await self.db.user.decrypt(task['userid'], task.get('env') or b'', sql_session=sql_session) if task.get('env') else {}
+                prior_cookies = await self.db.user.decrypt(task['userid'], task.get('session') or b'', sql_session=sql_session) if task.get('session') else []
+            if not isinstance(init_vars, dict):
+                init_vars = {}
+            if not isinstance(prior_vars, dict):
+                prior_vars = {}
+            if not isinstance(prior_cookies, list):
+                prior_cookies = []
+            merged_in = dict(init_vars)
+            for k, v in prior_vars.items():
+                if v is not None and v != "":
+                    merged_in[k] = v
+            merged_in.setdefault('_userid', task['userid'])
+            merged_in.setdefault('_task_id', task['id'])
+            keepalive_flow = merged_in.get('keepalive_flow') or merged_in.get('_keepalive_flow')
+            keepalive_url = merged_in.get('keepalive_url') or merged_in.get('_keepalive_url')
+            if not keepalive_flow and not keepalive_url:
+                return False
+            flow = keepalive_flow or [
+                {
+                    "request": {"method": "GET", "url": str(keepalive_url), "headers": [], "cookies": []},
+                    "rule": {"success_asserts": [{"re": "200", "from": "status"}], "failed_asserts": [], "extract_variables": []},
+                }
+            ]
+            env = {"variables": merged_in, "session": list(prior_cookies)}
+            out_env, _ = await self.fetcher.do_fetch(flow, env)
+            raw_sess = out_env["session"].to_json() if hasattr(out_env.get("session"), "to_json") else out_env.get("session")
+            m_vars, m_cookies = RollingSessionJar.merge_atomic(
+                prior_vars,
+                prior_cookies,
+                out_env.get("variables"),
+                raw_sess,
+                succeeded=True,
+                set_cookie_headers=out_env.get("_last_set_cookies") or (),
+            )
+            acct_group = m_vars.get('_account_group')
+            if acct_group:
+                _put_shared_group_session((task['userid'], acct_group), (m_vars, m_cookies))
+            async with self.db.transaction() as sql_session:
+                enc_env = await self.db.user.encrypt(task['userid'], m_vars, sql_session=sql_session)
+                enc_sess = await self.db.user.encrypt(task['userid'], m_cookies, sql_session=sql_session)
+                await self.db.task.mod(task['id'], env=enc_env, session=enc_sess, sql_session=sql_session)
+            ka_iv = merged_in.get('keepalive_interval') or merged_in.get('_keepalive_interval')
+            if ka_iv and float(ka_iv) > 0 and hasattr(self, '_keepalive_due'):
+                self._keepalive_due[task['id']] = (time.time() + max(30.0, float(ka_iv)), max(30.0, float(ka_iv)))
+            return True
+        except Exception as exc:
+            logger_worker.debug("taskid:%s keepalive skipped/failed: %s", task.get("id"), exc)
+            return False
 
     @staticmethod
     def _interval_next(tpl):
@@ -697,19 +948,37 @@ class BaseWorker:
 class QueueWorker(BaseWorker):
     def __init__(self, db: DB):
         logger_worker.info('Queue Worker start...')
-        self.queue: asyncio.Queue = asyncio.Queue(maxsize=config.queue_num)
+        self.queue: asyncio.Queue = asyncio.Queue(maxsize=max(config.queue_num * 32, 2048))
         self.task_lock: Dict = {}
+        self._recent_next: Dict[int, float] = {}
+        self._keepalive_due: Dict[int, float] = {}
         self.success = 0
         self.failed = 0
+        self._stopping = False
+        self._in_flight = 0
+        self._bg_tasks: list = []
         super().__init__(db)
 
+    async def stop(self, drain_timeout: float = 5.0) -> None:
+        self._stopping = True
+        deadline = time.monotonic() + max(0.1, float(drain_timeout))
+        while (self._in_flight > 0 or not self.queue.empty()) and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        for t in self._bg_tasks:
+            t.cancel()
+        if self._bg_tasks:
+            await asyncio.gather(*self._bg_tasks, return_exceptions=True)
+            self._bg_tasks.clear()
+        if hasattr(self.db, 'flush'):
+            await self.db.flush()
+        await self.fetcher.close()
+
     async def __call__(self):
+        self._bg_tasks = [asyncio.create_task(self.producer())] + [
+            asyncio.create_task(self.runner(i)) for i in range(config.queue_num)
+        ]
 
-        asyncio.create_task(self.producer())
-        for i in range(config.queue_num):
-            asyncio.create_task(self.runner(i))
-
-        while True:
+        while not self._stopping:
             sleep = asyncio.sleep(config.push_batch_delta)
             if self.success or self.failed:
                 logger_worker.info('Last %d seconds, %d task done. %d success, %d failed' ,
@@ -718,14 +987,23 @@ class QueueWorker(BaseWorker):
                 self.failed = 0
             if config.push_batch_sw:
                 await self.push_batch()
+            try:
+                from libs.signin_sessions import reap_idle_sidecars
+                await reap_idle_sidecars()
+            except Exception as exc:
+                logger_worker.debug('reap_idle_sidecars skipped: %s', exc)
             await sleep
 
     async def runner(self, id):
         logger_worker.debug('Runner %d started' , id)
-        while True:
-            task = await self.queue.get()
+        while not (self._stopping and self.queue.empty()):
+            try:
+                task = await asyncio.wait_for(self.queue.get(), timeout=0.25)
+            except asyncio.TimeoutError:
+                continue
             logger_worker.debug(
                 'Runner %d get task: %s, running...' , id, task['id'])
+            self._in_flight += 1
             done = False
             try:
                 done = await self.do(task)
@@ -735,30 +1013,55 @@ class QueueWorker(BaseWorker):
                 # NOTES#4: 异常路径也要写 last_result，避免残留上一任务终态。
                 self.last_result = TaskRunResult(False, task.get("id"), str(e))
                 done = False
-            if done:
-                self.success += 1
-                self.task_lock.pop(task['id'], None)
+            finally:
+                self._in_flight = max(0, self._in_flight - 1)
+                if done:
+                    self.success += 1
+                    self._recent_next[task['id']] = time.time() + 10.0
+                    self.task_lock.pop(task['id'], None)
+                else:
+                    self.failed += 1
+                    self.task_lock[task['id']] = False
+                self.queue.task_done()
+            # Drain immediately when queued work remains; throttle only when idle.
+            if self.queue.empty():
+                await asyncio.sleep(config.check_task_loop / 1000.0)
             else:
-                self.failed += 1
-                self.task_lock[task['id']] = False
-            self.queue.task_done()
-            # 限速放在循环末尾, 保证每次取任务之间至少间隔 check_task_loop
-            # (旧实现把 asyncio.sleep 在阻塞 queue.get 之前创建, 任务耗时超过间隔时
-            #  await 立即返回, 起不到限速作用)
-            await asyncio.sleep(config.check_task_loop / 1000.0)
+                await asyncio.sleep(0)
 
     async def producer(self):
         logger_worker.debug('Schedule Producer started')
-        while True:
+        while not self._stopping:
             try:
-                tasks = await self.db.task.scan()
+                now = time.time()
+                if self._keepalive_due:
+                    for ka_tid, (due_ts, iv_sec) in list(self._keepalive_due.items()):
+                        if now >= due_ts:
+                            self._keepalive_due[ka_tid] = (now + iv_sec, iv_sec)
+                            ka_task = await self.db.task.get(ka_tid)
+                            if ka_task and not ka_task.get('disabled'):
+                                asyncio.create_task(self.run_keepalive_once(ka_task))
+                            else:
+                                self._keepalive_due.pop(ka_tid, None)
+                pending_next = getattr(getattr(self.db, 'batcher', None), 'pending_next', None)
+                if len(self._recent_next) > 4096:
+                    self._recent_next = {k: v for k, v in self._recent_next.items() if v > now}
+                tasks = await self.db.task.scan(now=now)
                 unlock_tasks = 0
                 if tasks is not None and len(tasks) > 0:
                     for task in tasks:
-                        if not self.task_lock.get(task['id'], False):
-                            self.task_lock[task['id']] = True
-                            unlock_tasks += 1
-                            await self.queue.put(task)
+                        tid = task['id']
+                        if self.task_lock.get(tid, False):
+                            continue
+                        if pending_next and tid in pending_next:
+                            nxt = pending_next[tid]
+                            if nxt is None or nxt > now:
+                                continue
+                        if self._recent_next.get(tid, 0.0) > now:
+                            continue
+                        self.task_lock[tid] = True
+                        unlock_tasks += 1
+                        await self.queue.put(task)
                     if unlock_tasks > 0:
                         logger_worker.debug(
                             'Scaned %d task, put in Queue...', unlock_tasks)
@@ -778,21 +1081,16 @@ class BatchWorker(BaseWorker):
         self.running = False
 
     def __call__(self):
-        # self.running = tornado.ioloop.IOLoop.current().spawn_callback(self.run)
-        # if self.running:
-        #     success, failed = self.running
-        #     if success or failed:
-        #         logger_worker.info('%d task done. %d success, %d failed' % (success+failed, success, failed))
         if not self.running:
             self.running = gen.convert_yielded(self.run())
 
-        def done(future: Future):
-            self.running = False
-            success, failed = future.result()
-            if success or failed:
-                logger_worker.info('%d task done. %d success, %d failed' ,
-                                   success + failed, success, failed)
-        self.running.add_done_callback(done)
+            def done(future: Future):
+                self.running = False
+                success, failed = future.result()
+                if success or failed:
+                    logger_worker.info('%d task done. %d success, %d failed',
+                                       success + failed, success, failed)
+            self.running.add_done_callback(done)
 
     async def run(self):
         running = []
@@ -836,7 +1134,6 @@ if __name__ == '__main__':
     elif config.worker_method.upper() == 'BATCH':
         batch_worker = BatchWorker(DB())
         tornado.ioloop.PeriodicCallback(batch_worker, config.check_task_loop).start()
-        # worker()
     else:
         raise RuntimeError('Worker_method must be Queue or Batch')
 

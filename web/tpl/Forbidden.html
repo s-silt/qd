@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+
+{% block title %}访问受限 · QD{% endblock %}
+
+{% block body %}
+{{ utils.header(current_user) }}
+<main class="qd-container min-h-[calc(100vh-3.5rem)] flex items-center justify-center py-10">
+  <div class="qd-card w-full max-w-md p-6 text-center space-y-4">
+    <h1 class="text-lg font-bold text-rose-600 dark:text-rose-400">403 · 请求频率受限或禁止访问</h1>
+    <p class="text-sm text-slate-500 dark:text-slate-400">您的操作频率已触发安全防护，请稍后再试。</p>
+    <a href="/" class="qd-btn qd-btn-primary">返回首页</a>
+  </div>
+</main>
+{% endblock %}

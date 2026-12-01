@@ -91,6 +91,7 @@ workspace.xml
 .idea/workspace.xml
 # Environments
 .env
+.env.*
 .venv
 env/
 venv/
@@ -121,6 +122,17 @@ venv.bak/
 *.bak
 
 # qd
+/config/*
+!/config/.gitkeep
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+# Local release planning and progress records
+/PLAN.md
+/STATE.json
 database.db
 config.json
 # 自动持久化的密钥(不应入库)

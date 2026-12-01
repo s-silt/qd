@@ -15,7 +15,7 @@ from tornado.iostream import StreamClosedError
 from tornado.web import HTTPError, authenticated
 
 import config
-from db.task import Task
+from db import TaskState as Task
 from libs.funcs import Cal, Pusher
 from libs.parse_url import parse_url
 from web.handlers.base import BaseHandler, logger_web_handler
@@ -632,70 +632,38 @@ class TaskLogDelHandler(BaseHandler):
         return
 
 
+async def _clear_filtered_logs(handler, taskid, success_val: int, count_field: str):
+    async with handler.db.transaction() as sql_session:
+        handler.check_permission(
+            await handler.db.task.get(taskid, fields=("userid",), sql_session=sql_session)
+        )
+        tasklog = await handler.db.tasklog.list(
+            taskid=taskid, fields=("id", "success"), sql_session=sql_session
+        )
+        for log in tasklog:
+            if log["success"] == success_val:
+                await handler.db.tasklog.delete(log["id"], sql_session=sql_session)
+        await handler.db.task.mod(taskid, **{count_field: 0, "sql_session": sql_session})
+    handler.redirect("/my/")
+
+
 class TaskLogSuccessDelHandler(BaseHandler):
     # 破坏性操作走 POST, 防止 <img src> 等 GET 向量 CSRF 清零成功计数。
     @authenticated
     async def post(self, taskid):
-        # user = self.current_user
-        async with self.db.transaction() as sql_session:
-            self.check_permission(
-                await self.db.task.get(
-                    taskid, fields=("userid",), sql_session=sql_session
-                )
-            )
-            tasklog = await self.db.tasklog.list(
-                taskid=taskid,
-                fields=("id", "success", "ctime", "msg"),
-                sql_session=sql_session,
-            )
-            for log in tasklog:
-                if log["success"] == 1:
-                    await self.db.tasklog.delete(log["id"], sql_session=sql_session)
-            tasklog = await self.db.tasklog.list(
-                taskid=taskid,
-                fields=("id", "success", "ctime", "msg"),
-                sql_session=sql_session,
-            )
-            await self.db.task.mod(taskid, success_count=0, sql_session=sql_session)
-
-        self.redirect("/my/")
-        return
+        await _clear_filtered_logs(self, taskid, 1, "success_count")
 
 
 class TaskLogFailDelHandler(BaseHandler):
     # 破坏性操作走 POST, 防止 <img src> 等 GET 向量 CSRF 清零失败计数。
     @authenticated
     async def post(self, taskid):
-        # user = self.current_user
-        async with self.db.transaction() as sql_session:
-            self.check_permission(
-                await self.db.task.get(
-                    taskid, fields=("userid",), sql_session=sql_session
-                )
-            )
-            tasklog = await self.db.tasklog.list(
-                taskid=taskid,
-                fields=("id", "success", "ctime", "msg"),
-                sql_session=sql_session,
-            )
-            for log in tasklog:
-                if log["success"] == 0:
-                    await self.db.tasklog.delete(log["id"], sql_session=sql_session)
-            tasklog = await self.db.tasklog.list(
-                taskid=taskid,
-                fields=("id", "success", "ctime", "msg"),
-                sql_session=sql_session,
-            )
-            await self.db.task.mod(taskid, failed_count=0, sql_session=sql_session)
-
-        self.redirect("/my/")
-        return
+        await _clear_filtered_logs(self, taskid, 0, "failed_count")
 
 
 class TaskDelHandler(BaseHandler):
     @authenticated
     async def post(self, taskid):
-        # user = self.current_user
         async with self.db.transaction() as sql_session:
             self.check_permission(
                 await self.db.task.get(
@@ -716,7 +684,6 @@ class TaskDelHandler(BaseHandler):
 class TaskDisableHandler(BaseHandler):
     @authenticated
     async def post(self, taskid):
-        # user = self.current_user
         async with self.db.transaction() as sql_session:
             self.check_permission(
                 await self.db.task.get(
@@ -724,7 +691,6 @@ class TaskDisableHandler(BaseHandler):
                 ),
                 "w",
             )
-            # logs = await self.db.tasklog.list(taskid=taskid, fields=('id',), sql_session=sql_session)
             await self.db.task.mod(taskid, disabled=1, sql_session=sql_session)
 
         self.redirect("/my/")
@@ -733,7 +699,6 @@ class TaskDisableHandler(BaseHandler):
 class TaskSetTimeHandler(BaseHandler):
     @authenticated
     async def get(self, taskid):
-        # user = self.current_user
         task = self.check_permission(
             await self.db.task.get(
                 taskid,
@@ -888,7 +853,6 @@ class TasksDelHandler(BaseHandler):
     @authenticated
     async def post(self, userid):  # pylint: disable=unused-argument
         try:
-            # user = self.current_user
             envs = {}
             for key in self.request.body_arguments:
                 envs[key] = self.get_body_arguments(key)
@@ -965,12 +929,74 @@ class GetGroupHandler(BaseHandler):
         return
 
 
+class TaskQuickActionHandler(BaseHandler):
+    @authenticated
+    async def post(self, taskid):
+        self.set_header("Content-Type", "application/json; charset=UTF-8")
+        self.set_header("Cache-Control", "no-store")
+        task = self.check_permission(
+            await self.db.task.get(
+                taskid,
+                fields=("id", "userid", "disabled", "note", "_groups", "pushsw", "browser_state"),
+            ),
+            "w",
+        )
+        ct = self.request.headers.get("Content-Type", "")
+        if ct.startswith("application/json"):
+            try:
+                payload = json.loads(self.request.body or b"{}")
+            except ValueError:
+                self.set_status(400)
+                return await self.finish({"ok": False, "error": "JSON 格式无效"})
+            op = str(payload.get("op") or "")
+            val = payload.get("value", "")
+            push_key = str(payload.get("key") or "pushen")
+        else:
+            op = self.get_body_argument("op", "")
+            val = self.get_body_argument("value", "")
+            push_key = self.get_body_argument("key", "pushen")
+
+        updates = {}
+        if op == "toggle_disable":
+            if task["disabled"] and task.get("browser_state") == Task.BROWSER_VERIFY:
+                self.set_status(400)
+                return await self.finish({"ok": False, "error": "当前任务待重新验证，请前往工作台恢复"})
+            updates["disabled"] = 0 if task["disabled"] else 1
+        elif op == "set_note":
+            updates["note"] = str(val or "")[:256]
+        elif op == "set_group":
+            updates["_groups"] = str(val or "").strip()[:128] or "None"
+        elif op == "toggle_push":
+            try:
+                sw = json.loads(task.get("pushsw") or "{}")
+            except Exception:
+                sw = {}
+            key = "logen" if push_key == "logen" else "pushen"
+            sw[key] = not bool(sw.get(key))
+            updates["pushsw"] = json.dumps(sw)
+        else:
+            self.set_status(400)
+            return await self.finish({"ok": False, "error": f"不支持的操作: {op}"})
+
+        updates["mtime"] = time.time()
+        await self.db.task.mod(taskid, **updates)
+        return await self.finish({
+            "ok": True,
+            "taskid": int(taskid),
+            "disabled": int(updates.get("disabled", task["disabled"])),
+            "note": updates.get("note", task.get("note") or ""),
+            "_groups": updates.get("_groups", task.get("_groups") or "None"),
+            "pushsw": json.loads(updates.get("pushsw") or task.get("pushsw") or "{}"),
+        })
+
+
 handlers = [
     (r"/task/new", TaskNewHandler),
     (r"/task/(\d+)/edit", TaskEditHandler),
     (r"/task/(\d+)/settime", TaskSetTimeHandler),
     (r"/task/(\d+)/del", TaskDelHandler),
     (r"/task/(\d+)/disable", TaskDisableHandler),
+    (r"/task/(\d+)/quick", TaskQuickActionHandler),
     (r"/task/(\d+)/log", TaskLogHandler),
     (r"/task/(\d+)/log/total/(\d+)", TotalLogHandler),
     (r"/task/(\d+)/log/del", TaskLogDelHandler),

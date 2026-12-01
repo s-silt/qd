@@ -6,27 +6,31 @@
 # Created on 2014-08-01 10:35:08
 # pylint: disable=broad-exception-raised
 
+from __future__ import annotations
+
 import json
 import re
 import time
 from io import BytesIO
-from typing import Sequence
+from typing import TYPE_CHECKING, Sequence
 
 import tornado
-from jinja2 import meta
-from jinja2.nodes import Filter, Name
 from tornado import httpclient
 
 import config
-from libs import json_typing, utils
-from libs.fetcher import Fetcher
+from libs import utils
 from libs.parse_url import parse_url
-from libs.safe_eval import safe_eval
 from web.handlers.base import BaseHandler, logger_web_handler
+
+if TYPE_CHECKING:
+    from libs import json_typing
 
 
 class HAREditor(BaseHandler):
     async def get(self, id=None):
+        if not self.current_user:
+            self.redirect("/login")
+            return
         tpl = None
         if id:
             tpl = await self.db.tpl.get(id, fields=("id", "userid", "browser", "tplurl"))
@@ -34,70 +38,65 @@ class HAREditor(BaseHandler):
                 self.check_permission(tpl, "w")
                 self.redirect(f"/tpl/{int(tpl['id'])}/browser")
                 return
+            self.check_permission(tpl)
         filename, _, repository = self.get_argument("tplurl", "|").partition("|")
         harname = self.get_argument("name", filename)
         reponame = self.get_argument("reponame", repository)
         workbench = self.get_argument("workbench", "") == "1" and not id
-        legacy = self.get_argument("legacy", "") == "1"
-        if (
-            self.current_user
-            and not legacy
-            and not harname
-            and not reponame
-            and not any(name in self.request.arguments for name in ("url", "cookie"))
-        ):
-            if id:
-                self.check_permission(tpl)
-            self.set_header("Cache-Control", "no-store")
-            self.set_header(
-                "Content-Security-Policy",
-                "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; "
-                "base-uri 'none'; form-action 'self'",
-            )
-            source_name, _, source_repo = ((tpl or {}).get("tplurl") or "").partition("|")
-            return await self.render(
-                "har/template_editor.html",
-                tplid=id,
-                owner=self.current_user["id"],
-                workbench=workbench,
-                source_name=source_name,
-                source_repo=source_repo,
-                jinja_globals=sorted(utils.jinja_globals),
-            )
+        self.set_header("Cache-Control", "no-store")
+        self.set_header(
+            "Content-Security-Policy",
+            "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; "
+            "base-uri 'none'; form-action 'self'",
+        )
+        source_name, _, source_repo = ((tpl or {}).get("tplurl") or "").partition("|")
+        return await self.render(
+            "har/template_editor.html",
+            tplid=id,
+            owner=self.current_user["id"],
+            workbench=workbench,
+            source_name=harname or source_name,
+            source_repo=reponame or source_repo,
+            init_url=self.get_argument("url", ""),
+            init_cookie=self.get_argument("cookie", ""),
+            push_id="",
+            jinja_globals=sorted(utils.jinja_globals),
+        )
 
-        if (reponame != "") and (harname != ""):
-            tpl = await self.db.pubtpl.list(
+    async def post(self, id=None):
+        self.set_header("Cache-Control", "no-store")
+        if not id:
+            reponame = self.get_argument("reponame", "")
+            harname = self.get_argument("name", "")
+            if not (reponame and harname):
+                await self.finish(dict(filename="", har={}, env={}, setting={}, readonly=False))
+                return
+            rows = await self.db.pubtpl.list(
                 filename=harname,
                 reponame=reponame,
                 fields=("id", "name", "content", "comments"),
             )
-            if len(tpl) > 0:
-                hardata = tpl[0]["content"]
-                harnote = tpl[0]["comments"]
-            else:
-                await self.render("tpl_run_failed.html", log="此模板不存在")
-                return
-        else:
-            hardata = ""
-            harnote = ""
-
-        return await self.render(
-            "har/editor.html",
-            tplid=id,
-            harpath=reponame,
-            harname=harname,
-            hardata=hardata,
-            harnote=harnote,
-            workbench_owner=(
-                self.current_user["id"]
-                if self.current_user and not id and not harname and not reponame
-                and self.get_argument("workbench", "") == "1"
-                else None
-            ),
-        )
-
-    async def post(self, id):
-        self.set_header("Cache-Control", "no-store")
+            if not rows:
+                raise tornado.web.HTTPError(404, reason="此模板不存在")
+            raw = json.loads(rows[0]["content"])
+            if isinstance(raw, list):
+                raw = self.fetcher.tpl2har(raw)
+            await self.finish(
+                dict(
+                    filename=rows[0]["name"] or "未命名模板",
+                    har=raw,
+                    env={},
+                    setting=dict(
+                        sitename=rows[0]["name"] or "",
+                        siteurl="",
+                        note=rows[0]["comments"] or "",
+                        banner="",
+                        interval="",
+                    ),
+                    readonly=False,
+                )
+            )
+            return
         user = self.current_user
         taskid = self.get_query_argument("taskid", "")
 
@@ -188,6 +187,7 @@ class HARTest(BaseHandler):
         ELSE_START = re.compile(r"^{%\s*else\s*%}").match(url)  # pylint: disable=invalid-name
         PARSE_END = re.compile(r"^{%\s*end(for|if)\s*%}").match(url)  # pylint: disable=invalid-name
         if FOR_START or WHILE_START or IF_START or ELSE_START or PARSE_END:
+            from libs.safe_eval import safe_eval
             tmp = {"env": data["env"], "rule": data["rule"]}
             tmp["request"] = {
                 "method": "GET",
@@ -409,10 +409,13 @@ class HARTest(BaseHandler):
 
 
 class HARSave(BaseHandler):
-    env = Fetcher().jinja_env
+    @property
+    def env(self):
+        return self.fetcher.jinja_env
 
     @staticmethod
     def get_variables(env, tpl):
+        from jinja2 import meta
         variables = set()
         extracted = set(utils.jinja_globals.keys())
         loop_extracted = set(
@@ -487,6 +490,7 @@ class HARSave(BaseHandler):
             variables = list(self.get_variables(self.env, data["tpl"]))
             init_env = {}
             try:
+                from jinja2.nodes import Filter, Name
                 ast = self.env.parse(data["tpl"])
                 for x in ast.find_all(Filter):
                     if (

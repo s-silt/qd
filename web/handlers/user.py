@@ -10,18 +10,15 @@ import base64
 import datetime
 import json
 import os
-import re
 import sqlite3
 import time
 import traceback
 
-from Crypto.Hash import MD5
 from tornado import gen, iostream
 from tornado.web import authenticated
 
 import config
-from db.task import Task
-from libs import mcrypto as crypto
+from db import TaskState as Task
 from libs.funcs import Pusher
 from libs.signin_workbench import validate_script
 from web.handlers.base import BaseHandler, logger_web_handler
@@ -43,6 +40,34 @@ def tostr(s):
     return s
 
 
+_PUSHER_SPEC = (
+    # (env_key, db_field, label, empty_msg, pusher_method)
+    ("barkurl", "barkurl", "Bark", "BarkUrl 未填写完整", "send2bark"),
+    ("skey", "skey", "S酱", "Sendkey 未填写完整", "send2s"),
+    ("wxpusher_token", "wxpusher", "WxPusher", "WxPusher 未填写完整", "send2wxpusher"),
+    ("qywx_token", "qywx_token", "企业微信 Pusher", "企业微信 未填写完整", "qywx_pusher_send"),
+    ("tg_token", "tg_token", "Tg Bot", "Tg Bot 未填写完整", "send2tg"),
+    ("dingding_token", "dingding_token", "DingDing Bot", "DingDing Bot 未填写完整", "send2dingding"),
+    ("qywx_webhook", "qywx_webhook", "企业微信 Webhook", "", "qywx_webhook_send"),
+)
+
+_NOTICE_BITS = (
+    ("autopush_fail", 0x001),
+    ("autopush_succ", 0x002),
+    ("handpush_fail", 0x004),
+    ("handpush_succ", 0x008),
+    ("wxpushersw", 0x010),
+    ("schansw", 0x020),
+    ("barksw", 0x040),
+    ("mailpushersw", 0x080),
+    ("cuspushersw", 0x100),
+    ("qywxpushersw", 0x200),
+    ("tgpushersw", 0x400),
+    ("dingdingpushersw", 0x800),
+    ("qywxwebhooksw", 0x1000),
+)
+
+
 class UserRegPush(BaseHandler):
     @authenticated
     async def get(self, userid):
@@ -52,205 +77,68 @@ class UserRegPush(BaseHandler):
     @authenticated
     async def post(self, userid):
         userid = self.check_self_or_admin(userid)
-        envs = {}
-        for key in self.request.body_arguments:
-            envs[key] = self.get_body_arguments(key)
-        env = json.loads(envs['env'][0])
-        wxpusher_token = env["wxpusher_token"]
-        skey = env["skey"]
-        barkurl = env["barkurl"]
-        qywx_token = env["qywx_token"]
-        tg_token = env["tg_token"]
-        dingding_token = env["dingding_token"]
-        qywx_webhook = env["qywx_webhook"]
-        log = ""
-        if "reg" == self.get_body_argument('func'):
-            try:
+        env = json.loads(self.get_body_arguments('env')[0])
+        is_reg = self.get_body_argument('func') == "reg"
+        logs = []
+        try:
+            if is_reg:
                 async with self.db.transaction() as sql_session:
-                    if barkurl != "":
-                        if barkurl[-1] != '/':
-                            barkurl = barkurl + '/'
-                        await self.db.user.mod(userid, barkurl=barkurl, sql_session=sql_session)
-                        if (await self.db.user.get(userid, fields=('barkurl',), sql_session=sql_session))["barkurl"] == barkurl:
-                            log = "注册 Bark 成功\r\n"
+                    for env_key, db_field, label, empty_msg, _ in _PUSHER_SPEC:
+                        val = env.get(env_key, "")
+                        if val:
+                            if env_key == "barkurl" and not val.endswith('/'):
+                                val = val + '/'
+                            await self.db.user.mod(userid, **{db_field: val}, sql_session=sql_session)
+                            saved = (await self.db.user.get(userid, fields=(db_field,), sql_session=sql_session))[db_field]
+                            logs.append(f"注册 {label} {'成功' if saved == val else '失败'}")
+                        elif empty_msg:
+                            logs.append(empty_msg)
+            else:
+                pusher = Pusher(self.db)
+                now_str = datetime.datetime.now().strftime('%y-%m-%d %H:%M:%S')
+                for env_key, _, label, empty_msg, method_name in _PUSHER_SPEC:
+                    val = env.get(env_key, "")
+                    if val:
+                        fn = getattr(pusher, method_name)
+                        if method_name == "send2wxpusher":
+                            res = await fn(str(val), f"{now_str} 发送测试")
                         else:
-                            log = "注册 Bark 失败\r\n"
-                    else:
-                        log = "BarkUrl 未填写完整\r\n"
-
-                    if skey != "":
-                        await self.db.user.mod(userid, skey=skey, sql_session=sql_session)
-                        if (await self.db.user.get(userid, fields=('skey',), sql_session=sql_session))["skey"] == skey:
-                            log = log + "注册 S酱 成功\r\n"
+                            res = await fn(val, f"正在测试{label}", f"{now_str} 发送测试")
+                        if res == 'True':
+                            logs.append(f"{label} 已推送, 请检查是否收到")
+                        elif env_key == "barkurl":
+                            logs.append("Bark 推送失败, 失败原因: {r}")
                         else:
-                            log = log + "注册 S酱 失败\r\n"
-                    else:
-                        log = log + "Sendkey 未填写完整\r\n"
-
-                    if wxpusher_token != "":
-                        await self.db.user.mod(userid, wxpusher=wxpusher_token, sql_session=sql_session)
-                        if (await self.db.user.get(userid, fields=('wxpusher',), sql_session=sql_session))["wxpusher"] == wxpusher_token:
-                            log = log + "注册 WxPusher 成功\r\n"
-                        else:
-                            log = log + "注册 WxPusher 失败\r\n"
-                    else:
-                        log = log + "WxPusher 未填写完整\r\n"
-
-                    if qywx_token != "":
-                        await self.db.user.mod(userid, qywx_token=qywx_token, sql_session=sql_session)
-                        if (await self.db.user.get(userid, fields=('qywx_token',), sql_session=sql_session))["qywx_token"] == qywx_token:
-                            log = log + "注册 企业微信 Pusher 成功\r\n"
-                        else:
-                            log = log + "注册 企业微信 Pusher 失败\r\n"
-                    else:
-                        log = log + "企业微信 未填写完整\r\n"
-
-                    if tg_token != "":
-                        await self.db.user.mod(userid, tg_token=tg_token, sql_session=sql_session)
-                        if (await self.db.user.get(userid, fields=('tg_token',), sql_session=sql_session))["tg_token"] == tg_token:
-                            log = log + "注册 Tg Bot 成功\r\n"
-                        else:
-                            log = log + "注册 Tg Bot 失败\r\n"
-                    else:
-                        log = log + "Tg Bot 未填写完整\r\n"
-
-                    if dingding_token != "":
-                        await self.db.user.mod(userid, dingding_token=dingding_token, sql_session=sql_session)
-                        if (await self.db.user.get(userid, fields=('dingding_token',), sql_session=sql_session))["dingding_token"] == dingding_token:
-                            log = log + "注册 DingDing Bot 成功\r\n"
-                        else:
-                            log = log + "注册 DingDing Bot 失败\r\n"
-                    else:
-                        log = log + "DingDing Bot 未填写完整\r\n"
-
-                    if qywx_webhook != "":
-                        await self.db.user.mod(userid, qywx_webhook=qywx_webhook, sql_session=sql_session)
-                        if (await self.db.user.get(userid, fields=('qywx_webhook',), sql_session=sql_session))["qywx_webhook"] == qywx_webhook:
-                            log = log + "注册 企业微信 Webhook 成功\r\n"
-                        else:
-                            log = log + "注册 企业微信 Webhook 失败\r\n"
-                    else:
-                        log = log + "企业微信 Webhook 未填写完整\r\n"
-
-            except Exception as e:
-                logger_web_handler.error('UserID: %s register Pusher_info failed! Reason: %s', userid or '-1', str(e), exc_info=config.traceback_print)
-                await self.render('tpl_run_failed.html', log=str(e))
-                return
-
-            await self.render('utils_run_result.html', log=log, title='设置成功', flg='success')
+                            logs.append(f"{label} 推送失败, 失败原因: {res}")
+                    elif empty_msg:
+                        logs.append(empty_msg)
+        except Exception as e:
+            action = "register" if is_reg else "test"
+            logger_web_handler.error('UserID: %s %s Pusher_info failed! Reason: %s', userid or '-1', action, str(e), exc_info=config.traceback_print)
+            await self.render('tpl_run_failed.html', log=str(e))
             return
 
-        else:
-            try:
-                f = Pusher(self.db)
-                t = datetime.datetime.now().strftime('%y-%m-%d %H:%M:%S')
-
-                if barkurl != "":
-                    r = await f.send2bark(barkurl, "正在测试Bark", f"{t} 发送测试")
-                    if r == 'True':
-                        log = "Bark 已推送, 请检查是否收到\r\n"
-                    else:
-                        log = "Bark 推送失败, 失败原因: {r}\r\n"
-                else:
-                    log = "BarkUrl 未填写完整\r\n"
-
-                if skey != "":
-                    r = await f.send2s(skey, "正在测试S酱", f"{t} 发送测试")
-                    if r == 'True':
-                        log = log + "S酱 已推送, 请检查是否收到\r\n"
-                    else:
-                        log = log + f"S酱 推送失败, 失败原因: {r}\r\n"
-                else:
-                    log = log + "Sendkey 未填写完整\r\n"
-
-                if wxpusher_token != "":
-                    r = await f.send2wxpusher(str(wxpusher_token), f"{t} 发送测试")
-                    if r == 'True':
-                        log = log + "WxPusher 已推送, 请检查是否收到\r\n"
-                    else:
-                        log = log + f"WxPusher 推送失败, 失败原因: {r}\r\n"
-                else:
-                    log = log + "WxPusher 未填写完整\r\n"
-
-                if qywx_token != "":
-                    r = await f.qywx_pusher_send(qywx_token, "正在测试企业微信 Pusher", f"{t} 发送测试")
-                    if r == 'True':
-                        log = log + "企业微信 Pusher 已推送, 请检查是否收到\r\n"
-                    else:
-                        log = log + f"企业微信 Pusher 推送失败, 失败原因: {r}\r\n"
-                else:
-                    log = log + "企业微信 未填写完整\r\n"
-
-                if tg_token != "":
-                    r = await f.send2tg(tg_token, "正在测试Tg Bot", f"{t} 发送测试")
-                    if r == 'True':
-                        log = log + "Tg Bot 已推送, 请检查是否收到\r\n"
-                    else:
-                        log = log + f"Tg Bot 推送失败, 失败原因: {r}\r\n"
-                else:
-                    log = log + "Tg Bot 未填写完整\r\n"
-
-                if dingding_token != "":
-                    r = await f.send2dingding(dingding_token, "正在测试DingDing Bot", f"{t} 发送测试")
-                    if r == 'True':
-                        log = log + "DingDing Bot 已推送, 请检查是否收到\r\n"
-                    else:
-                        log = log + f"DingDing Bot 推送失败, 失败原因: {r}\r\n"
-                else:
-                    log = log + "DingDing Bot 未填写完整\r\n"
-
-                if qywx_webhook != "":
-                    r = await f.qywx_webhook_send(qywx_webhook, "正在测试企业微信 Webhook", f"{t} 发送测试")
-                    if r == 'True':
-                        log = log + "企业微信 Webhook 已推送, 请检查是否收到\r\n"
-                    else:
-                        log = log + f"企业微信 Webhook 推送失败, 失败原因: {r}\r\n"
-
-            except Exception as e:
-                logger_web_handler.error('UserID: %s test Pusher_info failed! Reason: %s', userid or '-1', str(e), exc_info=config.traceback_print)
-                await self.render('tpl_run_failed.html', log=str(e))
-                return
-
-            await self.render('utils_run_result.html', log=log, title='设置成功', flg='success')
-            return
+        log = "\r\n".join(logs) + ("\r\n" if logs else "")
+        await self.render('utils_run_result.html', log=log, title='设置成功', flg='success')
 
 
 class UserRegPushSw(BaseHandler):
     @authenticated
     async def get(self, userid):
         userid = self.check_self_or_admin(userid)
-        tasks = []
-        for task in await self.db.task.list(userid, fields=('id', 'tplid', 'note', 'disabled', 'ctime', 'pushsw'), limit=None):
-            tpl = await self.db.tpl.get(task['tplid'], fields=('id', 'userid', 'sitename', 'siteurl', 'banner', 'note'))
-            task['tpl'] = tpl
+        tasks = await self.db.task.list(userid, fields=('id', 'tplid', 'note', 'disabled', 'ctime', 'pushsw'), limit=None)
+        for task in tasks:
+            task['tpl'] = await self.db.tpl.get(task['tplid'], fields=('id', 'userid', 'sitename', 'siteurl', 'banner', 'note'))
             task['pushsw'] = json.loads(task['pushsw'])
-            tasks.append(task)
-        temp = await self.db.user.get(userid, fields=('noticeflg', 'push_batch'))
-        push_batch = json.loads(temp['push_batch'])
+        user_row = await self.db.user.get(userid, fields=('noticeflg', 'push_batch', 'logtime'))
+        push_batch = json.loads(user_row['push_batch'])
         push_batch['time'] = time.strftime("%H:%M:%S", time.localtime(int(push_batch['time'])))
-        temp = temp['noticeflg']
-        flg = {}
-        flg['handpush_succ'] = False if ((temp & 0x008) == 0) else True
-        flg['handpush_fail'] = False if ((temp & 0x004) == 0) else True
-        flg['autopush_succ'] = False if ((temp & 0x002) == 0) else True
-        flg['autopush_fail'] = False if ((temp & 0x001) == 0) else True
-
-        flg['barksw'] = False if ((temp & 0x040) == 0) else True
-        flg['schansw'] = False if ((temp & 0x020) == 0) else True
-        flg['wxpushersw'] = False if ((temp & 0x010) == 0) else True
-        flg['mailpushersw'] = False if ((temp & 0x080) == 0) else True
-        flg['cuspushersw'] = False if ((temp & 0x100) == 0) else True
-        flg['qywxpushersw'] = False if ((temp & 0x200) == 0) else True
-        flg['tgpushersw'] = False if ((temp & 0x400) == 0) else True
-        flg['dingdingpushersw'] = False if ((temp & 0x800) == 0) else True
-        flg['qywxwebhooksw'] = False if ((temp & 0x1000) == 0) else True
-        logtime = json.loads((await self.db.user.get(userid, fields=('logtime',)))['logtime'])
-        if 'schanEN' not in logtime:
-            logtime['schanEN'] = False
-        if 'WXPEn' not in logtime:
-            logtime['WXPEn'] = False
-        if 'ErrTolerateCnt' not in logtime:
-            logtime['ErrTolerateCnt'] = 0
+        notice_bits = user_row['noticeflg']
+        flg = {name: bool(notice_bits & mask) for name, mask in _NOTICE_BITS}
+        logtime = json.loads(user_row['logtime'])
+        logtime.setdefault('schanEN', False)
+        logtime.setdefault('WXPEn', False)
+        logtime.setdefault('ErrTolerateCnt', 0)
 
         await self.render('user_register_pushsw.html', userid=userid, flg=flg, tasks=tasks, logtime=logtime, push_batch=push_batch)
 
@@ -259,75 +147,40 @@ class UserRegPushSw(BaseHandler):
         userid = self.check_self_or_admin(userid)
         try:
             async with self.db.transaction() as sql_session:
-                tasks = []
-                for task in await self.db.task.list(userid, fields=('id', 'tplid', 'note', 'disabled', 'ctime', 'pushsw'), limit=None, sql_session=sql_session):
-                    tpl = await self.db.tpl.get(task['tplid'], fields=('id', 'userid', 'sitename', 'siteurl', 'banner', 'note'), sql_session=sql_session)
-                    task['tpl'] = tpl
+                tasks = await self.db.task.list(userid, fields=('id', 'tplid', 'note', 'disabled', 'ctime', 'pushsw'), limit=None, sql_session=sql_session)
+                task_by_id = {}
+                for task in tasks:
+                    task['tpl'] = await self.db.tpl.get(task['tplid'], fields=('id', 'userid', 'sitename', 'siteurl', 'banner', 'note'), sql_session=sql_session)
                     task['pushsw'] = json.loads(task['pushsw'])
                     task['pushsw']["logen"] = False
                     task['pushsw']["pushen"] = False
-                    tasks.append(task)
-                temp = await self.db.user.get(userid, fields=('noticeflg', 'push_batch'), sql_session=sql_session)
-                envs = {}
-                for key in self.request.body_arguments:
-                    envs[key] = self.get_body_arguments(key)
-                env = json.loads(envs['env'][0])
+                    task_by_id[task["id"]] = task
 
-                logtime = json.loads((await self.db.user.get(userid, fields=('logtime',), sql_session=sql_session))['logtime'])
-                if 'ErrTolerateCnt' not in logtime:
-                    logtime['ErrTolerateCnt'] = 0
-                if logtime['ErrTolerateCnt'] != int(env['ErrTolerateCnt']):
-                    logtime['ErrTolerateCnt'] = int(env['ErrTolerateCnt'])
+                temp = await self.db.user.get(userid, fields=('noticeflg', 'push_batch', 'logtime'), sql_session=sql_session)
+                env = json.loads(self.get_body_arguments('env')[0])
+
+                logtime = json.loads(temp['logtime'])
+                err_tol = int(env['ErrTolerateCnt'])
+                if logtime.get('ErrTolerateCnt', 0) != err_tol:
+                    logtime['ErrTolerateCnt'] = err_tol
                     await self.db.user.mod(userid, logtime=json.dumps(logtime), sql_session=sql_session)
 
                 push_batch = json.loads(temp['push_batch'])
-                if env.get("push_batch_sw") == "on":
-                    push_batch["sw"] = True
-                else:
-                    push_batch["sw"] = False
+                push_batch["sw"] = env.get("push_batch_sw") == "on"
                 if env.get("push_batch_value"):
-                    push_batch["time"] = time.mktime(time.strptime(time.strftime("%Y-%m-%d", time.localtime(time.time())) + env["push_batch_value"], "%Y-%m-%d%H:%M:%S"))
-                if env.get("push_batch_delta"):
-                    push_batch["delta"] = int(env["push_batch_delta"])
-                else:
-                    push_batch["delta"] = 86400
+                    today = time.strftime("%Y-%m-%d", time.localtime(time.time()))
+                    push_batch["time"] = time.mktime(time.strptime(today + env["push_batch_value"], "%Y-%m-%d%H:%M:%S"))
+                push_batch["delta"] = int(env["push_batch_delta"]) if env.get("push_batch_delta") else 86400
                 await self.db.user.mod(userid, push_batch=json.dumps(push_batch), sql_session=sql_session)
 
-                barksw_flg = 1 if ("barksw" in env) else 0
-                schansw_flg = 1 if ("schansw" in env) else 0
-                wxpushersw_flg = 1 if ("wxpushersw" in env) else 0
-                mailpushersw_flg = 1 if ("mailpushersw" in env) else 0
-                cuspushersw_flg = 1 if ("cuspushersw" in env) else 0
-                qywxpushersw_flg = 1 if ("qywxpushersw" in env) else 0
-                tgpushersw_flg = 1 if ("tgpushersw" in env) else 0
-                dingdingpushersw_flg = 1 if ("dingdingpushersw" in env) else 0
-                qywxwebhooksw_flg = 1 if ("qywxwebhooksw" in env) else 0
-                handpush_succ_flg = 1 if ("handpush_succ" in env) else 0
-                handpush_fail_flg = 1 if ("handpush_fail" in env) else 0
-                autopush_succ_flg = 1 if ("autopush_succ" in env) else 0
-                autopush_fail_flg = 1 if ("autopush_fail" in env) else 0
+                flg = 0
+                for name, mask in _NOTICE_BITS:
+                    if name in env:
+                        flg |= mask
 
-                flg = (qywxwebhooksw_flg << 12) \
-                    | (dingdingpushersw_flg << 11) \
-                    | (tgpushersw_flg << 10) \
-                    | (qywxpushersw_flg << 9) \
-                    | (cuspushersw_flg << 8) \
-                    | (mailpushersw_flg << 7) \
-                    | (barksw_flg << 6) \
-                    | (schansw_flg << 5) \
-                    | (wxpushersw_flg << 4) \
-                    | (handpush_succ_flg << 3) \
-                    | (handpush_fail_flg << 2) \
-                    | (autopush_succ_flg << 1) \
-                    | (autopush_fail_flg)
-
-                for e in env:
-                    temp = re.findall(r"(.+?)pushen", e)
-                    if len(temp) > 0:
-                        taskid = int(temp[0])
-                        for task in tasks:
-                            if taskid == task["id"]:
-                                task['pushsw']["pushen"] = True
+                for tid, task in task_by_id.items():
+                    if f"{tid} pushen" in env or f"{tid}pushen" in env:
+                        task['pushsw']["pushen"] = True
 
                 await self.db.user.mod(userid, noticeflg=flg, sql_session=sql_session)
                 for task in tasks:
@@ -338,7 +191,6 @@ class UserRegPushSw(BaseHandler):
             await self.render('tpl_run_failed.html', log=str(e))
             return
         await self.render('utils_run_result.html', log="设置完成", title='设置成功', flg='success')
-        return
 
 
 class UserManagerHandler(BaseHandler):
@@ -735,12 +587,6 @@ class UserSetNewPWDHandler(BaseHandler):
                 if await self.db.user.challenge_md5(envs['adminmail'], envs['adminpwd'], sql_session=sql_session) and (adminuser['role'] == 'admin'):
                     if len(new_pwd) >= 6:
                         await self.db.user.mod(userid, password=new_pwd, sql_session=sql_session)
-                        user = await self.db.user.get(userid, fields=('email', 'password', 'password_md5'), sql_session=sql_session)
-                        hash = MD5.new()
-                        hash.update(new_pwd.encode('utf-8'))
-                        tmp = crypto.password_hash(hash.hexdigest(), await self.db.user.decrypt(userid, user['password'], sql_session=sql_session))
-                        if user['password_md5'] != tmp:
-                            await self.db.user.mod(userid, password_md5=tmp, sql_session=sql_session)
                         if not await self.db.user.challenge(envs['usermail'], new_pwd, sql_session=sql_session):
                             raise Exception('修改失败')
                     else:

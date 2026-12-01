@@ -3,13 +3,15 @@
 {% block page_title %}签到模板编辑器{% endblock %}
 {% block page_assets %}
   <link rel="stylesheet" href="{{ static_url('css/template_editor.css') }}">
-  <script defer src="{{ static_url('components/template_editor.js') }}"></script>
+  <script defer src="{{ static_url('js/studio.js') }}"></script>
 {% endblock %}
 {% block shell_class %}te-workspace{% endblock %}
 {% block shell_attributes %}
   id="template-editor" data-template="{{ tplid or '' }}" data-owner="{{ owner }}"
   data-workbench="{{ '1' if workbench else '0' }}"
   data-source-name="{{ source_name }}" data-source-repo="{{ source_repo }}"
+  data-init-url="{{ init_url or '' }}" data-init-cookie="{{ init_cookie or '' }}"
+  data-push-id="{{ push_id or '' }}"
   data-globals="{{ jinja_globals | join(',') }}" data-xsrf="{{ xsrf_token.decode('utf-8') }}"
 {% endblock %}
 {% block page_header %}{{ signin.header(self.page_title(), 'editor') }}{% endblock %}
@@ -24,7 +26,6 @@
             <div class="qd-actions">
               <button class="button" id="te-import" type="button">导入 HAR</button>
               <button class="button" id="te-download" type="button">下载模板</button>
-              <a class="button te-advanced" id="te-legacy" href="{{ request.path }}?legacy=1">高级编辑器</a>
               <input id="te-file" type="file" accept=".har,.json,application/json" hidden aria-label="选择 HAR 文件">
             </div>
           </div>

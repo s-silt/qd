@@ -69,3 +69,61 @@ chrome.tabs.onUpdated.addListener(function(tabId, changeInfo, tab) {//tab页面�
     }
 
 });
+
+// Tier 4: Opted-in silent Cookie sync to QD /api/session/sync
+const syncTimers = new Map();
+
+function normalizeQdOrigin(rawList) {
+    const entries = String(rawList || "").split(/[\r\n\s,]+/).map((s) => s.trim()).filter(Boolean);
+    if (!entries.length) return "";
+    const first = entries[0];
+    return /^https?:\/\//i.test(first) ? first.replace(/\/+$/, "") : `http://${first.replace(/\/+$/, "")}`;
+}
+
+function domainMatchesAllowlist(cookieDomain, allowRaw) {
+    const cd = String(cookieDomain || "").replace(/^\./, "").toLowerCase();
+    if (!cd) return false;
+    const allow = String(allowRaw || "").split(/[\r\n,]+/).map((s) => s.trim().replace(/^\./, "").toLowerCase()).filter(Boolean);
+    return allow.some((entry) => cd === entry || cd.endsWith(`.${entry}`));
+}
+
+function scheduleCookieSync(domain) {
+    if (syncTimers.has(domain)) clearTimeout(syncTimers.get(domain));
+    syncTimers.set(domain, setTimeout(() => {
+        syncTimers.delete(domain);
+        chrome.storage.local.get(["autoSyncEnabled", "syncToken", "syncDomains"], (cfg) => {
+            if (!cfg.autoSyncEnabled || !cfg.syncToken || !domainMatchesAllowlist(domain, cfg.syncDomains)) return;
+            const origin = normalizeQdOrigin(listurlarr && listurlarr.join("\n"));
+            if (!origin) return;
+            chrome.cookies.getAll({ domain }, (cookies) => {
+                if (!cookies || !cookies.length) return;
+                const payload = {
+                    domain,
+                    cookies: cookies.map((c) => ({
+                        name: c.name,
+                        value: c.value,
+                        domain: c.domain,
+                        path: c.path,
+                        expires: c.expirationDate || null,
+                        httpOnly: Boolean(c.httpOnly),
+                        secure: Boolean(c.secure),
+                    })),
+                };
+                fetch(`${origin}/api/session/sync`, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": `Bearer ${cfg.syncToken}`,
+                    },
+                    body: JSON.stringify(payload),
+                }).catch((err) => console.warn("QD silent sync error:", err));
+            });
+        });
+    }, 1500));
+}
+
+chrome.cookies.onChanged.addListener((changeInfo) => {
+    if (!changeInfo || !changeInfo.cookie || changeInfo.removed) return;
+    const dom = String(changeInfo.cookie.domain || "").replace(/^\./, "").toLowerCase();
+    if (dom) scheduleCookieSync(dom);
+});

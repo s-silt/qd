@@ -5,7 +5,7 @@ import re
 import time
 
 import config
-from db.task import Task
+from db import TaskState as Task
 from libs.funcs import Cal
 from libs.signin_workbench import WorkbenchError, WorkbenchPermissionError, clean_chat, validate_script, web_origin
 

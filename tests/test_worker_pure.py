@@ -217,5 +217,82 @@ class TestFixNextTime(unittest.TestCase):
         self.assertAlmostEqual(result, ts - 3 * 3600, delta=1)
 
 
+class TestRealBaseWorkerMethods(unittest.TestCase):
+    """Test worker.BaseWorker directly (not copies) to verify real scheduling & backoff invariants."""
+
+    def test_is_temporary_error_keywords_and_permanent_rejection(self):
+        from worker import BaseWorker
+
+        self.assertTrue(BaseWorker._is_temporary_error(Exception("系统繁忙")))
+        self.assertTrue(BaseWorker._is_temporary_error(Exception("connection reset by peer")))
+        self.assertFalse(BaseWorker._is_temporary_error(Exception("密码错误")))
+
+    def test_failed_count_to_time_exact_schedule_and_boundaries(self):
+        from worker import BaseWorker
+
+        expected = {0: 600, 1: 6600, 2: 14400, 3: 21600, 4: 39600}
+        for cnt, wait_s in expected.items():
+            with self.subTest(cnt=cnt):
+                self.assertEqual(BaseWorker.failed_count_to_time(cnt, retry_count=8), wait_s)
+        self.assertIsNone(BaseWorker.failed_count_to_time(8, retry_count=8))
+
+        # Exhaustion & explicit retry_interval Lt vs LtE boundary
+        self.assertEqual(BaseWorker.failed_count_to_time(2, retry_count=3, retry_interval=120), 120)
+        self.assertIsNone(BaseWorker.failed_count_to_time(3, retry_count=3, retry_interval=120))
+
+        # Unlimited (-1) vs clamped negative (<-1)
+        self.assertEqual(BaseWorker.failed_count_to_time(10, retry_count=-1), 39600)
+        self.assertEqual(BaseWorker.failed_count_to_time(4, retry_count=-1), 39600)
+        self.assertIsNone(BaseWorker.failed_count_to_time(0, retry_count=-2))
+
+        # is_temporary respects retry_count == 0 (disabled) and extends finite budget otherwise
+        self.assertIsNone(BaseWorker.failed_count_to_time(0, retry_count=0, is_temporary=True))
+        self.assertEqual(BaseWorker.failed_count_to_time(20, retry_count=3, is_temporary=True), 39600)
+
+    def test_fix_next_time_exact_hour_and_past_shift_boundaries(self):
+        from worker import BaseWorker
+
+        utc_00 = datetime.datetime(2025, 1, 15, 0, 0, 0, tzinfo=datetime.timezone.utc).timestamp()
+        utc_02 = datetime.datetime(2025, 1, 15, 2, 0, 0, tzinfo=datetime.timezone.utc).timestamp()
+        utc_12 = datetime.datetime(2025, 1, 15, 12, 0, 0, tzinfo=datetime.timezone.utc).timestamp()
+        utc_21 = datetime.datetime(2025, 1, 15, 21, 0, 0, tzinfo=datetime.timezone.utc).timestamp()
+        utc_22 = datetime.datetime(2025, 1, 15, 22, 0, 0, tzinfo=datetime.timezone.utc).timestamp()
+
+        self.assertEqual(BaseWorker.fix_next_time(utc_02, gmt_offset=0, now=utc_00), utc_02)
+        self.assertEqual(BaseWorker.fix_next_time(utc_21, gmt_offset=0, now=utc_12), utc_21)
+        self.assertEqual(
+            BaseWorker.fix_next_time(utc_22, gmt_offset=0, now=utc_22 - 3 * 3600),
+            utc_22 + 4 * 3600,
+        )
+        self.assertEqual(
+            BaseWorker.fix_next_time(utc_22, gmt_offset=0, now=utc_22 - 3 * 3600 - 1),
+            utc_22 - 3 * 3600,
+        )
+
+    def test_cal_success_next_ontime_date_reset_and_past_ts_fallback(self):
+        import time
+        from unittest import mock
+        import worker
+        from worker import BaseWorker
+
+        w = object.__new__(BaseWorker)
+        now_real = time.time()
+        w._interval_next = lambda tpl: now_real + 3600
+        res_ontime = w._cal_success_next(
+            {"newontime": '{"sw": true, "mode": "ontime", "date": "2000-01-01", "time": "10:00:00", "tz1": "UTC", "tz2": "UTC"}'},
+            {},
+        )
+        self.assertGreater(res_ontime, now_real + 7200)
+
+        fixed_now = 1750000000.0
+        w._interval_next = lambda tpl: fixed_now + 3600
+        with (
+            mock.patch.object(worker.time, "time", return_value=fixed_now),
+            mock.patch.object(worker.Cal, "cal_next_ts", return_value={"ts": fixed_now}),
+        ):
+            res_eq = w._cal_success_next({"newontime": '{"sw": true, "mode": "cron"}'}, {})
+        self.assertEqual(res_eq, fixed_now + 3600)
+
+
 if __name__ == "__main__":
     unittest.main()

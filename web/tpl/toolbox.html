@@ -1,14 +1,12 @@
-{% import "utils.html" as utils %}
-<form >
-  <h2 class="text-center">工具箱</h2>
-  <hr>
+<div class="space-y-4">
+  <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">实用工具箱</h2>
   {% if current_user %}
-  <button type="button" class="btn btn-default modal_load" data-load-method="GET" href="/user/{{ userid }}/regpush" title="注册推送工具">推送注册</button>
-  <button type="button" class="btn btn-default modal_load" data-load-method="GET" href="/user/{{ userid }}/pushsw" title="推送设置">推送设置</button>
-  <button type="button" class="btn btn-default" target="_blank" onclick='window.open("/util/custom/{{ userid }}/pusher","_blank")' title="自定义推送" data-dismiss="modal">自定义推送</button>
-  <button type="button" class="btn btn-default" target="_blank" onclick='window.open("/util/toolbox/{{ userid }}/notepad/1","_blank")' title="查看记事本" data-dismiss="modal">记事本</button>
-  <button type="button" class="btn btn-default" target="_blank" onclick='window.open("/task/{{ userid }}/log/total/2","_blank")' title="查看总日志" data-dismiss="modal">总日志</button>
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+    <button type="button" class="qd-btn qd-btn-secondary justify-center modal_load" data-load-method="GET" href="/user/{{ userid }}/regpush">推送渠道注册</button>
+    <button type="button" class="qd-btn qd-btn-secondary justify-center modal_load" data-load-method="GET" href="/user/{{ userid }}/pushsw">推送与容错开关</button>
+    <a class="qd-btn qd-btn-ghost justify-center" target="_blank" href="/util/custom/{{ userid }}/pusher">自定义 Webhook 推送 ↗</a>
+    <a class="qd-btn qd-btn-ghost justify-center" target="_blank" href="/util/toolbox/{{ userid }}/notepad/1">云端记事本 ↗</a>
+    <a class="qd-btn qd-btn-ghost justify-center sm:col-span-2" target="_blank" href="/task/{{ userid }}/log/total/2">总执行日志报表 ↗</a>
+  </div>
   {% endif %}
-
-  {{ utils.submit_loading() }}
-</form>
+</div>

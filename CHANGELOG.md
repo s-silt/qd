@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [20261201] - 2026-12-01 (Waves 0–5 极限重构与全量加固)
+
+### Added
+
+1. **控制台焕新与零延迟体验 (`QD签到`)**：全面替换遗留 AngularJS / Bootstrap / CoffeeScript / jQuery 静态化石，改用原生模块化 ESM + Tailwind CSS v4 预编译；新增 Light/Dark 双主题无缝切换、`Cmd/Ctrl + K` 全局命令面板、乐观任务开关/置顶/备注/推送及失败重试 Toast、悬停预取 Slide-over Drawer、SVG 空状态，严格执行 `default-src 'self'` CSP。
+2. **四级短效 Cookie / 动态滚动 Token 自愈引擎 (`libs/rolling_session.py`)**：Stateful `RollingSessionJar.merge_atomic`、RFC 6265 Cookie 合并、JWT `exp` 解码与主动预检、`SingleflightAuthCoordinator` 单飞防重放锁、RFC 6238 `totp` 过滤器、MV3 扩展 v2.4.0 静默同步接口及 `/session/recover` 恢复链路；遇到验证码风控 (`CHALLENGE_BLOCKED`) 严格安全熔断。
+3. **App Studio 三栏抓包工作台 (`/app-studio/` & `services/apk-sandbox/`)**：支持授权 Debuggable `.apk`/`.apks`/`.xapk` 侧车与静态 HAR 导入、实时 WebSocket 瀑布流、`40%` Inspector 视图、AI 三段式流程拆分（登录/刷新/签到）及 UI 兜底宏记录。
+4. **全协议扩展与现代密码学过滤器 (`libs/fetcher.py` & `libs/_utils/`)**：原生支持 HTTP / GraphQL / SSE / WebSocket，新增 `hmac_sha256`、`hmac_sha512`、`aes_gcm_encrypt`、`rsa_encrypt`、`totp`、`uuid4`、`timestamp_ms`、`nonce`；强制 `64 KiB` 分块流式防 gzip 解压炸弹。
+5. **形式化验证与 AST 变异测试门禁**：集成 `Hypothesis` 属性/状态机测试、`Z3-solver` 沙箱与 SSRF 边界证明、混沌流式注入测试，以及 64 个单点变异体 AST 测试（击杀率 `93.75%`）。
+
+### Performance & Size
+
+- 仓库净体积缩减 **-52.25%**（`6,855,898 B` -> `3,273,747 B`），非测试源码缩减 **-50.39%**（`67,927 LOC` -> `33,701 LOC`），`/my/` 首屏资产从 `33` 个（`1.14 MB` + `3` 外链）压缩至 `4` 个本地资产（`132.8 KB`，`0` 外链）。
+- 内部核心引擎提速：`safe_eval` 正式入口实测 **189,322.08 ops/s**、`jinja_render_10k` **189.08x**、`1,000` 并发任务流水线 **62.60x**（`17.49 -> 1,094.87 tasks/s`，P99 `13.28s -> 89.77ms`）；进程冷启动 `311.94 ms`，空闲 RSS `52.35 MB`。
+
+### Changed & Fixed
+
+- 移除旧版双栈冗余文件、静态构建化石、`Dockerfile.ja3`、`Dockerfile.lite` 及上游失效工作流，重构 `Dockerfile` 为 Python 3.12 两阶段精简镜像（支持 `INSTALL_PLAYWRIGHT=1`）。
+- 核心依赖延迟加载（`redis`/`faker`/`charset_normalizer`/`RSA`/`passlib`/`ddddocr`/`aiohttp`），新增闲置浏览器与 App Studio 会话收割器及 `SIGINT`/`SIGTERM` `WriteBatcher` 排空关停。
+
+### Tests
+
+- `pytest tests/ -q`：**451 passed, 4 skipped**；AST 变异测试：**60/64 killed (93.75%)**。
+
 ## [20261002] - 2026-10-02
 
 ### Changed

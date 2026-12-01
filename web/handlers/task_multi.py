@@ -12,7 +12,7 @@ import time
 from tornado.web import authenticated
 
 import config
-from db.task import Task
+from db import TaskState as Task
 from libs.funcs import Cal
 from web.handlers.base import BaseHandler, logger_web_handler
 

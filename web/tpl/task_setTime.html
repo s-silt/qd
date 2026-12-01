@@ -1,120 +1,50 @@
-{% import "utils.html" as utils %}
-<form method="POST" action="/task/{{ '%s/settime' % task.id if task else 'new' }}">
-  <h2 class="text-center">设置定时</h2>
-  <hr>
+<form method="POST" action="/task/{{ '%s/settime' % task.id if task else 'new' }}" class="space-y-4" data-qd-form="settime">
+  <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">设置任务定时</h2>
+  <div id="run-result" hidden></div>
 
-  <div id="run-result"></div>
-  <div class="checkbox">
-    <label>
-      <input type="checkbox" id="ontime_flg" name="ontime_flg" {% if ontime.sw %}  checked=true {% endif %}> 定时开关
+  <label class="flex items-center gap-2 text-sm cursor-pointer">
+    <input type="checkbox" class="qd-checkbox" id="ontime_flg" name="ontime_flg" {% if ontime.sw %}checked{% endif %}>
+    <span class="font-medium">开启定时调度</span>
+  </label>
+
+  <div class="qd-field">
+    <label class="qd-label" for="ontime_method">调度模式</label>
+    <select id="ontime_method" class="qd-input">
+      <option {% if ontime.mode == 'ontime' %}selected{% endif %} value="ontime">每日固定时刻</option>
+      <option {% if ontime.mode == 'cron' %}selected{% endif %} value="cron">Cron 表达式</option>
+    </select>
+  </div>
+
+  <div data-time-panel="ontime" class="grid grid-cols-1 sm:grid-cols-2 gap-3" {% if ontime.mode != 'ontime' %}hidden{% endif %}>
+    <div class="qd-field">
+      <label class="qd-label" for="ontime_run_date">起始日期</label>
+      <input id="ontime_run_date" type="date" class="qd-input" min="{{ today_date }}" value="{{ today_date }}">
+    </div>
+    <div class="qd-field">
+      <label class="qd-label" for="ontime_val">执行时刻</label>
+      <input type="time" id="ontime_val" class="qd-input" value="{{ ontime.time }}" step="1">
+    </div>
+  </div>
+
+  <div data-time-panel="cron" class="qd-field" {% if ontime.mode != 'cron' %}hidden{% endif %}>
+    <label class="qd-label" for="cron_val">Cron 表达式</label>
+    <input type="text" class="qd-input font-mono text-xs" id="cron_val" name="cron_val" value="{{ ontime.cron_val if ontime.mode == 'cron' else '' }}" placeholder="分 时 天 月 周（如 0 8 * * *）">
+  </div>
+
+  <div class="p-3 rounded-lg border border-slate-200 dark:border-slate-800 space-y-2">
+    <label class="flex items-center gap-2 text-sm cursor-pointer">
+      <input type="checkbox" class="qd-checkbox" id="randtimezonesw" name="randtimezonesw" {% if ontime.randsw %}checked{% endif %}>
+      <span>随机延时区间（秒，0 – 604800）</span>
     </label>
-  </div>
-  <select id="ontime_method">
-    <option {% if ontime.mode == 'ontime' %} selected="selected" {% endif %} value="ontime">定时</option>
-    <option {% if ontime.mode == 'cron' %} selected="selected" {% endif %} value="cron">cron</option>
-  </select>
-  <div id='ontime_content' {% if ontime.mode == 'ontime' %} style="display: block;" {% else %} style="display: none;" {% endif %}>
-    <div name="ontime readme">
-      <label class="control-label">定时任务起始日期, 定时执行周期为 24 小时：</label>
-    </div>
-    <input id="ontime_run_date" type="date" min="{{today_date}}" value="{{today_date}}">
-    <div name="ontime readme">
-      <label class="control-label">定时任务执行时间：</label>
-    </div>
-    <input type="time" id="ontime_val" value="{{ ontime.time }}" name='ontimevalue', step="1" />
-  </div>
-  <div id='cron_content' {% if ontime.mode == 'cron' %} style="display: block;" {% else %} style="display: none;" {% endif %}>
-    <input type="text" class="form-control" id="cron_val" name="cron_val" {% if ontime.mode == 'cron'%} value="{{ontime.cron_val}}" {% endif %} id="cron_val" placeholder="5/6位cron格式: 分 时 天 月 周 [秒]" >
-    <!-- <label class="control-label">精确到秒：</label>
-    <input type="number" id="cron_sec" name="cron_sec" value="{{ ontime.cron_sec }}" class="modal_input" min="0" max="59"/> -->
-  </div>
-  <div id="randtime_content">
-    <div name="randzone readme">
-      <label class="control-label">当天随机延时区间(0-604800)(604800为一周)：</label>
-    </div>
-    <div name="randzone">
-      <label>
-        <input type="checkbox" id="randtimezonesw" name="randtimezonesw" {% if ontime.randsw %} checked="" {% endif %} >开关
-      </label>
-      <input type="number" id="randtimezone1" name="randtimezone1" value="{{ ontime.tz1 }}" class="modal_input" min="0" max="604800" oninput="if(value<0)value=0;if(value>604800)value=604800"/>~
-      <input type="number" id="randtimezone2" name="randtimezone2" value="{{ ontime.tz2 }}" class="modal_input" min="0" max="604800" oninput="if(value<0)value=0;if(value>604800)value=604800"/>秒
+    <div class="flex items-center gap-2">
+      <input type="number" id="randtimezone1" name="randtimezone1" value="{{ ontime.tz1 }}" class="qd-input w-28 text-xs" min="0" max="604800">
+      <span class="text-slate-400">~</span>
+      <input type="number" id="randtimezone2" name="randtimezone2" value="{{ ontime.tz2 }}" class="qd-input w-28 text-xs" min="0" max="604800">
+      <span class="text-xs text-slate-500">秒</span>
     </div>
   </div>
 
-  <div class="text-right">
-    <button id="send" name="send" type="submit" data-loading-text="loading..." class="btn btn-primary">提交</button>
+  <div class="flex justify-end pt-2">
+    <button type="submit" class="qd-btn qd-btn-primary">保存定时</button>
   </div>
-
-  <script>
-    $('#ontime_method').change(function() {
-      if (this.value == 'ontime') {
-        document.getElementById('ontime_content').style.display='block';
-        document.getElementById('cron_content').style.display='none';
-      } else if (this.value == 'cron') {
-        document.getElementById('ontime_content').style.display='none';
-        document.getElementById('cron_content').style.display='block';
-      } else{
-        document.getElementById('ontime_content').style.display='none';
-        document.getElementById('cron_content').style.display='none';
-        document.getElementById('randtime_content').style.display='none';
-      }
-
-      return false;
-    });
-  </script>
-  <script>
-    $('#send').on('click', function() {
-      sendData = {}
-      data = {}
-
-      if ($('#randtimezonesw')[0].checked == true){
-        sendData['tz1'] = parseInt($('#randtimezone1')[0].value);
-        sendData['tz2'] = parseInt($('#randtimezone2')[0].value);
-        if (sendData['tz1'] >= sendData['tz2']){
-            $('#run-result').html("<h1 class=\"alert alert-danger text-center\">随机值错误</h1><div><pre>开启随机时tz1 需大于 tz2</pre></div>").show();
-            return false;
-        }
-        if (sendData['tz1'] > 604800 || sendData['tz2'] > 604800){
-            $('#run-result').html("<h1 class=\"alert alert-danger text-center\">随机值错误</h1><div><pre>随机值不能大于604800</pre></div>").show();
-            return false;
-        }
-        sendData['randsw'] = true;
-      }else{
-        sendData['randsw'] = false;
-      }
-
-      if ($('#ontime_flg')[0].checked == true){
-        sendData['mode'] = $('#ontime_method')[0].value;
-        sendData['sw'] = true;
-        if (sendData['mode'] == 'ontime'){
-          sendData['date'] = $('#ontime_run_date')[0].value;
-          sendData['time'] = $('#ontime_val')[0].value;
-        } else if (sendData['mode'] == 'cron'){
-          sendData['cron_val'] = $('#cron_val')[0].value;
-          // sendData['cron_sec'] = $('#cron_sec')[0].value;
-        } else{
-          $('#run-result').html("<h1 class=\"alert alert-danger text-center\">模式错误</h1><div><pre>模式错误</pre></div>").show();
-          return false;
-        }
-      } else {
-        sendData['sw'] = false;
-      }
-
-      var $this = $(this);
-      $.ajax("/task/{{task.id}}/settime", {
-            type: 'POST',
-            data: sendData,
-          })
-          .done(function(data) {
-            $('#run-result').html(data).show()
-          })
-          .always(function() {
-          $this.button('reset');
-        });
-      return false;
-    });
-  </script>
-
-  {{ utils.task_new_scripts() }}
-  {{ utils.submit_loading() }}
 </form>

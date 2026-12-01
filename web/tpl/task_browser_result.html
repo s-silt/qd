@@ -1,9 +1,8 @@
-<div class="modal-header">
-  <button class="close" type="button" data-dismiss="modal" aria-label="关闭">&times;</button>
-  <h2 class="modal-title h4">{{ title }}</h2>
-</div>
-<div class="modal-body">
-  {% if log %}<p>{{ log }}</p>{% endif %}
-  {% if verify %}<a class="btn btn-primary" href="/ai-workbench/?task={{ taskid }}">重新验证</a>{% endif %}
-  <a class="btn btn-default" href="/task/{{ taskid }}/log">查看执行日志</a>
+<div class="space-y-4">
+  <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">{{ title }}</h2>
+  {% if log %}<p class="text-sm text-slate-600 dark:text-slate-300">{{ log }}</p>{% endif %}
+  <div class="flex flex-wrap justify-end gap-2">
+    {% if verify %}<a class="qd-btn qd-btn-primary" href="/ai-workbench/?task={{ taskid }}">重新验证</a>{% endif %}
+    <a class="qd-btn qd-btn-secondary" href="/task/{{ taskid }}/log">查看执行日志</a>
+  </div>
 </div>

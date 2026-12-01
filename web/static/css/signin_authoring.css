@@ -13,6 +13,7 @@
 .author-draft { grid-column: 1 / -1; }
 .author-badge { padding: 4px 9px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }
 .author-warnings { padding: 12px 16px 12px 36px; background: #fff4df; border-radius: 8px; color: #674917; }
+html.dark .author-warnings { background: #3b2608; color: #fcd34d; }
 .author-steps { padding-inline-start: 24px; }
 .author-steps li { padding-block: 6px; }
 .author-steps small { display: block; color: var(--muted); }

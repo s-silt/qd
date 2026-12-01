@@ -14,6 +14,7 @@
 import asyncio
 import base64
 import importlib.util
+import json
 import logging
 import os
 import sys
@@ -203,6 +204,7 @@ class _FakeSession:
         return False
 
     def get(self, url, **kwargs):
+        _FakeSession.last_url = url
         _FakeSession.last_get_kwargs = kwargs
         return _FakeResp(self._status)
 
@@ -230,6 +232,22 @@ def test_get_img_from_url_redirect_rejected(util):
     with pytest.raises(HTTPError) as ei:
         asyncio.run(util.get_img_from_url("http://93.184.216.34/x.png"))
     assert ei.value.status_code == 403
+
+
+def test_get_img_connects_to_checked_ip_and_keeps_tls_hostname(util, monkeypatch):
+    _install_fake_aiohttp(util, 200)
+    calls = []
+
+    async def resolve(loop, host, port, **kwargs):
+        calls.append((host, port))
+        return [(2, 1, 6, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr(asyncio.BaseEventLoop, "getaddrinfo", resolve)
+    assert asyncio.run(util.get_img_from_url("https://images.example:8443/a.png")) == b"img"
+    assert calls == [("images.example", 8443)]
+    assert str(_FakeSession.last_url) == "https://93.184.216.34:8443/a.png"
+    assert _FakeSession.last_get_kwargs["headers"]["Host"] == "images.example:8443"
+    assert _FakeSession.last_get_kwargs["server_hostname"] == "images.example"
 
 
 # ----------------------------- #27 run_in_executor -----------------------------
@@ -282,8 +300,18 @@ def test_ocr_handler_available_returns_result(util, monkeypatch):
     h = _make_handler(util, util.DdddOcrHandler, monkeypatch, _Server())
     h._args["img"] = base64.b64encode(b"x").decode()
     asyncio.run(h.get())
-    import json
-
     body = json.loads(h._body["body"])
     assert body["Result"] == "abcd"
     assert body["状态"] == "OK"
+
+
+def test_utility_json_preserves_text_and_escapes_html_delimiters(util):
+    headers = {}
+    bodies = []
+    handler = types.SimpleNamespace(set_header=headers.__setitem__, write=bodies.append)
+    value = {"转换后": "<map>A & B</map>"}
+    util._write_json_rtv(handler, value)
+    assert headers["Content-Type"].startswith("application/json")
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert json.loads(bodies[0]) == value
+    assert "<" not in bodies[0] and ">" not in bodies[0] and "&" not in bodies[0]

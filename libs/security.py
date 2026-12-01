@@ -31,16 +31,30 @@ BLOCK_PRIVATE_IP = os.getenv("PLAYWRIGHT_BLOCK_PRIVATE_IP", "").lower() in (
 # ipaddress.ip_address() 不接受, 但 socket.inet_aton() (= libc inet_addr) 会
 # 解析, 攻击者借此绕过 SSRF 守卫直达 127.0.0.1 / 169.254.169.254。
 _NUMERIC_IPV4_RE = re.compile(r"^[0-9a-fA-FxX.]+$")
+_NAT64_NET = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _extract_embedded_ipv4(ip: ipaddress.IPv6Address) -> List[ipaddress.IPv4Address]:
+    """Extract any embedded IPv4 addresses (mapped, 6to4, NAT64, Teredo)."""
+    embedded: List[ipaddress.IPv4Address] = []
+    for candidate in (ip.ipv4_mapped, ip.sixtofour):
+        if candidate is not None:
+            embedded.append(candidate)
+    if ip.teredo is not None:
+        embedded.extend(ip.teredo)
+    if ip in _NAT64_NET:
+        embedded.append(ipaddress.IPv4Address(ip.packed[-4:]))
+    return embedded
 
 
 def _ip_is_blocked(ip: ipaddress._BaseAddress, public_only: bool = False) -> bool:
-    # IPv6 内可能内嵌 IPv4 (::ffff:127.0.0.1 映射 / 2002::/16 6to4),
+    # IPv6 内可能内嵌 IPv4 (::ffff:127.0.0.1 映射 / 2002::/16 6to4 / 64:ff9b::/96 NAT64 / Teredo),
     # 先按内嵌的 IPv4 判一次, 防止经映射地址绕过环回 / 元数据拦截。
     if isinstance(ip, ipaddress.IPv6Address):
-        if public_only and (ip.teredo or ip in ipaddress.ip_network("64:ff9b::/96")):
+        if public_only and (ip.teredo or ip in _NAT64_NET):
             return True
-        for embedded in (ip.ipv4_mapped, ip.sixtofour):
-            if embedded is not None and _ip_is_blocked(embedded, public_only):
+        for embedded in _extract_embedded_ipv4(ip):
+            if _ip_is_blocked(embedded, public_only):
                 return True
     if (
         ip.is_loopback           # 127.0.0.0/8 全段 + ::1
@@ -60,18 +74,21 @@ def _ip_is_blocked(ip: ipaddress._BaseAddress, public_only: bool = False) -> boo
 
 
 def _parse_ip_literal(host: str) -> Optional[ipaddress._BaseAddress]:
-    """把 host 解析为 IP 对象, 覆盖十进制 / 八进制 / 十六进制 / 短写 IPv4 写法。
+    """把 host 解析为 IP 对象, 覆盖十进制 / 八进制 / 十六进制 / 短写 / 尾随点 IPv4 写法。
 
     标准点分 / IPv6 字面量解析失败时, 对"看起来是数字 IP"的 host 再尝试
     inet_aton, 以规范化绕过写法。普通域名不匹配数字字符集, 直接返回 None。
     """
+    h = host.rstrip(".")
+    if not h:
+        return None
     try:
-        return ipaddress.ip_address(host)
+        return ipaddress.ip_address(h)
     except ValueError:
         pass
-    if _NUMERIC_IPV4_RE.match(host):
+    if _NUMERIC_IPV4_RE.match(h):
         try:
-            packed = socket.inet_aton(host)
+            packed = socket.inet_aton(h)
             return ipaddress.ip_address(packed)
         except OSError:
             pass
@@ -114,11 +131,17 @@ def resolve_url_blocked_reason(url: str) -> str:
     """给定完整 URL → 是否应拦截 + 原因 的统一入口 (供 fetcher/playwright/ocr 复用)。
 
     从 URL 解析出 hostname 后委托给 resolve_blocked_reason; 解析不出 host
-    (如非法 URL / 缺少 scheme) 时按"缺少 hostname"拦截。
+    (如非法 URL / 缺少 scheme / 反斜杠混淆 / 非法端口) 时拦截。
     返回拦截原因字符串; 放行时返回空字符串。
     """
+    raw = str(url or "")
+    authority_prefix = raw.split("?", 1)[0].split("#", 1)[0]
+    if "\\" in authority_prefix:
+        return "URL 包含非法反斜杠"
     try:
-        host = urlparse(url).hostname or ""
+        parsed = urlparse(raw)
+        host = parsed.hostname or ""
+        _ = parsed.port
     except ValueError:
         return "无法解析的 URL"
     if not host:

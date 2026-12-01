@@ -854,3 +854,62 @@ def ai_result_to_har(result: Dict[str, Any]) -> List[Dict[str, Any]]:
     for w in validate_ai_template(har_entries):
         logger_ai.warning("AI 模板校验告警: %s", w)
     return har_entries
+
+
+_RELOGIN_PATH_RE = re.compile(
+    r"(?:^|/)(?:login|passport|signin[-_]?account|auth/login|oauth/authorize|session/create)\b",
+    re.I,
+)
+_REFRESH_FLOW_RE = re.compile(
+    r"(?:refresh[-_]?token|oauth2?/token|/token/refresh|grant_type\s*=\s*refresh_token|\"grant_type\"\s*:\s*\"refresh_token\")",
+    re.I,
+)
+_CREDENTIAL_BODY_RE = re.compile(r"(?:\"(?:password|passwd|pwd|totp|otp_code)\"|(?:password|passwd|totp)=)", re.I)
+
+
+def _inject_totp_placeholder(raw_body: str) -> str:
+    if not raw_body or not raw_body.lstrip().startswith("{"):
+        return raw_body
+    try:
+        obj = json.loads(raw_body)
+    except ValueError:
+        return raw_body
+    if not isinstance(obj, dict):
+        return raw_body
+    changed = False
+    for k in list(obj.keys()):
+        if k.lower() in ("totp", "otp", "otp_code", "totp_code"):
+            obj[k] = "{{totp_secret | totp}}"
+            changed = True
+    return json.dumps(obj, ensure_ascii=False) if changed else raw_body
+
+
+def split_auth_lifecycle_flows(steps: Any) -> Dict[str, List[Dict[str, Any]]]:
+    """Decompose captured step sequence into relogin_flow, refresh_flow, and signin_flow."""
+    relogin_flow: List[Dict[str, Any]] = []
+    refresh_flow: List[Dict[str, Any]] = []
+    signin_flow: List[Dict[str, Any]] = []
+
+    for step in steps or ():
+        if not isinstance(step, dict):
+            continue
+        req = step.get("request") if isinstance(step.get("request"), dict) else step
+        url = str(req.get("url") or "")
+        path = urlparse(url).path or ""
+        body = str(req.get("data") or req.get("body") or (req.get("postData") or {}).get("text") or "")
+        if _REFRESH_FLOW_RE.search(path) or _REFRESH_FLOW_RE.search(body):
+            refresh_flow.append(step)
+        elif _RELOGIN_PATH_RE.search(path) or _CREDENTIAL_BODY_RE.search(body):
+            cloned = json.loads(json.dumps(step, ensure_ascii=False))
+            creq = cloned.get("request") if isinstance(cloned.get("request"), dict) else cloned
+            if isinstance(creq.get("data"), str):
+                creq["data"] = _inject_totp_placeholder(creq["data"])
+            relogin_flow.append(cloned)
+        else:
+            signin_flow.append(step)
+
+    return {
+        "relogin_flow": relogin_flow,
+        "refresh_flow": refresh_flow,
+        "signin_flow": signin_flow,
+    }

@@ -12,21 +12,27 @@ def parse_url(url):
     if not url:
         return None
 
-    result = urlparse(url)
-
-    # 检查是否成功解析出 netloc，如果没有，则返回 None
-    if not result.netloc:
+    raw = str(url)
+    if "\\" in raw.split("?", 1)[0].split("#", 1)[0]:
         return None
 
-    # href = f"{parsed_url.scheme}://{parsed_url.netloc}{parsed_url.path}"  # 考虑简化处理href为基本格式
+    try:
+        result = urlparse(raw)
+        port = result.port or None
+    except ValueError:
+        return None
+
+    # 检查是否成功解析出 netloc，如果没有，则返回 None
+    if not result.netloc or not result.hostname:
+        return None
 
     return {
         'scheme': result.scheme,
         'host': result.hostname,
-        'port': result.port or None,
+        'port': port,
         'username': result.username,
         'password': result.password or None,
-        'href': str(url)
+        'href': raw
     }
 
 

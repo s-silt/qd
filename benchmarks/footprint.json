@@ -1,0 +1,22 @@
+{
+  "platform": "Windows-11-10.0.26200-SP0",
+  "python": "3.12.10",
+  "cold_start_ms": 311.94,
+  "idle_rss_mb": 52.35,
+  "private_mb": 37.85,
+  "http_ready": true,
+  "loaded_heavy_at_startup": [],
+  "tracemalloc_current_mb": 14.82,
+  "tracemalloc_peak_mb": 14.83,
+  "bounds_and_reaper": {
+    "tpl_cache_len": 512,
+    "auth_locks_len": 512,
+    "group_sessions_len": 512,
+    "reaper_closed_browser": true,
+    "reaper_pruned_app": 1
+  },
+  "thresholds": {
+    "max_cold_ms": 800.0,
+    "max_rss_mb": 60.0
+  }
+}

@@ -36,9 +36,9 @@
 .te-main-actions { margin-block: 14px 0; }
 .te-status:empty, .te-error:empty { display: none; }
 .te-error, .te-result { padding: 10px 12px; border-radius: 8px; overflow-wrap: anywhere; }
-.te-error, .te-result[data-outcome="failure"] { background: #fbecee; color: var(--danger); }
+.te-error, .te-result[data-outcome="failure"] { background: var(--danger-bg); color: var(--danger); }
 .te-result { margin-top: 10px; background: var(--soft); color: var(--muted); white-space: pre-wrap; }
-.te-result[data-outcome="success"] { background: #e5f2e9; color: #21513d; }
+.te-result[data-outcome="success"] { background: var(--success-bg); color: var(--success); }
 #te-failed-step { margin-top: 8px; }
 .te-trace { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
 .te-trace-time { font-size: .87rem; display: flex; flex-wrap: wrap; gap: 3px 10px; }

@@ -6,10 +6,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI 签到工作台 · QD</title>
   <link rel="icon" href="{{ static_url('img/icon.png') }}">
-  <link rel="stylesheet" href="{{ static_url('components/Font-Awesome/css/all.min.css') }}">
+  <script src="{{ static_url('js/theme.js') }}"></script>
   <link rel="stylesheet" href="{{ static_url('css/ai_workbench.css') }}">
   <link rel="stylesheet" href="{{ static_url('css/signin_shell.css') }}">
-  <script defer src="{{ static_url('components/ai_workbench.js') }}"></script>
+  <script defer src="{{ static_url('js/workbench.js') }}"></script>
 </head>
 <body>
   <a class="qd-skip" href="#qd-main">跳到主要内容</a>
@@ -27,17 +27,30 @@
     <main class="workbench-grid" id="qd-main" tabindex="-1">
       <section class="panel browser-panel" id="browser-panel" aria-label="在线浏览器">
         <header class="panel-head">
-          <span class="panel-icon browser-icon"><i class="fas fa-globe" aria-hidden="true"></i></span>
+          <span class="panel-icon browser-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z"/></svg>
+          </span>
           <div class="panel-title"><h2>在线浏览器</h2><p id="browser-status">{% if browser_ready %}等待打开网站{% else %}浏览器待配置{% endif %}</p></div>
-          <button class="icon-button" id="browser-expand" type="button" aria-label="放大浏览器" title="放大浏览器" hidden><i class="fa fa-expand" aria-hidden="true"></i></button>
-          <button class="icon-button" id="browser-close" type="button" aria-label="关闭浏览器" title="关闭浏览器" hidden><i class="fa fa-times" aria-hidden="true"></i></button>
+          <button class="icon-button" id="browser-expand" type="button" aria-label="放大浏览器" title="放大浏览器" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+          </button>
+          <button class="icon-button" id="browser-close" type="button" aria-label="关闭浏览器" title="关闭浏览器" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
         </header>
         {% if not taskid and not templateid %}
         <form class="address-bar" id="address-form">
-          <button class="icon-button" id="browser-back" type="button" title="返回上一页" aria-label="返回上一页" disabled><i class="fa fa-arrow-left" aria-hidden="true"></i></button>
-          <button class="icon-button" id="browser-refresh" type="button" title="刷新网页" aria-label="刷新网页" disabled><i class="fa fa-redo" aria-hidden="true"></i></button>
+          <button class="icon-button" id="browser-back" type="button" title="返回上一页" aria-label="返回上一页" disabled>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+          </button>
+          <button class="icon-button" id="browser-refresh" type="button" title="刷新网页" aria-label="刷新网页" disabled>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>
+          </button>
           <label class="sr-only" for="site-input">网站网址</label>
-          <div class="address-input"><i class="fa fa-link" aria-hidden="true"></i><input id="site-input" type="text" aria-describedby="site-help" inputmode="url" maxlength="4096" placeholder="https://example.com" spellcheck="false" autocapitalize="off" autocomplete="off" required></div>
+          <div class="address-input">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <input id="site-input" type="text" aria-describedby="site-help" inputmode="url" maxlength="4096" placeholder="https://example.com" spellcheck="false" autocapitalize="off" autocomplete="off" required>
+          </div>
           <button class="button" type="submit" id="site-open" {% if not browser_ready %}disabled{% endif %}>打开</button>
         </form>
         {% else %}
@@ -46,7 +59,9 @@
 
         <div class="browser-content">
           <div class="browser-empty" id="browser-empty">
-            <span class="empty-icon"><i class="fa fa-window-maximize" aria-hidden="true"></i></span>
+            <span class="empty-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>
+            </span>
             <h3>{% if taskid %}在同一浏览器完成重新验证{% elif templateid %}打开模板对应的网站{% else %}打开需要签到的网站{% endif %}</h3>
             <p id="site-help">在在线浏览器里登录并完成网站要求的验证。</p>
             {% if not browser_ready %}
@@ -72,7 +87,10 @@
         </div>
 
         <footer class="browser-actions" id="browser-actions" hidden>
-          <button class="button" id="keyboard-toggle" type="button" aria-controls="type-form" aria-expanded="false"><i class="far fa-keyboard" aria-hidden="true"></i> 键盘</button>
+          <button class="button" id="keyboard-toggle" type="button" aria-controls="type-form" aria-expanded="false">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10"/></svg>
+            键盘
+          </button>
           {% if taskid %}
           <button class="primary" id="resume-task" type="button">验证完成，恢复任务</button>
           {% elif templateid %}
@@ -96,13 +114,19 @@
       <section class="panel draft-panel" id="draft-panel" aria-label="签到脚本" hidden></section>
       <section class="panel chat-panel" aria-label="AI 对话">
         <header class="panel-head">
-          <span class="panel-icon"><i class="far fa-comment-alt" aria-hidden="true"></i></span>
+          <span class="panel-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          </span>
           <div class="panel-title"><h2>签到助手</h2><p title="{{ model }}">{{ model if model_enabled else '模型待配置' }}</p></div>
-          <button class="icon-button" id="chat-reset" type="button" title="新对话" aria-label="新对话"><i class="fa fa-pen" aria-hidden="true"></i></button>
+          <button class="icon-button" id="chat-reset" type="button" title="新对话" aria-label="新对话">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          </button>
         </header>
         <div class="chat-scroll" id="chat-scroll" aria-live="polite" role="log">
           <div class="message assistant">
-            <span class="avatar" aria-hidden="true"><i class="fa fa-bolt"></i></span>
+            <span class="avatar" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+            </span>
             <div class="message-content">
               {% if taskid %}
               <strong>恢复 {{ task_name }}</strong>
@@ -135,18 +159,27 @@
             <label class="sr-only" for="chat-input">发送消息或粘贴网站网址</label>
             <textarea id="chat-input" rows="2" placeholder="发送消息，或粘贴网站网址…" maxlength="2000" required></textarea>
             <div class="composer-foot">
-              <span class="privacy-note"><i class="fa fa-shield-alt" aria-hidden="true"></i> 登录信息请在浏览器输入</span>
-              <button class="primary send" id="chat-send" type="submit" aria-label="发送" title="发送"><i class="fa fa-arrow-up" aria-hidden="true"></i></button>
+              <span class="privacy-note">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                登录信息请在浏览器输入
+              </span>
+              <button class="primary send" id="chat-send" type="submit" aria-label="发送" title="发送">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 7-7 7 7M12 19V5"/></svg>
+              </button>
             </div>
           </form>
         </div>
       </section>
-
     </main>
 
     <template id="draft-template">
       <section class="draft-card">
-        <div class="draft-head"><span class="panel-icon"><i class="fa fa-code" aria-hidden="true"></i></span><div><h2 tabindex="-1">签到脚本</h2><p class="draft-site"></p></div></div>
+        <div class="draft-head">
+          <span class="panel-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+          </span>
+          <div><h2 tabindex="-1">签到脚本</h2><p class="draft-site"></p></div>
+        </div>
         <p class="draft-summary"></p>
         <p class="draft-stats"></p>
         <p class="draft-result"></p>

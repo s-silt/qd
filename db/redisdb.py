@@ -5,6 +5,7 @@
 #         http://binux.me
 # Created on 2014-08-08 20:40:53
 
+import time
 from typing import Any, Optional
 
 import umsgpack
@@ -13,29 +14,57 @@ import config
 from libs.log import Log
 from libs.utils import is_lan
 
-try:
-    import redis
-    REDIS: Optional[Any] = redis
-except ImportError:
-    REDIS = None
-
 logger_redis_db = Log('QD.RedisDB').getlogger()
 
 
 class RedisDB(object):
     def __init__(self, host=config.redis.host, port=config.redis.port, password=config.redis.passwd, db=config.redis.db, evil=config.evil):
-        if REDIS is None:
-            self.client = None
-            return
-
+        self._host = host
+        self._port = port
+        self._password = password
+        self._db = db
         self.evil_limit = evil
+        self._client: Optional[Any] = None
+        self._retry_after: float = 0.0
+        self._warned: bool = False
+
+    @property
+    def client(self) -> Optional[Any]:
+        if self._client is not None:
+            return self._client
+        if not self._host or time.monotonic() < self._retry_after:
+            return None
         try:
-            self.client = redis.StrictRedis(host=host, port=port, password=password, db=db, socket_timeout=3, socket_connect_timeout=3)
-            self.client.ping()
-        except redis.ConnectionError as e:
-            if config.display_import_warning:
-                logger_redis_db.warning('Connect Redis falied: \"%s\". \nTips: This warning message is only for prompting, it will not affect running of QD framework. ', e)
-            self.client = None
+            import redis
+        except ImportError:
+            self._retry_after = float('inf')
+            return None
+        try:
+            client = redis.StrictRedis(
+                host=self._host,
+                port=self._port,
+                password=self._password,
+                db=self._db,
+                socket_timeout=0.5,
+                socket_connect_timeout=0.2,
+            )
+            client.ping()
+            self._client = client
+            return client
+        except Exception as e:
+            self._retry_after = time.monotonic() + 60.0
+            if config.display_import_warning and not self._warned:
+                self._warned = True
+                logger_redis_db.warning(
+                    'Connect Redis falied: "%s". \nTips: This warning message is only for prompting, it will not affect running of QD framework. ',
+                    e,
+                )
+            self._client = None
+            return None
+
+    @client.setter
+    def client(self, value: Optional[Any]) -> None:
+        self._client = value
 
     def evil(self, ip, userid, cnt=None):
         if not self.client:

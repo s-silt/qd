@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-default-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>App Studio · QD签到</title>
+  <script src="{{ static_url('js/theme.js') }}"></script>
+  <link rel="stylesheet" href="{{ static_url('css/app_studio.css') }}">
+  <script defer src="{{ static_url('js/app_studio.js') }}"></script>
+</head>
+<body class="as-body" data-max-apk-mb="{{ max_apk_mb }}">
+  <header class="as-topbar">
+    <div class="as-crumb">
+      <span class="as-brand-dot" aria-hidden="true"></span>
+      <a href="/my/">QD签到</a>
+      <span class="as-crumb-sep">/</span>
+      <span class="as-title">App Studio</span>
+      <span id="as-apk-badge" class="as-status-chip as-mono">未挂载容器</span>
+    </div>
+    <div class="as-top-actions">
+      <span class="as-status-chip" title="仅限授权可调试构建或静态 HAR · 严格拦截私网/回环/云元数据出口">
+        <span class="as-guard-dot" aria-hidden="true"></span>
+        SSRF Guard Active · Debuggable/HAR Only
+      </span>
+      <button type="button" id="as-demo-btn" class="as-btn as-btn-brand">加载示例 App</button>
+      <button type="button" id="as-upload-trigger" class="as-btn">上传 APK / HAR</button>
+      <button type="button" class="as-btn" data-theme-toggle aria-pressed="true">
+        <span data-theme-label>浅色</span>
+      </button>
+      <a href="/my/" class="as-btn">返回控制台</a>
+    </div>
+  </header>
+
+  <main class="as-workspace">
+    <!-- 左栏: 仿真云手机交互舱 -->
+    <section class="as-pane as-device-pane" aria-label="仿真云手机交互舱">
+      <div class="as-device-stage">
+        <div id="as-chassis" class="as-phone-chassis">
+          <div id="as-island-status" class="as-island as-mono">
+            <span class="as-island-dot" aria-hidden="true"></span>
+            <span id="as-island-text">Idle</span>
+          </div>
+          <div class="as-phone-screen">
+            <canvas id="as-phone-canvas" width="320" height="640" aria-label="云手机交互画布"></canvas>
+
+            <div id="as-dropzone" class="as-dropzone">
+              <div class="as-drop-icon" aria-hidden="true">
+                <svg class="as-icon" viewBox="0 0 24 24">
+                  <path d="M12 16V4m0 0-4 4m4-4 4 4"/>
+                  <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+                </svg>
+              </div>
+              <div class="as-drop-title">拖入 Debuggable `.apk` / `.apks` / `.xapk` 或 `.har`</div>
+              <div class="as-drop-sub">单文件上限 {{ max_apk_mb }}MB · 支持 ARM64 Split APKs · 仅限授权调试构建 · 严格防内网越权</div>
+              <input id="as-apk-input" type="file" accept=".apk,.apks,.xapk,.har,.json" hidden>
+              <div class="as-mount-steps as-mono">
+                <div id="as-step-magic" class="as-mount-step">1. 校验 ZIP 魔数与体积上限</div>
+                <div id="as-step-sandbox" class="as-mount-step">2. 初始化隔离容器 / 解析会话</div>
+                <div id="as-step-policy" class="as-mount-step">3. 启用 SSRF 出口网关校验</div>
+                <div id="as-step-launch" class="as-mount-step">4. 拉起可调试 App / 回放抓包流</div>
+              </div>
+              <div class="as-row-actions">
+                <button type="button" id="as-drop-demo" class="as-btn as-btn-brand">启动演示 App</button>
+                <button type="button" id="as-drop-pick" class="as-btn">选择本地文件</button>
+              </div>
+            </div>
+
+            <div id="as-clip-pop" class="as-clip-pop" hidden>
+              <div class="as-label-sm">剪贴板同步注入</div>
+              <input id="as-clip-input" class="as-input as-mono" type="text" placeholder="输入测试账号或 Token...">
+              <div class="as-row-actions">
+                <button type="button" id="as-clip-send" class="as-btn as-btn-brand">发送文本</button>
+                <button type="button" id="as-clip-cancel" class="as-btn">关闭</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="as-dock" aria-label="悬浮硬件控制坞">
+          <button type="button" id="as-rec-btn" class="as-dock-btn is-recording" title="暂停/恢复抓包录制" aria-pressed="true">
+            <span class="as-rec-core"><span class="as-rec-ping"></span></span>
+            <span id="as-rec-count" class="as-rec-count as-mono">0</span>
+          </button>
+          <button type="button" id="as-guard-btn" class="as-dock-btn" title="SSRF Guard 已激活：自动阻断回环/私网/云元数据请求">
+            <svg class="as-icon" viewBox="0 0 24 24"><path d="M12 3 4 7v5c0 5 3.5 8.5 8 9 4.5-.5 8-4 8-9V7l-8-4Z"/><path d="m9 12 2 2 4-4"/></svg>
+          </button>
+          <button type="button" id="as-back-btn" class="as-dock-btn" title="返回上一页">
+            <svg class="as-icon" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <button type="button" id="as-home-btn" class="as-dock-btn" title="回到桌面/重置视图">
+            <svg class="as-icon" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="3"/></svg>
+          </button>
+          <button type="button" id="as-clip-btn" class="as-dock-btn" title="剪贴板文本注入">
+            <svg class="as-icon" viewBox="0 0 24 24"><rect x="9" y="9" width="10" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
+          </button>
+          <button type="button" id="as-clear-btn" class="as-dock-btn" title="清空已捕获请求流">
+            <svg class="as-icon" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2m-1 0v13a2 2 0 0 1-2 2H11a2 2 0 0 1-2-2V6"/></svg>
+          </button>
+        </aside>
+      </div>
+    </section>
+
+    <div id="as-splitter-left" class="as-splitter" role="separator" aria-orientation="vertical" tabindex="0" title="拖拽调整宽度 · 双击复位"></div>
+
+    <!-- 中栏: 实时流量瀑布流与可折叠检视台 -->
+    <section class="as-pane as-stream-pane" aria-label="实时网络流量瀑布流">
+      <div class="as-filter-bar">
+        <div class="as-pills" role="group" aria-label="协议筛选">
+          <button type="button" class="as-pill" data-kind="ALL" aria-pressed="true">All</button>
+          <button type="button" class="as-pill" data-kind="JSON" aria-pressed="false">JSON</button>
+          <button type="button" class="as-pill" data-kind="GraphQL" aria-pressed="false">GraphQL</button>
+          <button type="button" class="as-pill" data-kind="Form" aria-pressed="false">Form</button>
+          <button type="button" id="as-ai-only" class="as-pill as-pill-ai" aria-pressed="false">仅看 AI 识别</button>
+        </div>
+        <input id="as-search" class="as-search as-mono" type="search" placeholder="筛选 URL / 关键字...">
+      </div>
+
+      <div class="as-stream-split">
+        <div id="as-flow-list" class="as-flow-list as-scroll" role="listbox" aria-label="请求列表">
+          <div class="as-empty">在左侧启动「演示 App」或上传 `.apk`/`.har`，即可查看实时协议抓取与 AI 标注。</div>
+        </div>
+
+        <section id="as-inspector" class="as-inspector" aria-label="请求详情检视台">
+          <div class="as-insp-head">
+            <div class="as-insp-tabs" role="tablist">
+              <button type="button" class="as-pill" data-insp-tab="headers" aria-pressed="true">Headers</button>
+              <button type="button" class="as-pill" data-insp-tab="payload" aria-pressed="false">Payload</button>
+              <button type="button" class="as-pill" data-insp-tab="preview" aria-pressed="false">Preview</button>
+              <button type="button" class="as-pill" data-insp-tab="cookies" aria-pressed="false">Cookie Diff</button>
+            </div>
+            <button type="button" id="as-insp-close" class="as-btn">收起</button>
+          </div>
+          <div id="as-insp-body" class="as-insp-body as-scroll"></div>
+        </section>
+      </div>
+    </section>
+
+    <div id="as-splitter-right" class="as-splitter" role="separator" aria-orientation="vertical" tabindex="0" title="拖拽调整宽度 · 双击复位"></div>
+
+    <!-- 右栏: AI 脚本合成器与无手机独立试跑面板 -->
+    <section class="as-pane as-author-pane" aria-label="AI 造模与纯协议试跑">
+      <div class="as-pane-head">
+        <div>
+          <div class="as-label-sm">AI Synthesis Pipeline</div>
+          <div class="as-title">脚本合成与纯协议试跑</div>
+        </div>
+        <button type="button" id="as-synthesize-btn" class="as-btn as-btn-brand" disabled>AI 合成签到模板</button>
+      </div>
+
+      <div>
+        <label for="as-sitename" class="as-label-sm">模板站点名称</label>
+        <input id="as-sitename" class="as-input" type="text" value="DailyCheckin App 签到">
+      </div>
+
+      <div id="as-pipeline-cards" class="as-cards-scroll as-scroll">
+        <div class="as-empty">勾选关键登录/签到请求或直接点击「AI 合成签到模板」，将自动提炼 Jinja2 签名变量与滚动凭证回写规则。</div>
+      </div>
+
+      <div id="as-trial-box" class="as-trial-box">
+        <div class="as-pane-head">
+          <span class="as-label-sm">Pure-Protocol / Macro Fallback</span>
+          <span id="as-trial-status" class="as-mono">等待合成或试跑</span>
+        </div>
+        <div id="as-macro-count" class="as-muted as-mono">UI 兜底动作: 0 步</div>
+        <div id="as-trial-log" class="as-trial-log as-scroll">支持直接以纯协议异步 HTTP/GraphQL 引擎脱离仿真容器试跑验证；重度加固场景可保存 UI 动作序列按需回放。</div>
+        <div class="as-row-actions">
+          <button type="button" id="as-trial-btn" class="as-btn as-btn-emerald" disabled>纯协议试跑</button>
+          <button type="button" id="as-selfcheck-btn" class="as-btn">签名原语本地验证</button>
+          <button type="button" id="as-save-btn" class="as-btn as-btn-brand" disabled>保存为模板</button>
+          <button type="button" id="as-save-macro-btn" class="as-btn" disabled>保存 UI 兜底宏</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

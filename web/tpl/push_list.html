@@ -1,150 +1,97 @@
 {% extends "base.html" %}
 
-{% block title %}我的发布请求{% endblock %}
-
-{% block head %}
-{{ super() }}
-<link href="{{ static_url('css/my.css') }}" rel="stylesheet" type="text/css">
-{% endblock %}
+{% block title %}我的发布请求 · QD{% endblock %}
 
 {% block body %}
-{{ utils.header(current_user, title="公开模板", sup=False) }}
+{{ utils.header(current_user, title="模板发布与审核") }}
+<main class="qd-container py-6 space-y-6">
+  <section class="qd-card overflow-hidden">
+    <div class="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800">
+      <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">我的发布</h2>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="qd-table">
+        <thead>
+          <tr>
+            <th>来自</th>
+            <th class="hidden md:table-cell">创建 / 修改 / 成功</th>
+            <th>发布到</th>
+            <th class="hidden md:table-cell">目标修改 / 成功</th>
+            <th>状态</th>
+            <th>留言</th>
+            <th class="text-right">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for each in pushs | sort(reverse=True, attribute="ctime") %}
+          <tr>
+            <td class="text-xs">{{ utils.username(each.from_user) }} 的 {{ utils.tplname(each.from_tpl) }}</td>
+            <td class="text-xs text-slate-500 hidden md:table-cell">{{ format_date(each.from_tpl.ctime) }} / {{ format_date(each.from_tpl.mtime) }} / {{ format_date(each.from_tpl.last_success) }}</td>
+            <td class="text-xs">{{ utils.username(each.to_user) }} 的 {{ utils.tplname(each.to_tpl) if each.to_tpl else "新模版" }}</td>
+            <td class="text-xs text-slate-500 hidden md:table-cell">{{ format_date(each.to_tpl.mtime) if each.to_tpl else '-' }} / {{ format_date(each.to_tpl.last_success) if each.to_tpl else '-' }}</td>
+            <td>
+              <span class="qd-badge {{ {0: 'qd-badge-accent', 1: 'qd-badge-warning', 2: 'qd-badge-danger', 3: 'qd-badge-success'}.get(each.status, 'qd-badge-neutral') }}">
+                {{ {0:'待处理', 1:'取消', 2:'拒绝', 3:'成功'}.get(each.status, '未知') }}
+              </span>
+            </td>
+            <td class="text-xs text-slate-500 max-w-xs truncate" title="{{ each.msg }}">{{ each.msg }}</td>
+            <td class="text-right space-x-1">
+              {% if each.status == 0 or each.status == 3 %}
+              <a class="qd-btn qd-btn-ghost text-xs" href="/push/{{ each.id }}/view" target="_blank">查看</a>
+              <a class="qd-btn qd-btn-danger-ghost text-xs" data-method="post" href="/push/{{ each.id }}/cancel">取消</a>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
 
-<section>
-  <div class="container">
-    <h2>
-      我的发布
-    </h2>
-    <table class="table">
-      <thead>
-        <tr>
-          <th>来自</th>
-          <th>创建时间</th>
-          <th>最近修改时间</th>
-          <th>最近成功时间</th>
-
-          <th>发布到</th>
-          <th>最近修改时间</th>
-          <th>最近成功时间</th>
-
-          <th>状态</th>
-          <th>留言</th>
-          <th>操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for each in pushs | sort(reverse=True, attribute="ctime") %}
-        <tr>
-          <td>
-            {{ utils.username(each.from_user) }}
-            的
-            {{ utils.tplname(each.from_tpl) }}
-          </td>
-          <td>{{ format_date(each.from_tpl.ctime) }}</td>
-          <td>{{ format_date(each.from_tpl.mtime ) }}</td>
-          <td>{{ format_date(each.from_tpl.last_success) }}</td>
-
-          <td>
-            {{ utils.username(each.to_user) }}
-            的
-            {{ utils.tplname(each.to_tpl) if each.to_tpl else "新模版" }}
-          </td>
-          <td>{{ format_date(each.to_tpl.mtime ) }}</td>
-          <td>{{ format_date(each.to_tpl.last_success) }}</td>
-
-          <td>
-            <span class="label label-{{ {0: 'info', 1: 'warning', 2: 'danger', 3: 'success'}.get(each.status, '') }}">
-            {{ {0:'待处理', 1:'取消', 2:'拒绝', 3:'成功'}.get(each.status, '未知') }}
-            </span>
-          </td>
-          <td>
-            <a href="javascript:void(0)" data-placement="left" data-container="body" data-toggle="popover" data-content="{{ each.msg }}">{{ each.msg | truncate(3, True) }}</a>
-          </td>
-          <td>
-            {% if each.status == 0 or each.status == 3 %}
-            <a href="/push/{{ each.id }}/view" target="_blank">查看</a>
-            <a data-method="post" href="/push/{{ each.id }}/cancel">取消</a>
-            {% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</section>
-
-{% if pulls %}
-<section>
-  <div class="container">
-    <h2>
-      我的审核
-    </h2>
-    <table class="table">
-      <thead>
-        <tr>
-          <th>来自</th>
-          <th>创建时间</th>
-          <th>最近修改时间</th>
-          <th>最近成功时间</th>
-
-          <th>发布到</th>
-          <th>最近修改时间</th>
-          <th>最近成功时间</th>
-
-          <th>状态</th>
-          <th>留言</th>
-          <th>操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for each in pulls | sort(reverse=True, attribute="ctime") %}
-        <tr>
-          <td>
-            {{ utils.username(each.from_user) }}
-            的
-            {{ utils.tplname(each.from_tpl) }}
-          </td>
-          <td>{{ format_date(each.from_tpl.ctime) }}</td>
-          <td>{{ format_date(each.from_tpl.mtime ) }}</td>
-          <td>{{ format_date(each.from_tpl.last_success) }}</td>
-
-          <td>
-            {{ utils.username(each.to_user) }}
-            的
-            {{ utils.tplname(each.to_tpl) if each.to_tpl else "新模版" }}
-          </td>
-          <td>{{ format_date(each.to_tpl.mtime ) }}</td>
-          <td>{{ format_date(each.to_tpl.last_success) }}</td>
-
-          <td>
-            <span class="label label-{{ {0: 'info', 1: 'warning', 2: 'danger', 3: 'success'}.get(each.status, '') }}">
-            {{ {0:'待处理', 1:'取消', 2:'拒绝', 3:'成功'}.get(each.status, '未知') }}
-            </span>
-          </td>
-          <td>
-            <a href="javascript:void(0)" data-placement="left" data-container="body" data-toggle="popover" data-content="{{ each.msg }}">{{ each.msg | truncate(3, True) }}</a>
-          </td>
-          <td>
-            {% if each.status == 0 %}
-            <a href="/push/{{ each.id }}/view" target="_blank">查看</a>
-            <a data-method="post" href="/push/{{ each.id }}/accept">接受</a>
-            <a data-method="post" data-prompt="reject message" href="/push/{{ each.id }}/refuse">拒绝</a>
-            {% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</section>
-{% endif %}
-
-<script>
-  $(function() {
-    $('[data-toggle=popover]').popover({
-      trigger: 'hover'
-    });
-  })
-</script>
-{{ utils.apost() }}
+  {% if pulls %}
+  <section class="qd-card overflow-hidden">
+    <div class="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800">
+      <h2 class="text-base font-semibold text-slate-900 dark:text-slate-100">我的审核</h2>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="qd-table">
+        <thead>
+          <tr>
+            <th>来自</th>
+            <th class="hidden md:table-cell">创建 / 修改 / 成功</th>
+            <th>发布到</th>
+            <th class="hidden md:table-cell">目标修改 / 成功</th>
+            <th>状态</th>
+            <th>留言</th>
+            <th class="text-right">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for each in pulls | sort(reverse=True, attribute="ctime") %}
+          <tr>
+            <td class="text-xs">{{ utils.username(each.from_user) }} 的 {{ utils.tplname(each.from_tpl) }}</td>
+            <td class="text-xs text-slate-500 hidden md:table-cell">{{ format_date(each.from_tpl.ctime) }} / {{ format_date(each.from_tpl.mtime) }} / {{ format_date(each.from_tpl.last_success) }}</td>
+            <td class="text-xs">{{ utils.username(each.to_user) }} 的 {{ utils.tplname(each.to_tpl) if each.to_tpl else "新模版" }}</td>
+            <td class="text-xs text-slate-500 hidden md:table-cell">{{ format_date(each.to_tpl.mtime) if each.to_tpl else '-' }} / {{ format_date(each.to_tpl.last_success) if each.to_tpl else '-' }}</td>
+            <td>
+              <span class="qd-badge {{ {0: 'qd-badge-accent', 1: 'qd-badge-warning', 2: 'qd-badge-danger', 3: 'qd-badge-success'}.get(each.status, 'qd-badge-neutral') }}">
+                {{ {0:'待处理', 1:'取消', 2:'拒绝', 3:'成功'}.get(each.status, '未知') }}
+              </span>
+            </td>
+            <td class="text-xs text-slate-500 max-w-xs truncate" title="{{ each.msg }}">{{ each.msg }}</td>
+            <td class="text-right space-x-1">
+              {% if each.status == 0 %}
+              <a class="qd-btn qd-btn-ghost text-xs" href="/push/{{ each.id }}/view" target="_blank">查看</a>
+              <a class="qd-btn qd-btn-primary text-xs" data-method="post" href="/push/{{ each.id }}/accept">接受</a>
+              <a class="qd-btn qd-btn-danger-ghost text-xs" data-method="post" data-prompt="reject message" href="/push/{{ each.id }}/refuse">拒绝</a>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+</main>
 {% endblock %}
