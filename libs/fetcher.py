@@ -144,7 +144,7 @@ class Fetcher(object):
         sess = _SHARED_AIO_SESSIONS.get(loop)
         if sess is None or sess.closed:
             sess = aio.ClientSession(
-                connector=aio.TCPConnector(limit=512, enable_cleanup_closed=True),
+                connector=aio.TCPConnector(limit=512),
                 auto_decompress=True,
                 cookie_jar=aio.DummyCookieJar(),
             )
