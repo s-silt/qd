@@ -26,3 +26,5 @@ docs
 *.md
 !README.md
 tests
+libs/ml_artifacts/candidates/
+rd_colab/c2_har_sniffer/

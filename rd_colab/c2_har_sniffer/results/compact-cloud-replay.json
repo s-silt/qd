@@ -1,0 +1,30 @@
+{
+  "measurement_host": "Google Colab CPU",
+  "finished_utc": "2026-12-04T15:32:38.275000+00:00",
+  "ort_runtime": [
+    "3.12.3",
+    "1.32.0"
+  ],
+  "ood_sha256": "eb69f9f5ccdcc09ad4ec3538ad691f2b09486790803790501eecb79b890e1785",
+  "rows": 24576,
+  "opaque_rows": 15148,
+  "unique_opaque_rows": 14801,
+  "models_compared": [
+    "supervised",
+    "robust",
+    "compact"
+  ],
+  "cloud_public_timing_records_and_sources_hash_verified": true,
+  "complete_holdout_replay_matches": true,
+  "encoder_and_dispatch_checks": "36 bounded correctness batches passed, including real 14- and 51-input ORT graphs",
+  "published_experiment_sources": {
+    "rd_colab/c2_har_sniffer/compact_trial/compact.py": "ab5edbcad669d2c78661d7f396c27d7129476dcbb4d5bf115b852f0598ba2181",
+    "rd_colab/c2_har_sniffer/compact_trial/compact_layout.py": "06e580802f9bb9adade3d9ea21ac88229bf4ed7b87a6f4df130e35bfc4592ea7",
+    "rd_colab/c2_har_sniffer/compact_trial/compact_train.py": "6675191839acbfc763dc715c52dfea388b441d676c0a53d8dc30965dad78183d",
+    "rd_colab/c2_har_sniffer/compact_trial/check_compact.py": "01fa7e9d223e62945e0fae3a5058237f2b02754c1fd27325584986972bea047f",
+    "rd_colab/c2_har_sniffer/compact_trial/runtime.patch": "1cd66dc3831df75d42f0f92f59c15112a1f238074f0c05b9ad1f1b078e8896e4",
+    "rd_colab/c2_har_sniffer/compact_trial/prepare.py": "de11856c30aa657752828504f440302bd0942b4e3a09b09f758711bf39e21041",
+    "rd_colab/c2_har_sniffer/compact_trial/verify_compact.py": "a6b5160b051d50827635567b9532950873f607bf837bce96cd1908be3125f25c"
+  },
+  "local_runs": 0
+}

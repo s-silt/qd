@@ -1,0 +1,20 @@
+{
+  "measurement_host": "Google Colab CPU",
+  "python": "3.12.3",
+  "base_git_commit": "a093aaeed837db056fc9982077b2f5ca0c3c96ef",
+  "suite": {
+    "tests": 515,
+    "failures": 1,
+    "errors": 0,
+    "skipped": 0
+  },
+  "passed": 514,
+  "failures": [
+    {
+      "test": "tests.test_security_ssrf.TestIPv6Vectors.test_mapped_public_allowed",
+      "message": "AssertionError: '目标地址属于受限网段' != ''\n- 目标地址属于受限网段"
+    }
+  ],
+  "duration_seconds": 141.531,
+  "junit_sha256": "7587105dd41faf534722711998d99731d9dc3e4b2686dffd45347ccf736e9879"
+}

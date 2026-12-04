@@ -1,0 +1,369 @@
+{
+  "seed_revealed_after_freeze": "633069770909296263431045003599776504",
+  "seed_commitment_sha256": "309216de6ee177f3d5c7e8b2d6dc87609c68b3c9c44832ac3cc54095209522a2",
+  "protocol_sha256": "53e2364f3d90f002943593e550c2e6f8f169d6843102be35323eb2ec54d1c488",
+  "rows": 24576,
+  "sites": 192,
+  "fit_rows_excluded": 190464,
+  "fit_groups_excluded": 840,
+  "opaque_rows": 14831,
+  "opaque_mask_sha256": "0edadc0eac87c92496a8c9b468f2085516bff667faa715f144accca07665c858",
+  "cohort": {
+    "rows": 24576,
+    "groups": 192,
+    "rng_seed": "41489493576082549216480396400918552748985",
+    "group_ids_sha256": "44862ae9dd147c38a940f31b136b2ddbafed2317785d93175c59c14ca15be4ff",
+    "feature_fingerprints_sha256": "6af0e912040c6a4382c8469f68b72b0fb40e85f03ae5dd7e5af766e9f620f3cb",
+    "duplicate_candidates_resampled": 7,
+    "class_support": {
+      "NOISE_TRACKING": 6144,
+      "AUTH_LOGIN": 6144,
+      "TOKEN_REFRESH": 6144,
+      "CHECKIN_ACTION": 6144
+    },
+    "opaque_fraction_by_label": {
+      "NOISE_TRACKING": 0.6025390625,
+      "AUTH_LOGIN": 0.6038411458333334,
+      "TOKEN_REFRESH": 0.6053059895833334,
+      "CHECKIN_ACTION": 0.6022135416666666
+    },
+    "positive_opaque_fraction": 0.603759765625,
+    "non_noise_opaque_fraction": 0.6037868923611112,
+    "generator": "independent_packed_gateway"
+  },
+  "models": {
+    "supervised": {
+      "model_sha256": "ade4d93ec336659c8400980fb5eb3edff337213d611b926ca5064c4fbea02b40",
+      "bytes": 14807,
+      "all": {
+        "labels": [
+          "NOISE_TRACKING",
+          "AUTH_LOGIN",
+          "TOKEN_REFRESH",
+          "CHECKIN_ACTION"
+        ],
+        "confusion_matrix": [
+          [
+            4471,
+            308,
+            1264,
+            101
+          ],
+          [
+            7,
+            5938,
+            119,
+            80
+          ],
+          [
+            8,
+            187,
+            5791,
+            158
+          ],
+          [
+            4,
+            117,
+            161,
+            5862
+          ]
+        ],
+        "f1_by_label": {
+          "NOISE_TRACKING": 0.8408877186383299,
+          "AUTH_LOGIN": 0.9355601071372301,
+          "TOKEN_REFRESH": 0.8592625565694785,
+          "CHECKIN_ACTION": 0.9496962332928311
+        },
+        "recall_by_label": {
+          "NOISE_TRACKING": 0.7277018229166666,
+          "AUTH_LOGIN": 0.9664713541666666,
+          "TOKEN_REFRESH": 0.9425455729166666,
+          "CHECKIN_ACTION": 0.9541015625
+        },
+        "positive_macro_f1": 0.9044793949311548,
+        "noise_as_refresh": 1264,
+        "noise_support": 6144,
+        "noise_as_refresh_rate": 0.20572916666666666
+      },
+      "opaque": {
+        "labels": [
+          "NOISE_TRACKING",
+          "AUTH_LOGIN",
+          "TOKEN_REFRESH",
+          "CHECKIN_ACTION"
+        ],
+        "confusion_matrix": [
+          [
+            2608,
+            222,
+            801,
+            71
+          ],
+          [
+            6,
+            3589,
+            70,
+            45
+          ],
+          [
+            4,
+            119,
+            3509,
+            87
+          ],
+          [
+            1,
+            75,
+            96,
+            3528
+          ]
+        ],
+        "f1_by_label": {
+          "NOISE_TRACKING": 0.8251858883088119,
+          "AUTH_LOGIN": 0.9303953337653921,
+          "TOKEN_REFRESH": 0.8563758389261745,
+          "CHECKIN_ACTION": 0.9495357287040775
+        },
+        "recall_by_label": {
+          "NOISE_TRACKING": 0.7044840626688277,
+          "AUTH_LOGIN": 0.9673854447439353,
+          "TOKEN_REFRESH": 0.943533207851573,
+          "CHECKIN_ACTION": 0.9535135135135135
+        },
+        "positive_macro_f1": 0.9029557838151261,
+        "noise_as_refresh": 801,
+        "noise_support": 3702,
+        "noise_as_refresh_rate": 0.21636952998379255
+      },
+      "opaque_site_bootstrap_95pct": [
+        0.8976842267882743,
+        0.9078374233783896
+      ]
+    },
+    "distilled": {
+      "model_sha256": "e9e9ec9bc683d06bf78d9042e625066fba8a46a228b679401861224519076f7b",
+      "bytes": 20530,
+      "all": {
+        "labels": [
+          "NOISE_TRACKING",
+          "AUTH_LOGIN",
+          "TOKEN_REFRESH",
+          "CHECKIN_ACTION"
+        ],
+        "confusion_matrix": [
+          [
+            3282,
+            159,
+            2643,
+            60
+          ],
+          [
+            5,
+            5962,
+            107,
+            70
+          ],
+          [
+            7,
+            231,
+            5750,
+            156
+          ],
+          [
+            5,
+            136,
+            154,
+            5849
+          ]
+        ],
+        "f1_by_label": {
+          "NOISE_TRACKING": 0.6951180768823467,
+          "AUTH_LOGIN": 0.9439518682710576,
+          "TOKEN_REFRESH": 0.7771320448709285,
+          "CHECKIN_ACTION": 0.9526834432771398
+        },
+        "recall_by_label": {
+          "NOISE_TRACKING": 0.5341796875,
+          "AUTH_LOGIN": 0.9703776041666666,
+          "TOKEN_REFRESH": 0.9358723958333334,
+          "CHECKIN_ACTION": 0.9519856770833334
+        },
+        "positive_macro_f1": 0.8649077440740341,
+        "noise_as_refresh": 2643,
+        "noise_support": 6144,
+        "noise_as_refresh_rate": 0.43017578125
+      },
+      "opaque": {
+        "labels": [
+          "NOISE_TRACKING",
+          "AUTH_LOGIN",
+          "TOKEN_REFRESH",
+          "CHECKIN_ACTION"
+        ],
+        "confusion_matrix": [
+          [
+            2031,
+            104,
+            1533,
+            34
+          ],
+          [
+            4,
+            3601,
+            64,
+            41
+          ],
+          [
+            4,
+            150,
+            3483,
+            82
+          ],
+          [
+            2,
+            74,
+            93,
+            3531
+          ]
+        ],
+        "f1_by_label": {
+          "NOISE_TRACKING": 0.7072958384119798,
+          "AUTH_LOGIN": 0.9427935593664092,
+          "TOKEN_REFRESH": 0.7834008097165992,
+          "CHECKIN_ACTION": 0.9558743909041689
+        },
+        "recall_by_label": {
+          "NOISE_TRACKING": 0.5486223662884927,
+          "AUTH_LOGIN": 0.9706199460916443,
+          "TOKEN_REFRESH": 0.9365420812046249,
+          "CHECKIN_ACTION": 0.9543243243243243
+        },
+        "positive_macro_f1": 0.8696376003103841,
+        "noise_as_refresh": 1533,
+        "noise_support": 3702,
+        "noise_as_refresh_rate": 0.4141004862236629
+      },
+      "opaque_site_bootstrap_95pct": [
+        0.8639110038017872,
+        0.8747963239247539
+      ]
+    },
+    "robust": {
+      "model_sha256": "45713877ab0f65f759a6e12c9f68e3a213417235ab17ec8bc2c613ebf3549c9c",
+      "bytes": 10119,
+      "all": {
+        "labels": [
+          "NOISE_TRACKING",
+          "AUTH_LOGIN",
+          "TOKEN_REFRESH",
+          "CHECKIN_ACTION"
+        ],
+        "confusion_matrix": [
+          [
+            5908,
+            70,
+            114,
+            52
+          ],
+          [
+            68,
+            5896,
+            116,
+            64
+          ],
+          [
+            202,
+            136,
+            5692,
+            114
+          ],
+          [
+            196,
+            78,
+            180,
+            5690
+          ]
+        ],
+        "f1_by_label": {
+          "NOISE_TRACKING": 0.9439207541140757,
+          "AUTH_LOGIN": 0.9568321973385264,
+          "TOKEN_REFRESH": 0.9296096684631716,
+          "CHECKIN_ACTION": 0.9433023872679045
+        },
+        "recall_by_label": {
+          "NOISE_TRACKING": 0.9615885416666666,
+          "AUTH_LOGIN": 0.9596354166666666,
+          "TOKEN_REFRESH": 0.9264322916666666,
+          "CHECKIN_ACTION": 0.9261067708333334
+        },
+        "positive_macro_f1": 0.936456027865538,
+        "noise_as_refresh": 114,
+        "noise_support": 6144,
+        "noise_as_refresh_rate": 0.0185546875
+      },
+      "opaque": {
+        "labels": [
+          "NOISE_TRACKING",
+          "AUTH_LOGIN",
+          "TOKEN_REFRESH",
+          "CHECKIN_ACTION"
+        ],
+        "confusion_matrix": [
+          [
+            3552,
+            45,
+            76,
+            29
+          ],
+          [
+            49,
+            3559,
+            62,
+            40
+          ],
+          [
+            125,
+            75,
+            3456,
+            63
+          ],
+          [
+            139,
+            41,
+            104,
+            3416
+          ]
+        ],
+        "f1_by_label": {
+          "NOISE_TRACKING": 0.9388132681379675,
+          "AUTH_LOGIN": 0.9580080753701211,
+          "TOKEN_REFRESH": 0.931913172441688,
+          "CHECKIN_ACTION": 0.9426048565121413
+        },
+        "recall_by_label": {
+          "NOISE_TRACKING": 0.9594813614262561,
+          "AUTH_LOGIN": 0.959299191374663,
+          "TOKEN_REFRESH": 0.9292820650712557,
+          "CHECKIN_ACTION": 0.9232432432432433
+        },
+        "positive_macro_f1": 0.9372590144769146,
+        "noise_as_refresh": 76,
+        "noise_support": 3702,
+        "noise_as_refresh_rate": 0.020529443544030253
+      },
+      "opaque_site_bootstrap_95pct": [
+        0.9325240016618844,
+        0.9417805803411569
+      ]
+    }
+  },
+  "evaluation_provider": "CPUExecutionProvider",
+  "real_world_false_negative_rate": null,
+  "paired_noise_comparison": {
+    "reference_with_fewest_errors": "supervised",
+    "fewer_noise_as_refresh": 725,
+    "noise_support": 3702,
+    "relative_reduction": 0.9051186017478152
+  },
+  "quality_gate_passed": true
+}

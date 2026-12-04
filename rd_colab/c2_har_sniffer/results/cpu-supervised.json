@@ -1,0 +1,115 @@
+{
+  "idle": {
+    "current": {
+      "samples_bytes": [
+        95989760,
+        89485312,
+        94384128,
+        95318016,
+        96563200
+      ],
+      "median_bytes": 95318016,
+      "model_open_events": 0,
+      "ml_import_events": [],
+      "ml_modules_loaded": []
+    },
+    "baseline": {
+      "samples_bytes": [
+        95936512,
+        95297536,
+        89346048,
+        88457216,
+        95596544
+      ],
+      "median_bytes": 95297536,
+      "model_open_events": 0,
+      "ml_import_events": [],
+      "ml_modules_loaded": []
+    },
+    "median_difference_bytes": 20480,
+    "scope": "Fresh processes construct Application(DB) and QueueWorker(DB) with matched cold-source imports, without serving requests. Python open/import events and sys.modules are observed. RSS is process working set; between-process variance limits precision."
+  },
+  "affinity": {
+    "allowed_before": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "pinned_to": [
+      0
+    ]
+  },
+  "environment": {
+    "python": "3.12.10",
+    "python_platform": "win-amd64",
+    "native_machine": "ARM64",
+    "os": "Windows-11-10.0.26200-SP0",
+    "logical_cpus": 4
+  },
+  "input": "synthetic timing summaries, seed 20261204",
+  "model": {
+    "bytes": 14807,
+    "sha256": "ade4d93ec336659c8400980fb5eb3edff337213d611b926ca5064c4fbea02b40"
+  },
+  "runtime": {
+    "ort": "1.32.0",
+    "numpy": "2.4.4",
+    "providers": [
+      "CPUExecutionProvider"
+    ],
+    "intra_op_threads": 1,
+    "inter_op_threads": 1,
+    "execution": "sequential"
+  },
+  "summary_rows": 1024,
+  "warmup_batches_per_size": 10,
+  "measured_batches_per_size": 150,
+  "summary_sha256": "825259d76067e40a4430f4bd6b7062c5eb49438ec61959295310093a9016f3ab",
+  "feature_count": 51,
+  "percentile_method": "nearest rank",
+  "latency_by_batch": {
+    "1": {
+      "feature_and_inference_ms": {
+        "p50": 0.068042,
+        "p99": 6.183375
+      },
+      "inference_only_ms": {
+        "p50": 0.047458,
+        "p99": 1.38325
+      },
+      "public_class_counts_ms": {
+        "p50": 0.151292,
+        "p99": 6.084084
+      },
+      "prediction_counts": {
+        "NOISE_TRACKING": 40,
+        "AUTH_LOGIN": 40,
+        "TOKEN_REFRESH": 35,
+        "CHECKIN_ACTION": 35
+      }
+    },
+    "500": {
+      "feature_and_inference_ms": {
+        "p50": 10.480667,
+        "p99": 38.23175
+      },
+      "inference_only_ms": {
+        "p50": 1.105375,
+        "p99": 5.104917
+      },
+      "public_class_counts_ms": {
+        "p50": 11.058542,
+        "p99": 37.437584
+      },
+      "prediction_counts": {
+        "NOISE_TRACKING": 18332,
+        "AUTH_LOGIN": 18971,
+        "TOKEN_REFRESH": 18663,
+        "CHECKIN_ACTION": 19034
+      }
+    }
+  },
+  "scope": "Warm single-core CPU. The public class_counts timer includes file metadata lookup, feature encoding, float32 conversion, runtime, output validation and result aggregation. JSON I/O and initial model load are separate.",
+  "real_world_false_negative_rate": null
+}

@@ -1,0 +1,6 @@
+{
+  "started": false,
+  "samples": 0,
+  "cancelled_utc": "2026-12-04T15:11:32.954416+00:00",
+  "reason": "User moved computation to Colab to relieve the local machine. Supplementary local timing was cancelled before any samples."
+}

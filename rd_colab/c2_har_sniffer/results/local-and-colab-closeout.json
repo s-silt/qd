@@ -1,0 +1,196 @@
+{
+  "local_mapped_address_regression": {
+    "3.12.3": {
+      "python": "3.12.3",
+      "native_mapped_public_is_reserved": true,
+      "baseline_public_blocked": true,
+      "after_default_and_public_only": {
+        "8.8.8.8": [
+          false,
+          false
+        ],
+        "10.1.2.3": [
+          false,
+          true
+        ],
+        "127.0.0.1": [
+          true,
+          true
+        ],
+        "169.254.169.254": [
+          true,
+          true
+        ],
+        "192.0.0.8": [
+          false,
+          true
+        ],
+        "192.0.0.9": [
+          false,
+          false
+        ],
+        "100.64.0.1": [
+          false,
+          true
+        ]
+      },
+      "regression": {
+        "returncode": 0,
+        "tests": 9,
+        "errors": 0,
+        "failures": 0,
+        "skipped": 0,
+        "seconds": 1.038,
+        "started_utc": "2026-12-04T15:50:06.128765+00:00",
+        "finished_utc": "2026-12-04T15:50:14.952750+00:00",
+        "pytest_summary": "9 passed in 1.04s",
+        "junit_sha256": "0205f5cd55995095f427a2ad8615bce927c808565f443a6bcd3d9084539fd19e"
+      }
+    },
+    "3.12.10": {
+      "python": "3.12.10",
+      "native_mapped_public_is_reserved": false,
+      "baseline_public_blocked": false,
+      "after_default_and_public_only": {
+        "8.8.8.8": [
+          false,
+          false
+        ],
+        "10.1.2.3": [
+          false,
+          true
+        ],
+        "127.0.0.1": [
+          true,
+          true
+        ],
+        "169.254.169.254": [
+          true,
+          true
+        ],
+        "192.0.0.8": [
+          false,
+          true
+        ],
+        "192.0.0.9": [
+          false,
+          false
+        ],
+        "100.64.0.1": [
+          false,
+          true
+        ]
+      },
+      "regression": {
+        "returncode": 0,
+        "tests": 9,
+        "errors": 0,
+        "failures": 0,
+        "skipped": 0,
+        "seconds": 0.488,
+        "started_utc": "2026-12-04T15:50:15.315089+00:00",
+        "finished_utc": "2026-12-04T15:50:21.010985+00:00",
+        "pytest_summary": "9 passed in 0.49s",
+        "junit_sha256": "996b91fc543af3cbf82aaa40fce5c929eaa16ae888ea5ce8c4cac9ea8bb8a982"
+      }
+    }
+  },
+  "local_full_run_before_user_moved_it_to_colab": {
+    "host": "local Windows",
+    "stopped_utc": "2026-12-04T15:58:10.597772+00:00",
+    "reason": "User moved full regression to Colab to release local resources",
+    "unfinished_environment": "Python 3.12.10 with ONNX Runtime 1.32.0",
+    "completed_test_markers": 156,
+    "failed_markers": 1,
+    "error_markers": 0,
+    "completed_junit_exists": false,
+    "current_tests_at_stop": [
+      "tests/test_chaos_resilience.py::test_chaos_sidecar_offline_isolation_and_graceful_shutdown (call)"
+    ],
+    "local_full_suite_without_ort_started": false,
+    "remaining_local_workers": 0
+  },
+  "local_loopback_case_recheck": {
+    "host": "local Windows, Python 3.12.10, ONNX Runtime 1.32.0",
+    "test": "tests/test_app_studio.py::test_fetcher_graphql_sse_refresh_and_already_signed",
+    "returncode": null,
+    "wall_seconds": 38.06,
+    "bounded_seconds": 38,
+    "identified_from_progress_and_previous_junit_order": true,
+    "junit_available": false
+  },
+  "cloud_full_regression": {
+    "host": "Google Colab CPU (Linux x86_64)",
+    "public_base_commit": "a093aaeed837db056fc9982077b2f5ca0c3c96ef",
+    "reviewed_git_tree": "867fc36b9a82f1f5d6ceca668192472cb2e50208",
+    "execution": "sequential full pytest, no selection or skip overrides",
+    "full_suites": {
+      "with-onnxruntime": {
+        "python": "3.12.3",
+        "onnxruntime": "1.32.0",
+        "torch_installed": false,
+        "ddddocr_installed": false,
+        "tests": 516,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "returncode": 0,
+        "seconds": 138.207,
+        "started_utc": "2026-12-04T16:00:38.633937+00:00",
+        "finished_utc": "2026-12-04T16:02:59.680860+00:00",
+        "junit_sha256": "dba7001d643c33c44567ab4b562e18f2a7b64e3fe3ab6e3c048438a61d3d4932",
+        "pytest_summary": "516 passed, 1 warning in 138.21s (0:02:18)",
+        "failures_detail": [],
+        "loopback_integration_case": [
+          {
+            "name": "test_fetcher_graphql_sse_refresh_and_already_signed",
+            "status": "passed"
+          }
+        ],
+        "reviewed_git_tree": "867fc36b9a82f1f5d6ceca668192472cb2e50208",
+        "passed_gate": true
+      },
+      "without-onnxruntime": {
+        "python": "3.12.3",
+        "onnxruntime": null,
+        "torch_installed": false,
+        "ddddocr_installed": false,
+        "tests": 516,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "returncode": 0,
+        "seconds": 134.461,
+        "started_utc": "2026-12-04T16:02:59.722736+00:00",
+        "finished_utc": "2026-12-04T16:05:16.572623+00:00",
+        "junit_sha256": "c17ce5d4b01e4b915bb6278a97ec9d7bb1b8b6efcf93cf066957826cbeec1383",
+        "pytest_summary": "516 passed in 134.47s (0:02:14)",
+        "failures_detail": [],
+        "loopback_integration_case": [
+          {
+            "name": "test_fetcher_graphql_sse_refresh_and_already_signed",
+            "status": "passed"
+          }
+        ],
+        "reviewed_git_tree": "867fc36b9a82f1f5d6ceca668192472cb2e50208",
+        "passed_gate": true
+      }
+    },
+    "passed_gate": true
+  },
+  "session_release": {
+    "verified_at_utc": "2026-12-04T16:06:10.146357+00:00",
+    "type": "CPU",
+    "stop_acknowledged": true,
+    "own_session_listed_after_stop": false
+  },
+  "compact_offline_archive": {
+    "frozen_sources_and_models_verified_from_git_checkout": true,
+    "model_bytes": 4687,
+    "model_sha256": "5a36763565a6838a453dd2429dea8a69e03a9256929fddb0189be2a2552ea40c"
+  },
+  "production_filter_enabled": false,
+  "real_checkin_miss_rate": null,
+  "C1": "unverified",
+  "C3": "unverified"
+}

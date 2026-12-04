@@ -1,0 +1,1219 @@
+{
+  "method": "Local win-amd64 Python 3.12, core 0, normal priority; 15 warmups, 160 rotating public calls. A fixed 4,000-round PBKDF2-HMAC-SHA256 computation ran immediately after each classification. Instrumented separately from the latency gate.",
+  "clock": "perf_counter_ns and QueryThreadCycleTime on the calling thread",
+  "percentiles": [
+    "p50",
+    "p95",
+    "p99",
+    "max"
+  ],
+  "stages": {
+    "public": {
+      "wall_ms": [
+        4.5612,
+        24.4066,
+        45.6049,
+        101.3955
+      ],
+      "M_thread_cycles": [
+        8.9307,
+        10.6777,
+        11.1948,
+        12.7009
+      ]
+    },
+    "_available_key": {
+      "wall_ms": [
+        0.1451,
+        0.4143,
+        8.9157,
+        11.497
+      ],
+      "M_thread_cycles": [
+        0.4496,
+        0.686,
+        1.0476,
+        1.194
+      ]
+    },
+    "_model_for": {
+      "wall_ms": [
+        0.0126,
+        0.0367,
+        0.2943,
+        0.3377
+      ],
+      "M_thread_cycles": [
+        0.0404,
+        0.0716,
+        0.1007,
+        0.124
+      ]
+    },
+    "encode_batch": {
+      "wall_ms": [
+        2.8411,
+        20.7372,
+        44.679,
+        99.6936
+      ],
+      "M_thread_cycles": [
+        5.9319,
+        7.2091,
+        7.9528,
+        9.6925
+      ]
+    },
+    "_count_scores": {
+      "wall_ms": [
+        0.7645,
+        8.5833,
+        27.542,
+        29.8317
+      ],
+      "M_thread_cycles": [
+        2.0517,
+        2.6704,
+        3.2039,
+        3.4252
+      ]
+    },
+    "fixed_cpu_control": {
+      "wall_ms": [
+        5.9857,
+        32.4213,
+        62.3754,
+        126.1199
+      ],
+      "M_thread_cycles": [
+        11.1116,
+        12.3244,
+        14.2131,
+        15.1601
+      ]
+    }
+  },
+  "observed_collections": 4,
+  "samples": [
+    {
+      "public_ns": 3148875,
+      "public_thread_cycles": 7906659,
+      "control_ns": 15491250,
+      "control_thread_cycles": 11196260,
+      "collections": 0
+    },
+    {
+      "public_ns": 4342875,
+      "public_thread_cycles": 10279059,
+      "control_ns": 8686459,
+      "control_thread_cycles": 11210262,
+      "collections": 0
+    },
+    {
+      "public_ns": 4922834,
+      "public_thread_cycles": 9702131,
+      "control_ns": 3435833,
+      "control_thread_cycles": 10774125,
+      "collections": 0
+    },
+    {
+      "public_ns": 3971000,
+      "public_thread_cycles": 7967593,
+      "control_ns": 4869834,
+      "control_thread_cycles": 11451990,
+      "collections": 0
+    },
+    {
+      "public_ns": 5710875,
+      "public_thread_cycles": 9073326,
+      "control_ns": 5404291,
+      "control_thread_cycles": 12223191,
+      "collections": 0
+    },
+    {
+      "public_ns": 7295625,
+      "public_thread_cycles": 9153996,
+      "control_ns": 15472875,
+      "control_thread_cycles": 11622128,
+      "collections": 0
+    },
+    {
+      "public_ns": 11217333,
+      "public_thread_cycles": 10378520,
+      "control_ns": 9814000,
+      "control_thread_cycles": 12560260,
+      "collections": 0
+    },
+    {
+      "public_ns": 8115583,
+      "public_thread_cycles": 10403989,
+      "control_ns": 3824458,
+      "control_thread_cycles": 11927192,
+      "collections": 0
+    },
+    {
+      "public_ns": 2610250,
+      "public_thread_cycles": 8307597,
+      "control_ns": 13727667,
+      "control_thread_cycles": 11671860,
+      "collections": 0
+    },
+    {
+      "public_ns": 14300583,
+      "public_thread_cycles": 10163724,
+      "control_ns": 5379000,
+      "control_thread_cycles": 11418258,
+      "collections": 0
+    },
+    {
+      "public_ns": 3810708,
+      "public_thread_cycles": 8938398,
+      "control_ns": 5153917,
+      "control_thread_cycles": 11278260,
+      "collections": 0
+    },
+    {
+      "public_ns": 8474834,
+      "public_thread_cycles": 9487994,
+      "control_ns": 15280125,
+      "control_thread_cycles": 12102260,
+      "collections": 0
+    },
+    {
+      "public_ns": 11722667,
+      "public_thread_cycles": 10554790,
+      "control_ns": 4763041,
+      "control_thread_cycles": 10433461,
+      "collections": 0
+    },
+    {
+      "public_ns": 11841208,
+      "public_thread_cycles": 9541594,
+      "control_ns": 9420458,
+      "control_thread_cycles": 11187594,
+      "collections": 0
+    },
+    {
+      "public_ns": 2862250,
+      "public_thread_cycles": 8655327,
+      "control_ns": 11189833,
+      "control_thread_cycles": 11385593,
+      "collections": 0
+    },
+    {
+      "public_ns": 2496083,
+      "public_thread_cycles": 7930528,
+      "control_ns": 3478917,
+      "control_thread_cycles": 10840394,
+      "collections": 0
+    },
+    {
+      "public_ns": 10457042,
+      "public_thread_cycles": 8728396,
+      "control_ns": 3924583,
+      "control_thread_cycles": 11069593,
+      "collections": 0
+    },
+    {
+      "public_ns": 18975750,
+      "public_thread_cycles": 9163063,
+      "control_ns": 5037416,
+      "control_thread_cycles": 11489327,
+      "collections": 0
+    },
+    {
+      "public_ns": 17520333,
+      "public_thread_cycles": 11040797,
+      "control_ns": 4081542,
+      "control_thread_cycles": 11159063,
+      "collections": 0
+    },
+    {
+      "public_ns": 3662000,
+      "public_thread_cycles": 8549064,
+      "control_ns": 6150459,
+      "control_thread_cycles": 10945589,
+      "collections": 0
+    },
+    {
+      "public_ns": 12365666,
+      "public_thread_cycles": 8284124,
+      "control_ns": 3986708,
+      "control_thread_cycles": 10948927,
+      "collections": 0
+    },
+    {
+      "public_ns": 6948833,
+      "public_thread_cycles": 9916520,
+      "control_ns": 5603250,
+      "control_thread_cycles": 11037725,
+      "collections": 0
+    },
+    {
+      "public_ns": 5368083,
+      "public_thread_cycles": 8181991,
+      "control_ns": 5837417,
+      "control_thread_cycles": 10941596,
+      "collections": 0
+    },
+    {
+      "public_ns": 8616875,
+      "public_thread_cycles": 8728396,
+      "control_ns": 9987625,
+      "control_thread_cycles": 11298661,
+      "collections": 0
+    },
+    {
+      "public_ns": 6334209,
+      "public_thread_cycles": 8967862,
+      "control_ns": 4240416,
+      "control_thread_cycles": 10941461,
+      "collections": 0
+    },
+    {
+      "public_ns": 20817208,
+      "public_thread_cycles": 9450258,
+      "control_ns": 5648292,
+      "control_thread_cycles": 11290128,
+      "collections": 0
+    },
+    {
+      "public_ns": 4239208,
+      "public_thread_cycles": 9531862,
+      "control_ns": 5257417,
+      "control_thread_cycles": 11003860,
+      "collections": 0
+    },
+    {
+      "public_ns": 3096958,
+      "public_thread_cycles": 8224527,
+      "control_ns": 15260959,
+      "control_thread_cycles": 10904530,
+      "collections": 0
+    },
+    {
+      "public_ns": 4107708,
+      "public_thread_cycles": 8485863,
+      "control_ns": 20157042,
+      "control_thread_cycles": 11208793,
+      "collections": 0
+    },
+    {
+      "public_ns": 18425833,
+      "public_thread_cycles": 10241995,
+      "control_ns": 14783375,
+      "control_thread_cycles": 12442792,
+      "collections": 0
+    },
+    {
+      "public_ns": 4738083,
+      "public_thread_cycles": 9275728,
+      "control_ns": 4353334,
+      "control_thread_cycles": 11914795,
+      "collections": 0
+    },
+    {
+      "public_ns": 8598542,
+      "public_thread_cycles": 9468662,
+      "control_ns": 3942625,
+      "control_thread_cycles": 10775459,
+      "collections": 0
+    },
+    {
+      "public_ns": 2607667,
+      "public_thread_cycles": 7155594,
+      "control_ns": 10533458,
+      "control_thread_cycles": 10531997,
+      "collections": 0
+    },
+    {
+      "public_ns": 3753333,
+      "public_thread_cycles": 8437857,
+      "control_ns": 16351917,
+      "control_thread_cycles": 11643591,
+      "collections": 0
+    },
+    {
+      "public_ns": 8870500,
+      "public_thread_cycles": 10436654,
+      "control_ns": 36653292,
+      "control_thread_cycles": 11744257,
+      "collections": 0
+    },
+    {
+      "public_ns": 15423042,
+      "public_thread_cycles": 9848796,
+      "control_ns": 3654458,
+      "control_thread_cycles": 11083994,
+      "collections": 0
+    },
+    {
+      "public_ns": 3569458,
+      "public_thread_cycles": 8502930,
+      "control_ns": 20948459,
+      "control_thread_cycles": 11075862,
+      "collections": 0
+    },
+    {
+      "public_ns": 12908125,
+      "public_thread_cycles": 9667594,
+      "control_ns": 6877417,
+      "control_thread_cycles": 11302396,
+      "collections": 0
+    },
+    {
+      "public_ns": 11997375,
+      "public_thread_cycles": 10034925,
+      "control_ns": 27334208,
+      "control_thread_cycles": 11566660,
+      "collections": 0
+    },
+    {
+      "public_ns": 3868958,
+      "public_thread_cycles": 8930662,
+      "control_ns": 5424625,
+      "control_thread_cycles": 10979596,
+      "collections": 0
+    },
+    {
+      "public_ns": 11637542,
+      "public_thread_cycles": 8909727,
+      "control_ns": 48537958,
+      "control_thread_cycles": 11989727,
+      "collections": 0
+    },
+    {
+      "public_ns": 7948834,
+      "public_thread_cycles": 9908666,
+      "control_ns": 15923084,
+      "control_thread_cycles": 11755725,
+      "collections": 0
+    },
+    {
+      "public_ns": 5723250,
+      "public_thread_cycles": 9730395,
+      "control_ns": 14177084,
+      "control_thread_cycles": 11739062,
+      "collections": 0
+    },
+    {
+      "public_ns": 8107500,
+      "public_thread_cycles": 10755198,
+      "control_ns": 9664292,
+      "control_thread_cycles": 11781459,
+      "collections": 0
+    },
+    {
+      "public_ns": 17435625,
+      "public_thread_cycles": 10556794,
+      "control_ns": 22752542,
+      "control_thread_cycles": 11085061,
+      "collections": 0
+    },
+    {
+      "public_ns": 14529833,
+      "public_thread_cycles": 11099725,
+      "control_ns": 3261250,
+      "control_thread_cycles": 10374126,
+      "collections": 0
+    },
+    {
+      "public_ns": 30502959,
+      "public_thread_cycles": 11133325,
+      "control_ns": 62375417,
+      "control_thread_cycles": 14213056,
+      "collections": 0
+    },
+    {
+      "public_ns": 22473959,
+      "public_thread_cycles": 10593328,
+      "control_ns": 39839708,
+      "control_thread_cycles": 11423329,
+      "collections": 0
+    },
+    {
+      "public_ns": 3798167,
+      "public_thread_cycles": 9088795,
+      "control_ns": 4049000,
+      "control_thread_cycles": 11184396,
+      "collections": 0
+    },
+    {
+      "public_ns": 34972167,
+      "public_thread_cycles": 9924928,
+      "control_ns": 15408958,
+      "control_thread_cycles": 11111594,
+      "collections": 0
+    },
+    {
+      "public_ns": 24406583,
+      "public_thread_cycles": 10700125,
+      "control_ns": 4062000,
+      "control_thread_cycles": 11091459,
+      "collections": 0
+    },
+    {
+      "public_ns": 5680916,
+      "public_thread_cycles": 8058660,
+      "control_ns": 3366084,
+      "control_thread_cycles": 10585858,
+      "collections": 0
+    },
+    {
+      "public_ns": 6981291,
+      "public_thread_cycles": 8289063,
+      "control_ns": 3453666,
+      "control_thread_cycles": 10464927,
+      "collections": 0
+    },
+    {
+      "public_ns": 2317916,
+      "public_thread_cycles": 7307996,
+      "control_ns": 11091167,
+      "control_thread_cycles": 11098261,
+      "collections": 0
+    },
+    {
+      "public_ns": 4813875,
+      "public_thread_cycles": 8715460,
+      "control_ns": 4372208,
+      "control_thread_cycles": 11072526,
+      "collections": 0
+    },
+    {
+      "public_ns": 2937958,
+      "public_thread_cycles": 7702398,
+      "control_ns": 6267625,
+      "control_thread_cycles": 11090531,
+      "collections": 0
+    },
+    {
+      "public_ns": 24203834,
+      "public_thread_cycles": 11016394,
+      "control_ns": 9010625,
+      "control_thread_cycles": 11414792,
+      "collections": 0
+    },
+    {
+      "public_ns": 8789458,
+      "public_thread_cycles": 9573457,
+      "control_ns": 8371708,
+      "control_thread_cycles": 11433863,
+      "collections": 0
+    },
+    {
+      "public_ns": 5305375,
+      "public_thread_cycles": 8313997,
+      "control_ns": 29582083,
+      "control_thread_cycles": 11843460,
+      "collections": 0
+    },
+    {
+      "public_ns": 3451625,
+      "public_thread_cycles": 9504930,
+      "control_ns": 25623625,
+      "control_thread_cycles": 11528127,
+      "collections": 0
+    },
+    {
+      "public_ns": 6518500,
+      "public_thread_cycles": 9465464,
+      "control_ns": 12972292,
+      "control_thread_cycles": 10734259,
+      "collections": 0
+    },
+    {
+      "public_ns": 30574958,
+      "public_thread_cycles": 9100389,
+      "control_ns": 5985667,
+      "control_thread_cycles": 10528660,
+      "collections": 0
+    },
+    {
+      "public_ns": 4746500,
+      "public_thread_cycles": 7510393,
+      "control_ns": 4891667,
+      "control_thread_cycles": 10866793,
+      "collections": 0
+    },
+    {
+      "public_ns": 2479250,
+      "public_thread_cycles": 7911461,
+      "control_ns": 7630667,
+      "control_thread_cycles": 10998794,
+      "collections": 0
+    },
+    {
+      "public_ns": 8023084,
+      "public_thread_cycles": 8563864,
+      "control_ns": 126119917,
+      "control_thread_cycles": 12642384,
+      "collections": 0
+    },
+    {
+      "public_ns": 11612417,
+      "public_thread_cycles": 9319063,
+      "control_ns": 11152958,
+      "control_thread_cycles": 11581594,
+      "collections": 0
+    },
+    {
+      "public_ns": 33201916,
+      "public_thread_cycles": 11194790,
+      "control_ns": 5540500,
+      "control_thread_cycles": 11567988,
+      "collections": 0
+    },
+    {
+      "public_ns": 3367959,
+      "public_thread_cycles": 8128530,
+      "control_ns": 3695166,
+      "control_thread_cycles": 10663861,
+      "collections": 0
+    },
+    {
+      "public_ns": 2644542,
+      "public_thread_cycles": 8417731,
+      "control_ns": 3514667,
+      "control_thread_cycles": 10911195,
+      "collections": 0
+    },
+    {
+      "public_ns": 4229792,
+      "public_thread_cycles": 8200129,
+      "control_ns": 4068584,
+      "control_thread_cycles": 10942658,
+      "collections": 0
+    },
+    {
+      "public_ns": 3633542,
+      "public_thread_cycles": 7258929,
+      "control_ns": 11864250,
+      "control_thread_cycles": 11531197,
+      "collections": 0
+    },
+    {
+      "public_ns": 45604875,
+      "public_thread_cycles": 9330262,
+      "control_ns": 6337958,
+      "control_thread_cycles": 11248658,
+      "collections": 0
+    },
+    {
+      "public_ns": 101395500,
+      "public_thread_cycles": 9861724,
+      "control_ns": 28107791,
+      "control_thread_cycles": 11392396,
+      "collections": 0
+    },
+    {
+      "public_ns": 4362125,
+      "public_thread_cycles": 9113461,
+      "control_ns": 3425958,
+      "control_thread_cycles": 10840127,
+      "collections": 0
+    },
+    {
+      "public_ns": 2518250,
+      "public_thread_cycles": 7915863,
+      "control_ns": 4769083,
+      "control_thread_cycles": 10840392,
+      "collections": 0
+    },
+    {
+      "public_ns": 2661834,
+      "public_thread_cycles": 8117328,
+      "control_ns": 13804333,
+      "control_thread_cycles": 11584264,
+      "collections": 1
+    },
+    {
+      "public_ns": 22486209,
+      "public_thread_cycles": 10667327,
+      "control_ns": 22641250,
+      "control_thread_cycles": 11918928,
+      "collections": 0
+    },
+    {
+      "public_ns": 11284750,
+      "public_thread_cycles": 10356394,
+      "control_ns": 8468333,
+      "control_thread_cycles": 11519591,
+      "collections": 0
+    },
+    {
+      "public_ns": 3301708,
+      "public_thread_cycles": 8964529,
+      "control_ns": 25315584,
+      "control_thread_cycles": 11537728,
+      "collections": 0
+    },
+    {
+      "public_ns": 7093792,
+      "public_thread_cycles": 10281597,
+      "control_ns": 4756875,
+      "control_thread_cycles": 11431593,
+      "collections": 0
+    },
+    {
+      "public_ns": 8743625,
+      "public_thread_cycles": 9300396,
+      "control_ns": 10640750,
+      "control_thread_cycles": 12446924,
+      "collections": 0
+    },
+    {
+      "public_ns": 18753083,
+      "public_thread_cycles": 10677728,
+      "control_ns": 13161334,
+      "control_thread_cycles": 11468528,
+      "collections": 0
+    },
+    {
+      "public_ns": 3161416,
+      "public_thread_cycles": 9339995,
+      "control_ns": 4300125,
+      "control_thread_cycles": 11699993,
+      "collections": 0
+    },
+    {
+      "public_ns": 2852167,
+      "public_thread_cycles": 8162793,
+      "control_ns": 8971458,
+      "control_thread_cycles": 11090395,
+      "collections": 0
+    },
+    {
+      "public_ns": 2494959,
+      "public_thread_cycles": 7710131,
+      "control_ns": 14482042,
+      "control_thread_cycles": 11270661,
+      "collections": 0
+    },
+    {
+      "public_ns": 2706083,
+      "public_thread_cycles": 7317196,
+      "control_ns": 5396625,
+      "control_thread_cycles": 10394927,
+      "collections": 0
+    },
+    {
+      "public_ns": 22054875,
+      "public_thread_cycles": 9740130,
+      "control_ns": 13659500,
+      "control_thread_cycles": 11438525,
+      "collections": 0
+    },
+    {
+      "public_ns": 10896709,
+      "public_thread_cycles": 9274390,
+      "control_ns": 8342541,
+      "control_thread_cycles": 11395999,
+      "collections": 0
+    },
+    {
+      "public_ns": 3202875,
+      "public_thread_cycles": 9270927,
+      "control_ns": 3867917,
+      "control_thread_cycles": 10723594,
+      "collections": 0
+    },
+    {
+      "public_ns": 3839583,
+      "public_thread_cycles": 8510795,
+      "control_ns": 4157583,
+      "control_thread_cycles": 10813329,
+      "collections": 0
+    },
+    {
+      "public_ns": 2469875,
+      "public_thread_cycles": 7493060,
+      "control_ns": 3502542,
+      "control_thread_cycles": 10740528,
+      "collections": 0
+    },
+    {
+      "public_ns": 3590083,
+      "public_thread_cycles": 8199597,
+      "control_ns": 5286375,
+      "control_thread_cycles": 11330264,
+      "collections": 0
+    },
+    {
+      "public_ns": 2401208,
+      "public_thread_cycles": 7551063,
+      "control_ns": 3339708,
+      "control_thread_cycles": 10580261,
+      "collections": 0
+    },
+    {
+      "public_ns": 5313625,
+      "public_thread_cycles": 8415860,
+      "control_ns": 3428083,
+      "control_thread_cycles": 10874126,
+      "collections": 0
+    },
+    {
+      "public_ns": 2472125,
+      "public_thread_cycles": 7866794,
+      "control_ns": 5391250,
+      "control_thread_cycles": 11223461,
+      "collections": 0
+    },
+    {
+      "public_ns": 4540792,
+      "public_thread_cycles": 8837325,
+      "control_ns": 6298542,
+      "control_thread_cycles": 12075595,
+      "collections": 0
+    },
+    {
+      "public_ns": 3440208,
+      "public_thread_cycles": 9401721,
+      "control_ns": 3474375,
+      "control_thread_cycles": 10811859,
+      "collections": 0
+    },
+    {
+      "public_ns": 4531167,
+      "public_thread_cycles": 10150929,
+      "control_ns": 8119166,
+      "control_thread_cycles": 11376795,
+      "collections": 0
+    },
+    {
+      "public_ns": 5073458,
+      "public_thread_cycles": 9025724,
+      "control_ns": 4687708,
+      "control_thread_cycles": 11816123,
+      "collections": 0
+    },
+    {
+      "public_ns": 2578375,
+      "public_thread_cycles": 8180660,
+      "control_ns": 7250125,
+      "control_thread_cycles": 11486662,
+      "collections": 0
+    },
+    {
+      "public_ns": 4779958,
+      "public_thread_cycles": 9393197,
+      "control_ns": 10020959,
+      "control_thread_cycles": 12941860,
+      "collections": 1
+    },
+    {
+      "public_ns": 5584208,
+      "public_thread_cycles": 9392928,
+      "control_ns": 5675375,
+      "control_thread_cycles": 11099994,
+      "collections": 0
+    },
+    {
+      "public_ns": 2923416,
+      "public_thread_cycles": 8705996,
+      "control_ns": 6258833,
+      "control_thread_cycles": 11079458,
+      "collections": 0
+    },
+    {
+      "public_ns": 2351083,
+      "public_thread_cycles": 7481060,
+      "control_ns": 5499417,
+      "control_thread_cycles": 12003460,
+      "collections": 0
+    },
+    {
+      "public_ns": 3126750,
+      "public_thread_cycles": 7713729,
+      "control_ns": 5668000,
+      "control_thread_cycles": 11510125,
+      "collections": 0
+    },
+    {
+      "public_ns": 2934791,
+      "public_thread_cycles": 9057195,
+      "control_ns": 13109667,
+      "control_thread_cycles": 11108125,
+      "collections": 0
+    },
+    {
+      "public_ns": 6402167,
+      "public_thread_cycles": 10367999,
+      "control_ns": 10919708,
+      "control_thread_cycles": 11603994,
+      "collections": 0
+    },
+    {
+      "public_ns": 4174000,
+      "public_thread_cycles": 9020131,
+      "control_ns": 7436000,
+      "control_thread_cycles": 12893588,
+      "collections": 0
+    },
+    {
+      "public_ns": 19549167,
+      "public_thread_cycles": 9974928,
+      "control_ns": 6156834,
+      "control_thread_cycles": 11236395,
+      "collections": 0
+    },
+    {
+      "public_ns": 21743959,
+      "public_thread_cycles": 9377328,
+      "control_ns": 4766250,
+      "control_thread_cycles": 11083060,
+      "collections": 0
+    },
+    {
+      "public_ns": 2854333,
+      "public_thread_cycles": 9058794,
+      "control_ns": 6703083,
+      "control_thread_cycles": 10961726,
+      "collections": 0
+    },
+    {
+      "public_ns": 2489958,
+      "public_thread_cycles": 7922131,
+      "control_ns": 3406042,
+      "control_thread_cycles": 10813195,
+      "collections": 0
+    },
+    {
+      "public_ns": 2325834,
+      "public_thread_cycles": 7253329,
+      "control_ns": 3448042,
+      "control_thread_cycles": 10886660,
+      "collections": 0
+    },
+    {
+      "public_ns": 3115166,
+      "public_thread_cycles": 7360794,
+      "control_ns": 4979500,
+      "control_thread_cycles": 11386261,
+      "collections": 0
+    },
+    {
+      "public_ns": 8818333,
+      "public_thread_cycles": 7468665,
+      "control_ns": 5467125,
+      "control_thread_cycles": 10903460,
+      "collections": 0
+    },
+    {
+      "public_ns": 2373000,
+      "public_thread_cycles": 7197328,
+      "control_ns": 3379000,
+      "control_thread_cycles": 10620126,
+      "collections": 0
+    },
+    {
+      "public_ns": 2187542,
+      "public_thread_cycles": 6940930,
+      "control_ns": 4002875,
+      "control_thread_cycles": 11497992,
+      "collections": 0
+    },
+    {
+      "public_ns": 2345333,
+      "public_thread_cycles": 7460395,
+      "control_ns": 3362458,
+      "control_thread_cycles": 10665727,
+      "collections": 0
+    },
+    {
+      "public_ns": 20078292,
+      "public_thread_cycles": 8484929,
+      "control_ns": 6222834,
+      "control_thread_cycles": 10726527,
+      "collections": 0
+    },
+    {
+      "public_ns": 2999959,
+      "public_thread_cycles": 8967591,
+      "control_ns": 8055167,
+      "control_thread_cycles": 11143594,
+      "collections": 0
+    },
+    {
+      "public_ns": 2799250,
+      "public_thread_cycles": 8263330,
+      "control_ns": 21996459,
+      "control_thread_cycles": 12055857,
+      "collections": 0
+    },
+    {
+      "public_ns": 3439583,
+      "public_thread_cycles": 10543191,
+      "control_ns": 3590917,
+      "control_thread_cycles": 11298793,
+      "collections": 0
+    },
+    {
+      "public_ns": 4718208,
+      "public_thread_cycles": 9101994,
+      "control_ns": 4872500,
+      "control_thread_cycles": 11181591,
+      "collections": 0
+    },
+    {
+      "public_ns": 2934041,
+      "public_thread_cycles": 8247862,
+      "control_ns": 14969917,
+      "control_thread_cycles": 11849861,
+      "collections": 0
+    },
+    {
+      "public_ns": 5414667,
+      "public_thread_cycles": 9558928,
+      "control_ns": 3490042,
+      "control_thread_cycles": 10949994,
+      "collections": 0
+    },
+    {
+      "public_ns": 2635083,
+      "public_thread_cycles": 8220528,
+      "control_ns": 3575625,
+      "control_thread_cycles": 11199192,
+      "collections": 1
+    },
+    {
+      "public_ns": 4661292,
+      "public_thread_cycles": 8319995,
+      "control_ns": 3267500,
+      "control_thread_cycles": 10390927,
+      "collections": 0
+    },
+    {
+      "public_ns": 2777916,
+      "public_thread_cycles": 7277995,
+      "control_ns": 16967750,
+      "control_thread_cycles": 11091727,
+      "collections": 0
+    },
+    {
+      "public_ns": 2461083,
+      "public_thread_cycles": 7811196,
+      "control_ns": 4234292,
+      "control_thread_cycles": 11706659,
+      "collections": 0
+    },
+    {
+      "public_ns": 2616917,
+      "public_thread_cycles": 8301328,
+      "control_ns": 3390375,
+      "control_thread_cycles": 10776795,
+      "collections": 0
+    },
+    {
+      "public_ns": 6572042,
+      "public_thread_cycles": 8540927,
+      "control_ns": 4922125,
+      "control_thread_cycles": 10989458,
+      "collections": 0
+    },
+    {
+      "public_ns": 3031166,
+      "public_thread_cycles": 8046127,
+      "control_ns": 8955250,
+      "control_thread_cycles": 11058795,
+      "collections": 0
+    },
+    {
+      "public_ns": 20564708,
+      "public_thread_cycles": 9416792,
+      "control_ns": 6235333,
+      "control_thread_cycles": 10992258,
+      "collections": 0
+    },
+    {
+      "public_ns": 2799125,
+      "public_thread_cycles": 8510261,
+      "control_ns": 4287417,
+      "control_thread_cycles": 10927592,
+      "collections": 0
+    },
+    {
+      "public_ns": 19532833,
+      "public_thread_cycles": 8372791,
+      "control_ns": 4432333,
+      "control_thread_cycles": 10992129,
+      "collections": 0
+    },
+    {
+      "public_ns": 2790750,
+      "public_thread_cycles": 8344128,
+      "control_ns": 4024459,
+      "control_thread_cycles": 10794658,
+      "collections": 0
+    },
+    {
+      "public_ns": 2426250,
+      "public_thread_cycles": 7554264,
+      "control_ns": 7244583,
+      "control_thread_cycles": 11103329,
+      "collections": 0
+    },
+    {
+      "public_ns": 2793000,
+      "public_thread_cycles": 7762398,
+      "control_ns": 9730958,
+      "control_thread_cycles": 10580793,
+      "collections": 0
+    },
+    {
+      "public_ns": 3317625,
+      "public_thread_cycles": 8977594,
+      "control_ns": 6182917,
+      "control_thread_cycles": 11034258,
+      "collections": 0
+    },
+    {
+      "public_ns": 4876292,
+      "public_thread_cycles": 8299065,
+      "control_ns": 9003666,
+      "control_thread_cycles": 11073593,
+      "collections": 0
+    },
+    {
+      "public_ns": 3299916,
+      "public_thread_cycles": 7662925,
+      "control_ns": 39216917,
+      "control_thread_cycles": 11681861,
+      "collections": 0
+    },
+    {
+      "public_ns": 3028208,
+      "public_thread_cycles": 8579062,
+      "control_ns": 3332708,
+      "control_thread_cycles": 10605327,
+      "collections": 0
+    },
+    {
+      "public_ns": 2894500,
+      "public_thread_cycles": 8247596,
+      "control_ns": 4002125,
+      "control_thread_cycles": 10879327,
+      "collections": 0
+    },
+    {
+      "public_ns": 4860250,
+      "public_thread_cycles": 7409594,
+      "control_ns": 4349416,
+      "control_thread_cycles": 10763726,
+      "collections": 0
+    },
+    {
+      "public_ns": 3439792,
+      "public_thread_cycles": 7653996,
+      "control_ns": 3423500,
+      "control_thread_cycles": 10821194,
+      "collections": 0
+    },
+    {
+      "public_ns": 30437416,
+      "public_thread_cycles": 8242263,
+      "control_ns": 4607166,
+      "control_thread_cycles": 10287861,
+      "collections": 0
+    },
+    {
+      "public_ns": 20993458,
+      "public_thread_cycles": 9021594,
+      "control_ns": 3589333,
+      "control_thread_cycles": 10988393,
+      "collections": 0
+    },
+    {
+      "public_ns": 2413541,
+      "public_thread_cycles": 7657328,
+      "control_ns": 11530667,
+      "control_thread_cycles": 10896392,
+      "collections": 0
+    },
+    {
+      "public_ns": 3153459,
+      "public_thread_cycles": 8430529,
+      "control_ns": 4106917,
+      "control_thread_cycles": 10711193,
+      "collections": 0
+    },
+    {
+      "public_ns": 3282209,
+      "public_thread_cycles": 8991462,
+      "control_ns": 35437500,
+      "control_thread_cycles": 11331732,
+      "collections": 0
+    },
+    {
+      "public_ns": 17551000,
+      "public_thread_cycles": 10021191,
+      "control_ns": 32421333,
+      "control_thread_cycles": 15160128,
+      "collections": 1
+    },
+    {
+      "public_ns": 3585791,
+      "public_thread_cycles": 9189326,
+      "control_ns": 15491375,
+      "control_thread_cycles": 10918526,
+      "collections": 0
+    },
+    {
+      "public_ns": 34989459,
+      "public_thread_cycles": 12700922,
+      "control_ns": 13603541,
+      "control_thread_cycles": 11364928,
+      "collections": 0
+    },
+    {
+      "public_ns": 3436708,
+      "public_thread_cycles": 8722929,
+      "control_ns": 3544250,
+      "control_thread_cycles": 10708928,
+      "collections": 0
+    },
+    {
+      "public_ns": 24007958,
+      "public_thread_cycles": 9611997,
+      "control_ns": 3478125,
+      "control_thread_cycles": 10701595,
+      "collections": 0
+    },
+    {
+      "public_ns": 3977750,
+      "public_thread_cycles": 7886928,
+      "control_ns": 47440541,
+      "control_thread_cycles": 11191194,
+      "collections": 0
+    },
+    {
+      "public_ns": 4561208,
+      "public_thread_cycles": 8956396,
+      "control_ns": 4670041,
+      "control_thread_cycles": 10892927,
+      "collections": 0
+    },
+    {
+      "public_ns": 2719666,
+      "public_thread_cycles": 8298396,
+      "control_ns": 3422292,
+      "control_thread_cycles": 10639859,
+      "collections": 0
+    },
+    {
+      "public_ns": 9886792,
+      "public_thread_cycles": 9124397,
+      "control_ns": 6562000,
+      "control_thread_cycles": 12324394,
+      "collections": 0
+    },
+    {
+      "public_ns": 21010667,
+      "public_thread_cycles": 10130130,
+      "control_ns": 7963041,
+      "control_thread_cycles": 11913329,
+      "collections": 0
+    }
+  ]
+}

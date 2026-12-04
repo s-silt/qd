@@ -1,0 +1,27 @@
+{
+  "weights_frozen_utc": "2026-12-04T15:25:58.785477+00:00",
+  "model_sha256": "5a36763565a6838a453dd2429dea8a69e03a9256929fddb0189be2a2552ea40c",
+  "model_bytes": 4687,
+  "training_record_sha256": "4db2242c6f50c2d0de74268077ac54473d4cd3958f63a1b2f056b0640790e770",
+  "training_device": "Colab CPU",
+  "cloud_protocol_sha256": "bb124f6c8e580fdd2bb5f94f44b62d593b005ba795ba66e433d00d4b922c7bc4",
+  "development_gates": {
+    "validation_int8": {
+      "validation": true,
+      "hard_validation": true
+    },
+    "validation_int8_projection_unique": {
+      "validation": true,
+      "hard_validation": true
+    }
+  },
+  "training_source_sha256": {
+    "rd_colab/c2_har_sniffer/compact_train.py": "6675191839acbfc763dc715c52dfea388b441d676c0a53d8dc30965dad78183d",
+    "rd_colab/c2_har_sniffer/robust_train.py": "5886db02e8df129a4e1db6f80efa793708995b719a7ded83a39df11bb1c3fb5f",
+    "rd_colab/c2_har_sniffer/noise_augment.py": "c9b236f39d9bf9e4037f10905226e4118a278f84c4023029ce88f6ffaef047c0",
+    "rd_colab/c2_har_sniffer/synthetic.py": "cd0876414e9ec1a9349efcd9d50fb4e98fbdfb2cb7698f37f27ca890d0d2f259",
+    "rd_colab/c2_har_sniffer/train.py": "399176e988f5da7a4fdb3f58cdf62d5bcf91d7a7d2ac2eedbaac1b9b10498cdc",
+    "libs/ml_artifacts/features.py": "e89ffb8e686617afbe460d644137ece7156fb11c6dd5c958a29dc85f23cdb440",
+    "libs/ml_artifacts/compact_layout.py": "06e580802f9bb9adade3d9ea21ac88229bf4ed7b87a6f4df130e35bfc4592ea7"
+  }
+}

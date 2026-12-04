@@ -1,0 +1,113 @@
+--- a/libs/ml_artifacts/inference.py
++++ b/libs/ml_artifacts/inference.py
+@@ -8,6 +8,7 @@
+ from pathlib import Path
+ 
+ from .features import FEATURE_COUNT, LABELS, encode_summary
++from .compact_layout import COLUMNS
+ 
+ MODEL_PATH = Path(__file__).with_name("har_sniffer_v1_int8.onnx")
+ MAX_ROWS = 512
+@@ -72,9 +73,16 @@
+     options.inter_op_num_threads = 1
+     options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+     session = ort.InferenceSession(weights, sess_options=options, providers=["CPUExecutionProvider"])
+-    input_name = _matrix_name(session.get_inputs(), FEATURE_COUNT)
++    inputs = session.get_inputs()
++    try:
++        input_name = _matrix_name(inputs, FEATURE_COUNT)
++        width = FEATURE_COUNT
++    except ValueError:
++        input_name = _matrix_name(inputs, len(COLUMNS))
++        width = len(COLUMNS)
+     output_name = _matrix_name(session.get_outputs(), len(LABELS))
+-    return session, input_name, output_name, np
++    model = session, input_name, output_name, np
++    return model if width == FEATURE_COUNT else (*model, width)
+ 
+ 
+ def _model_for(key):
+@@ -90,7 +98,7 @@
+ 
+ 
+ def _count_scores(model, vectors):
+-    session, input_name, output_name, np = model
++    session, input_name, output_name, np = model[:4]
+     (logits,) = session.run([output_name], {input_name: np.asarray(vectors, dtype=np.float32)})
+     if (not isinstance(logits, np.ndarray) or logits.dtype != np.float32 or
+             logits.shape != (len(vectors), len(LABELS)) or not np.isfinite(logits).all()):
+@@ -124,15 +132,18 @@
+             return None
+         if not batch:
+             return dict.fromkeys(LABELS, 0)
+-        if len(batch) < 16:
++        if model is None:
++            model = _model_for(key)
++        if model is None:
++            return None
++        if isinstance(model, tuple) and len(model) == 5 and model[4] == len(COLUMNS):
++            from .compact import encode_compact
++            vectors = encode_compact(batch)
++        elif len(batch) < 16:
+             vectors = [encode_summary(row) for row in batch]
+         else:
+             from .batch import encode_batch
+             vectors = encode_batch(batch)
+-        if model is None:
+-            model = _model_for(key)
+-        if model is None:
+-            return None
+         return _count_scores(model, vectors)
+     except Exception:
+         return None
+--- a/rd_colab/c2_har_sniffer/local_eval.py
++++ b/rd_colab/c2_har_sniffer/local_eval.py
+@@ -125,7 +125,11 @@
+         raise ValueError("Expected only CPUExecutionProvider and four output classes")
+     inp, = session.get_inputs()
+     out, = session.get_outputs()
+-    for node, width in ((inp, FEATURE_COUNT), (out, len(LABELS))):
++    from libs.ml_artifacts.compact_layout import COLUMNS
++    width = inp.shape[1]
++    if width not in (FEATURE_COUNT, len(COLUMNS)):
++        raise ValueError("Unsupported protocol feature schema")
++    for node, width in ((inp, width), (out, len(LABELS))):
+         if (node.type != "tensor(float)" or len(node.shape) != 2 or
+                 isinstance(node.shape[0], int) or node.shape[1] != width):
+             raise ValueError("Model must expose a dynamic batch of float features and four float logits")
+@@ -139,6 +143,8 @@
+             batch = [rows[(offset + i) % len(rows)] for i in range(size)]
+             start = time.perf_counter_ns()
+             features = np.asarray([encode_summary(row) for row in batch], dtype=np.float32)
++            if inp.shape[1] == len(COLUMNS):
++                features = np.ascontiguousarray(features[:, COLUMNS])
+             feed = {inp.name: features}
+             infer_start = time.perf_counter_ns()
+             logits, = session.run([out.name], feed)
+@@ -170,7 +176,7 @@
+                     "inter_op_threads": session.get_session_options().inter_op_num_threads, "execution": "sequential"},
+         "summary_rows": len(rows), "warmup_batches_per_size": 10, "measured_batches_per_size": runs,
+         "summary_sha256": hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+-        "feature_count": FEATURE_COUNT, "percentile_method": "nearest rank", "latency_by_batch": report,
++        "feature_count": inp.shape[1], "percentile_method": "nearest rank", "latency_by_batch": report,
+         "scope": "Warm single-core CPU. The public class_counts timer includes file metadata lookup, feature encoding, "
+                  "float32 conversion, runtime, output validation and result aggregation. JSON I/O and initial model load are separate.",
+         "real_world_false_negative_rate": None,
+--- a/rd_colab/c2_har_sniffer/latency_gate.py
++++ b/rd_colab/c2_har_sniffer/latency_gate.py
+@@ -54,13 +54,13 @@
+               and host["python"].startswith("3.12."))
+     root = HERE.parents[1]
+     paths = [HERE / "local_eval.py", HERE / "latency_gate.py",
+-             *(root / "libs/ml_artifacts" / name for name in ("inference.py", "features.py", "batch.py"))]
++             *(root / "libs/ml_artifacts" / name for name in ("inference.py", "features.py", "batch.py", "compact.py", "compact_layout.py"))]
+     return {"started_utc": started, "finished_utc": datetime.now(timezone.utc).isoformat(),
+             "source_sha256": {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths},
+             "model": run["model"], "environment": host, "affinity": run["affinity"],
+             "runtime": run["runtime"], "registered_host": target,
+             "input_sha256": run["summary_sha256"], "inputs": run["summary_rows"],
+-            "warmup_per_size_per_process": 10, "repetitions": rounds,
++            "feature_count": run["feature_count"], "warmup_per_size_per_process": 10, "repetitions": rounds,
+             "pooled_public_500_ms": quantiles(samples), "pooled_public_500_p99_ns": p99_ns,
+             "percentile_method": "nearest rank on 450 warm public wall times",
+             "within_15ms": p99_ns < 15_000_000,

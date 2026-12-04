@@ -1,0 +1,85 @@
+{
+  "affinity": {
+    "allowed_before": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "pinned_to": [
+      0
+    ]
+  },
+  "environment": {
+    "python": "3.12.10",
+    "python_platform": "win-amd64",
+    "native_machine": "ARM64",
+    "os": "Windows-11-10.0.26200-SP0",
+    "logical_cpus": 4
+  },
+  "input": "synthetic timing summaries, seed 20261204",
+  "model": {
+    "bytes": 20530,
+    "sha256": "e9e9ec9bc683d06bf78d9042e625066fba8a46a228b679401861224519076f7b"
+  },
+  "runtime": {
+    "ort": "1.32.0",
+    "numpy": "2.4.4",
+    "providers": [
+      "CPUExecutionProvider"
+    ],
+    "intra_op_threads": 1,
+    "inter_op_threads": 1,
+    "execution": "sequential"
+  },
+  "summary_rows": 1024,
+  "warmup_batches_per_size": 10,
+  "measured_batches_per_size": 150,
+  "summary_sha256": "825259d76067e40a4430f4bd6b7062c5eb49438ec61959295310093a9016f3ab",
+  "feature_count": 51,
+  "percentile_method": "nearest rank",
+  "latency_by_batch": {
+    "1": {
+      "feature_and_inference_ms": {
+        "p50": 0.071917,
+        "p99": 3.266792
+      },
+      "inference_only_ms": {
+        "p50": 0.050334,
+        "p99": 3.24175
+      },
+      "public_class_counts_ms": {
+        "p50": 0.174625,
+        "p99": 6.157125
+      },
+      "prediction_counts": {
+        "NOISE_TRACKING": 40,
+        "AUTH_LOGIN": 40,
+        "TOKEN_REFRESH": 36,
+        "CHECKIN_ACTION": 34
+      }
+    },
+    "500": {
+      "feature_and_inference_ms": {
+        "p50": 9.372,
+        "p99": 51.614292
+      },
+      "inference_only_ms": {
+        "p50": 1.289584,
+        "p99": 10.489167
+      },
+      "public_class_counts_ms": {
+        "p50": 9.759083,
+        "p99": 41.901458
+      },
+      "prediction_counts": {
+        "NOISE_TRACKING": 18332,
+        "AUTH_LOGIN": 18971,
+        "TOKEN_REFRESH": 18810,
+        "CHECKIN_ACTION": 18887
+      }
+    }
+  },
+  "scope": "Warm single-core CPU. The public class_counts timer includes file metadata lookup, feature encoding, float32 conversion, runtime, output validation and result aggregation. JSON I/O and initial model load are separate.",
+  "real_world_false_negative_rate": null
+}
