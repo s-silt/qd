@@ -32,6 +32,24 @@ BLOCK_PRIVATE_IP = os.getenv("PLAYWRIGHT_BLOCK_PRIVATE_IP", "").lower() in (
 # 解析, 攻击者借此绕过 SSRF 守卫直达 127.0.0.1 / 169.254.169.254。
 _NUMERIC_IPV4_RE = re.compile(r"^[0-9a-fA-FxX.]+$")
 _NAT64_NET = ipaddress.ip_network("64:ff9b::/96")
+_SHARED_IPV4 = ipaddress.IPv4Network("100.64.0.0/10")
+_IETF_ASSIGNMENTS = ipaddress.IPv4Network("192.0.0.0/24")
+_GLOBAL_ANYCAST = (ipaddress.IPv4Address("192.0.0.9"), ipaddress.IPv4Address("192.0.0.10"))
+
+
+def _native_ip(ip: ipaddress._BaseAddress) -> ipaddress._BaseAddress:
+    # Python 3.12.3 marks even public mapped addresses as reserved on the IPv6 wrapper.
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip
+
+
+def is_private_address(ip: ipaddress._BaseAddress) -> bool:
+    ip = _native_ip(ip)
+    # Older ipaddress releases marked only part of this IETF assignment block private.
+    if ip in _IETF_ASSIGNMENTS:
+        return ip not in _GLOBAL_ANYCAST
+    return ip.is_private
 
 
 def _extract_embedded_ipv4(ip: ipaddress.IPv6Address) -> List[ipaddress.IPv4Address]:
@@ -48,8 +66,7 @@ def _extract_embedded_ipv4(ip: ipaddress.IPv6Address) -> List[ipaddress.IPv4Addr
 
 
 def _ip_is_blocked(ip: ipaddress._BaseAddress, public_only: bool = False) -> bool:
-    # IPv6 内可能内嵌 IPv4 (::ffff:127.0.0.1 映射 / 2002::/16 6to4 / 64:ff9b::/96 NAT64 / Teredo),
-    # 先按内嵌的 IPv4 判一次, 防止经映射地址绕过环回 / 元数据拦截。
+    ip = _native_ip(ip)
     if isinstance(ip, ipaddress.IPv6Address):
         if public_only and (ip.teredo or ip in _NAT64_NET):
             return True
@@ -66,11 +83,10 @@ def _ip_is_blocked(ip: ipaddress._BaseAddress, public_only: bool = False) -> boo
         return True
     # 私网 (RFC1918 / IPv6 唯一本地 fc00::/7) 默认放行 (内网部署),
     # 仅在显式收紧时拦截。
-    if public_only and not ip.is_global:
+    # Shared IPv4 space is neither private nor globally reachable.
+    if public_only and ip in _SHARED_IPV4:
         return True
-    if BLOCK_PRIVATE_IP and ip.is_private:
-        return True
-    return False
+    return (public_only or BLOCK_PRIVATE_IP) and is_private_address(ip)
 
 
 def _parse_ip_literal(host: str) -> Optional[ipaddress._BaseAddress]:

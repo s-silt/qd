@@ -5,18 +5,52 @@ from __future__ import annotations
 import importlib.util
 import ipaddress
 import pathlib
+import socket
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
 import z3
 
+from libs import security
 from libs.apk_workbench import check_sandbox_egress
+from libs.utils import is_lan
 
 _ADDON_PATH = pathlib.Path(__file__).resolve().parents[2] / "services" / "apk-sandbox" / "mitm_addon.py"
 _SPEC = importlib.util.spec_from_file_location("mitm_addon", _ADDON_PATH)
 assert _SPEC and _SPEC.loader
 _MITM_MOD = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_MITM_MOD)
+
+
+def test_mapped_ipv4_uses_ipv4_policy_for_literals_and_dns(monkeypatch):
+    # Reproduce the pre-fix stdlib flag even on newer Python patch releases.
+    monkeypatch.setattr(ipaddress.IPv6Address, "is_reserved", property(lambda ip: True))
+    monkeypatch.setattr(security, "BLOCK_PRIVATE_IP", False)
+    for address, default_blocked, public_only_blocked, private in (
+        ("8.8.8.8", False, False, False),
+        ("10.1.2.3", False, True, True),
+        ("127.0.0.1", True, True, True),
+        ("169.254.169.254", True, True, True),
+        ("100.64.0.1", False, True, False),
+        ("192.0.0.8", False, True, True),
+        ("192.0.0.9", False, False, False),
+        ("192.0.0.10", False, False, False),
+        ("192.0.0.11", False, True, True),
+    ):
+        mapped = f"::ffff:{address}"
+        assert is_lan(address) == is_lan(mapped) == private
+        aaaa = [(socket.AF_INET6, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (mapped, 0, 0, 0))]
+        monkeypatch.setattr(socket, "getaddrinfo", lambda *args, reply=aaaa, **kwargs: reply)
+        for host in (mapped, "mapped.test"):
+            url = f"http://[{host}]/" if host == mapped else f"http://{host}/"
+            assert bool(security.resolve_blocked_reason(host)) == default_blocked
+            assert bool(security.resolve_blocked_reason(host, public_only=True)) == public_only_blocked
+            assert bool(security.resolve_url_blocked_reason(url)) == default_blocked
+            assert bool(check_sandbox_egress(url)) == public_only_blocked
+            assert bool(_MITM_MOD.block_reason_for_host(host)) == public_only_blocked
+            with monkeypatch.context() as config:
+                config.setattr(security, "BLOCK_PRIVATE_IP", True)
+                assert bool(security.resolve_blocked_reason(host)) == (default_blocked or private)
 
 
 def _z3_ipv4_restricted(v4: z3.BitVecRef) -> z3.BoolRef:

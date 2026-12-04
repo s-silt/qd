@@ -1,0 +1,14 @@
+{
+  "environment": "Local Windows win-amd64 Python 3.12 on ARM64, optional ONNX Runtime installed",
+  "suite": {
+    "tests": 515,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "pytest_summary": "515 passed, 9 warnings in 503.49s (0:08:23)",
+  "junit_sha256": "9adcfdb1b4f8fbd3e604c30288829ae03b199d66a622ec2c29c9b6f89339db93",
+  "without_onnxruntime_local": "Stopped in progress at user request to release the local computer.",
+  "supplemental_local_latency": "Cancelled at user request before starting; no samples.",
+  "local_benchmark_processes_after_stop": 0
+}

@@ -1,0 +1,382 @@
+{
+  "measurement_host": "Google Colab, independent post-fit evaluation job",
+  "seed_revealed_after_freeze": "524884205977448382815955927915956321",
+  "seed_commitment_sha256": "b46337d1feefb3ad90707c0cac12e58d13d7be7ee7d3ac9c7750f46ba297974c",
+  "cloud_protocol_sha256": "bb124f6c8e580fdd2bb5f94f44b62d593b005ba795ba66e433d00d4b922c7bc4",
+  "model_freeze_sha256": "31357ddd1d4b0b8f7f38859fc9fe78c3332d023cd1f71bb3b614c3194593fbb7",
+  "rows": 24576,
+  "sites": 192,
+  "opaque_rows": 15148,
+  "projected_unique_rows": 23966,
+  "projected_unique_opaque_rows": 14801,
+  "projected_development_collisions": 536,
+  "projected_within_holdout_repeat_after_excluding_development": 74,
+  "original_development_features_excluded": 190464,
+  "projected_development_features_excluded": 184635,
+  "development_groups_excluded": 840,
+  "cohort": {
+    "rows": 24576,
+    "groups": 192,
+    "rng_seed": "34399336207144034664609303647828029415714",
+    "group_ids_sha256": "42caf15758eb27521f9a9434c2a43b9dd37089bd80b21d02a58d119f7d30846e",
+    "feature_fingerprints_sha256": "7673aa05c9dab788248db156a6bdcb7295cc5377ccf255ce9dde446daff10ce9",
+    "duplicate_candidates_resampled": 5,
+    "class_support": {
+      "NOISE_TRACKING": 6144,
+      "AUTH_LOGIN": 6144,
+      "TOKEN_REFRESH": 6144,
+      "CHECKIN_ACTION": 6144
+    },
+    "opaque_fraction_by_label": {
+      "NOISE_TRACKING": 0.5986328125,
+      "AUTH_LOGIN": 0.6285807291666666,
+      "TOKEN_REFRESH": 0.6246744791666666,
+      "CHECKIN_ACTION": 0.6136067708333334
+    },
+    "positive_opaque_fraction": 0.619140625,
+    "non_noise_opaque_fraction": 0.6222873263888888,
+    "generator": "independent_packed_gateway"
+  },
+  "opaque_mask_sha256": "ced433239ea1a99f19730a7039d0df2796e8d158211d2a16fa012435df6d7c4f",
+  "projected_unique_mask_sha256": "43029f56b467f69bd988978580e90319bd3542478df5e02cc8c2170083c9bc19",
+  "models": {
+    "supervised": {
+      "model_sha256": "ade4d93ec336659c8400980fb5eb3edff337213d611b926ca5064c4fbea02b40",
+      "bytes": 14807,
+      "opaque": {
+        "labels": [
+          "NOISE_TRACKING",
+          "AUTH_LOGIN",
+          "TOKEN_REFRESH",
+          "CHECKIN_ACTION"
+        ],
+        "confusion_matrix": [
+          [
+            2527,
+            220,
+            843,
+            88
+          ],
+          [
+            3,
+            3727,
+            82,
+            50
+          ],
+          [
+            1,
+            87,
+            3626,
+            124
+          ],
+          [
+            3,
+            60,
+            85,
+            3622
+          ]
+        ],
+        "f1_by_label": {
+          "NOISE_TRACKING": 0.813586606567933,
+          "AUTH_LOGIN": 0.936902966314731,
+          "TOKEN_REFRESH": 0.8557941940051923,
+          "CHECKIN_ACTION": 0.9464332375228639
+        },
+        "recall_by_label": {
+          "NOISE_TRACKING": 0.6870581837955411,
+          "AUTH_LOGIN": 0.96504401864319,
+          "TOKEN_REFRESH": 0.9447628973423658,
+          "CHECKIN_ACTION": 0.9607427055702917
+        },
+        "positive_macro_f1": 0.9011137157640281,
+        "noise_as_refresh": 843,
+        "noise_support": 3678,
+        "noise_as_refresh_rate": 0.22920065252854813,
+        "site_bootstrap_95pct": [
+          0.8965614524007929,
+          0.9057054656910317
+        ]
+      },
+      "unique_opaque": {
+        "labels": [
+          "NOISE_TRACKING",
+          "AUTH_LOGIN",
+          "TOKEN_REFRESH",
+          "CHECKIN_ACTION"
+        ],
+        "confusion_matrix": [
+          [
+            2350,
+            219,
+            839,
+            37
+          ],
+          [
+            3,
+            3723,
+            77,
+            45
+          ],
+          [
+            1,
+            87,
+            3617,
+            107
+          ],
+          [
+            1,
+            60,
+            83,
+            3552
+          ]
+        ],
+        "f1_by_label": {
+          "NOISE_TRACKING": 0.8103448275862069,
+          "AUTH_LOGIN": 0.9381378354542018,
+          "TOKEN_REFRESH": 0.8583293782629331,
+          "CHECKIN_ACTION": 0.9552238805970149
+        },
+        "recall_by_label": {
+          "NOISE_TRACKING": 0.6821480406386067,
+          "AUTH_LOGIN": 0.9675155925155925,
+          "TOKEN_REFRESH": 0.9488457502623295,
+          "CHECKIN_ACTION": 0.961038961038961
+        },
+        "positive_macro_f1": 0.906776629429974,
+        "noise_as_refresh": 839,
+        "noise_support": 3445,
+        "noise_as_refresh_rate": 0.24354136429608128,
+        "site_bootstrap_95pct": [
+          0.902432530448247,
+          0.9111781991754687
+        ]
+      }
+    },
+    "robust": {
+      "model_sha256": "45713877ab0f65f759a6e12c9f68e3a213417235ab17ec8bc2c613ebf3549c9c",
+      "bytes": 10119,
+      "opaque": {
+        "labels": [
+          "NOISE_TRACKING",
+          "AUTH_LOGIN",
+          "TOKEN_REFRESH",
+          "CHECKIN_ACTION"
+        ],
+        "confusion_matrix": [
+          [
+            3532,
+            52,
+            57,
+            37
+          ],
+          [
+            55,
+            3701,
+            71,
+            35
+          ],
+          [
+            117,
+            49,
+            3588,
+            84
+          ],
+          [
+            95,
+            42,
+            92,
+            3541
+          ]
+        ],
+        "f1_by_label": {
+          "NOISE_TRACKING": 0.9447639427577905,
+          "AUTH_LOGIN": 0.960550220607319,
+          "TOKEN_REFRESH": 0.9385299503008109,
+          "CHECKIN_ACTION": 0.9484398017945628
+        },
+        "recall_by_label": {
+          "NOISE_TRACKING": 0.9603045133224578,
+          "AUTH_LOGIN": 0.9583117555670637,
+          "TOKEN_REFRESH": 0.9348619072433559,
+          "CHECKIN_ACTION": 0.9392572944297082
+        },
+        "positive_macro_f1": 0.9434848760476868,
+        "noise_as_refresh": 57,
+        "noise_support": 3678,
+        "noise_as_refresh_rate": 0.015497553017944535,
+        "site_bootstrap_95pct": [
+          0.9393868807343019,
+          0.947367175999244
+        ]
+      },
+      "unique_opaque": {
+        "labels": [
+          "NOISE_TRACKING",
+          "AUTH_LOGIN",
+          "TOKEN_REFRESH",
+          "CHECKIN_ACTION"
+        ],
+        "confusion_matrix": [
+          [
+            3310,
+            52,
+            56,
+            27
+          ],
+          [
+            53,
+            3698,
+            66,
+            31
+          ],
+          [
+            114,
+            49,
+            3581,
+            68
+          ],
+          [
+            93,
+            42,
+            90,
+            3471
+          ]
+        ],
+        "f1_by_label": {
+          "NOISE_TRACKING": 0.9436920883820384,
+          "AUTH_LOGIN": 0.9618936142541292,
+          "TOKEN_REFRESH": 0.9417488494411571,
+          "CHECKIN_ACTION": 0.9518716577540107
+        },
+        "recall_by_label": {
+          "NOISE_TRACKING": 0.9608127721335269,
+          "AUTH_LOGIN": 0.9610187110187111,
+          "TOKEN_REFRESH": 0.939401888772298,
+          "CHECKIN_ACTION": 0.9391233766233766
+        },
+        "positive_macro_f1": 0.946810253597584,
+        "noise_as_refresh": 56,
+        "noise_support": 3445,
+        "noise_as_refresh_rate": 0.01625544267053701,
+        "site_bootstrap_95pct": [
+          0.9427234124993278,
+          0.950638534047259
+        ]
+      }
+    },
+    "compact": {
+      "model_sha256": "5a36763565a6838a453dd2429dea8a69e03a9256929fddb0189be2a2552ea40c",
+      "bytes": 4687,
+      "opaque": {
+        "labels": [
+          "NOISE_TRACKING",
+          "AUTH_LOGIN",
+          "TOKEN_REFRESH",
+          "CHECKIN_ACTION"
+        ],
+        "confusion_matrix": [
+          [
+            3533,
+            58,
+            62,
+            25
+          ],
+          [
+            72,
+            3675,
+            71,
+            44
+          ],
+          [
+            94,
+            51,
+            3613,
+            80
+          ],
+          [
+            101,
+            39,
+            92,
+            3538
+          ]
+        ],
+        "f1_by_label": {
+          "NOISE_TRACKING": 0.944905054827494,
+          "AUTH_LOGIN": 0.9564085881587508,
+          "TOKEN_REFRESH": 0.9413757165190203,
+          "CHECKIN_ACTION": 0.9489070671851951
+        },
+        "recall_by_label": {
+          "NOISE_TRACKING": 0.9605764002175096,
+          "AUTH_LOGIN": 0.9515794924909373,
+          "TOKEN_REFRESH": 0.9413757165190203,
+          "CHECKIN_ACTION": 0.9384615384615385
+        },
+        "positive_macro_f1": 0.9451413918521077,
+        "noise_as_refresh": 62,
+        "noise_support": 3678,
+        "noise_as_refresh_rate": 0.016856987493202826,
+        "site_bootstrap_95pct": [
+          0.9411917734262322,
+          0.9488761306304778
+        ]
+      },
+      "unique_opaque": {
+        "labels": [
+          "NOISE_TRACKING",
+          "AUTH_LOGIN",
+          "TOKEN_REFRESH",
+          "CHECKIN_ACTION"
+        ],
+        "confusion_matrix": [
+          [
+            3303,
+            58,
+            62,
+            22
+          ],
+          [
+            67,
+            3675,
+            71,
+            35
+          ],
+          [
+            89,
+            51,
+            3612,
+            60
+          ],
+          [
+            98,
+            39,
+            92,
+            3467
+          ]
+        ],
+        "f1_by_label": {
+          "NOISE_TRACKING": 0.9434447300771208,
+          "AUTH_LOGIN": 0.9581540868204927,
+          "TOKEN_REFRESH": 0.9444371813308929,
+          "CHECKIN_ACTION": 0.9524725274725274
+        },
+        "recall_by_label": {
+          "NOISE_TRACKING": 0.9587808417997097,
+          "AUTH_LOGIN": 0.95504158004158,
+          "TOKEN_REFRESH": 0.9475341028331584,
+          "CHECKIN_ACTION": 0.9380411255411255
+        },
+        "positive_macro_f1": 0.9484548544017102,
+        "noise_as_refresh": 62,
+        "noise_support": 3445,
+        "noise_as_refresh_rate": 0.017997097242380262,
+        "site_bootstrap_95pct": [
+          0.9445679996872335,
+          0.9521621049910389
+        ]
+      }
+    }
+  },
+  "both_quality_gates_passed": true,
+  "real_world_false_negative_rate": null
+}

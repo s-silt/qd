@@ -1,0 +1,17 @@
+{
+  "frozen_utc": "2026-12-04T15:27:13.998502+00:00",
+  "weights_frozen_utc": "2026-12-04T15:25:58.785477+00:00",
+  "training_record_sha256": "4db2242c6f50c2d0de74268077ac54473d4cd3958f63a1b2f056b0640790e770",
+  "weights_record_sha256": "7c4bdf8d04b132e3407fd4e290df62a3dd5d645502da69a0dc57807b1be0cce5",
+  "cloud_protocol_sha256": "bb124f6c8e580fdd2bb5f94f44b62d593b005ba795ba66e433d00d4b922c7bc4",
+  "cloud_timing_sha256": "c48091350c9811a5fea21689629b8cf6c74aeeb3eb2ef2227229f634193253a1",
+  "model_sha256_by_name": {
+    "supervised": "ade4d93ec336659c8400980fb5eb3edff337213d611b926ca5064c4fbea02b40",
+    "robust": "45713877ab0f65f759a6e12c9f68e3a213417235ab17ec8bc2c613ebf3549c9c",
+    "compact": "5a36763565a6838a453dd2429dea8a69e03a9256929fddb0189be2a2552ea40c"
+  },
+  "development_gate_passed": true,
+  "cloud_cpu_gate_passed": true,
+  "original_local_pilot_seed_opened": false,
+  "true_real_world_miss_rate": null
+}

@@ -13,10 +13,15 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlsplit
 
+
+_IETF_ASSIGNMENTS = ipaddress.IPv4Network("192.0.0.0/24")
+_GLOBAL_ANYCAST = (ipaddress.IPv4Address("192.0.0.9"), ipaddress.IPv4Address("192.0.0.10"))
+
+
 def _ip_is_restricted(ip_obj: ipaddress._BaseAddress) -> bool:
-    if isinstance(ip_obj, ipaddress.IPv6Address):
-        if ip_obj.ipv4_mapped and _ip_is_restricted(ip_obj.ipv4_mapped):
-            return True
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    elif isinstance(ip_obj, ipaddress.IPv6Address):
         if ip_obj.sixtofour and _ip_is_restricted(ip_obj.sixtofour):
             return True
         if ip_obj.teredo:
@@ -28,6 +33,9 @@ def _ip_is_restricted(ip_obj: ipaddress._BaseAddress) -> bool:
             embedded = ipaddress.IPv4Address(int(ip_obj) & 0xFFFFFFFF)
             if _ip_is_restricted(embedded):
                 return True
+    # This standalone gateway uses the same IETF assignment exceptions as libs.security.
+    if ip_obj in _IETF_ASSIGNMENTS:
+        return ip_obj not in _GLOBAL_ANYCAST
     return (
         ip_obj.is_private
         or ip_obj.is_loopback

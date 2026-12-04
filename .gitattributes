@@ -1,1 +1,8 @@
 services/apk-sandbox/*.sh text eol=lf
+
+# Preserve the measured bytes of the offline C2 sources, records and weights.
+libs/ml_artifacts/*.py text eol=lf
+libs/ml_artifacts/**/*.onnx binary
+rd_colab/**/*.py text eol=lf
+rd_colab/**/*.patch text eol=lf whitespace=-blank-at-eol
+rd_colab/c2_har_sniffer/results/*.json -text whitespace=trailing-space,space-before-tab,cr-at-eol

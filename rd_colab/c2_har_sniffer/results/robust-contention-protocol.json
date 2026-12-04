@@ -1,0 +1,10 @@
+{
+  "registered_utc": "2026-12-04T14:43:40.549524+00:00",
+  "purpose": "Supplementary scheduler check after observing competing pytest processes outside this checkout. Keep all earlier scored results.",
+  "known_external_test_start_utc": "2026-12-04T14:40:18.904Z",
+  "environment": "Same original win-amd64 Python 3.12, Windows ARM64, CPU 0, regular priority, same candidate and public benchmark source as tuned measurement.",
+  "condition": "After both requested full suites, start once at the first 15-second interval without a running pytest process. Do not select on CPU utilization or observed latency. Give the interval up to 6 minutes, then report its availability.",
+  "samples": "3 fresh processes, ten warmups and 150 measured complete 500-row public calls per process. Retain all 450. No priority, affinity or service changes to other processes.",
+  "previous_measurement_sha256": "d5ebe776e3eea014f4c92987024b10681231df0e7ef9a3228b7ded0b694bd398",
+  "model_sha256": "45713877ab0f65f759a6e12c9f68e3a213417235ab17ec8bc2c613ebf3549c9c"
+}

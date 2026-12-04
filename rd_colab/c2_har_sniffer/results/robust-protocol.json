@@ -1,0 +1,19 @@
+{
+  "design": "C2 independently sampled opaque OOD and complete single-core latency",
+  "registered_utc": "2026-12-04T14:21:42.242409+00:00",
+  "seed_commitment_sha256": "309216de6ee177f3d5c7e8b2d6dc87609c68b3c9c44832ac3cc54095209522a2",
+  "generator": "synthetic.make_split(ood), previously published independent_packed_gateway; new unseen site groups and records",
+  "generator_sha256": "cd0876414e9ec1a9349efcd9d50fb4e98fbdfb2cb7698f37f27ca890d0d2f259",
+  "encoding_sha256": "e89ffb8e686617afbe460d644137ece7156fb11c6dd5c958a29dc85f23cdb440",
+  "sites": 192,
+  "rows": 24576,
+  "balanced_labels": 4,
+  "quality": "Arithmetic mean of TOKEN_REFRESH and CHECKIN_ACTION F1 on opaque rows only. Gate >=0.92.",
+  "comparison": "Evaluate both historical models and the single frozen new graph on exactly the same rows. Report NOISE -> TOKEN_REFRESH numerator, denominator, rate, and per-class F1.",
+  "model_selection": "Train and select using synthetic development domains only. Do not send blind seed to trainer. Hash the final static INT8 bytes before revealing the blind seed.",
+  "runtime": "Windows ARM64 host, original win-amd64 Python 3.12, logical CPU 0; single-thread ORT CPUExecutionProvider, regular process priority",
+  "timing": "3 fresh processes, each 10 warmups and 150 measured public class_counts calls at batch 500; report individual and pooled nearest-rank wall-clock P99. Includes file probe, input validation, feature encoding, session.run, validation, aggregation and return. No cached predictions or prepared inputs. Gate pooled P99 <15 ms.",
+  "timing_seed": 20261204,
+  "timing_corpus_sha256": "825259d76067e40a4430f4bd6b7062c5eb49438ec61959295310093a9016f3ab",
+  "real_world_false_negative_rate": null
+}

@@ -1,0 +1,22 @@
+{
+  "registered_utc": "2026-12-04T15:11:32.963558+00:00",
+  "purpose": "Explicit user redirection to Colab. This is an independent cloud-only check and cannot establish the original local 15 ms requirement. The previous local pilot seed remains sealed.",
+  "parent_protocol_sha256": "3293c58d4d0691510a7fa5abe0b7ea0a3cf6c2bdb1d7d034dd4c519292690cde",
+  "pre_fit_projected_membership_rule": {
+    "registered_utc": "2026-12-04T15:05:46.604727+00:00",
+    "parent_protocol_sha256": "3293c58d4d0691510a7fa5abe0b7ea0a3cf6c2bdb1d7d034dd4c519292690cde",
+    "development_data_seed": 61289,
+    "optimizer_seed": 76159,
+    "development_data": "Reuse precisely the previous 165888 training rows and separated development sites. Record membership in both original and projected float32 layouts.",
+    "additional_blind_requirement": "If the development and complete CPU gates pass, score all opaque rows plus the subset unique within the 14-dimensional holdout and absent from every projected development partition. Use first occurrence in original row order independent of predictions, labels and opaque state. Both opaque two-class scores must reach .92. Report rejected counts."
+  },
+  "cloud_seed_commitment_sha256": "b46337d1feefb3ad90707c0cac12e58d13d7be7ee7d3ac9c7750f46ba297974c",
+  "rows": 24576,
+  "sites": 192,
+  "generator_sha256": "cd0876414e9ec1a9349efcd9d50fb4e98fbdfb2cb7698f37f27ca890d0d2f259",
+  "columns_sha256": "06e580802f9bb9adade3d9ea21ac88229bf4ed7b87a6f4df130e35bfc4592ea7",
+  "timing": "Use one available Colab logical CPU (the lowest allowed CPU ID), regular process priority and one inter/intra ORT thread. Three fresh processes, ten warmups and 150 measured complete public 500-row class_counts calls each, all 450 raw wall times, nearest rank. Same 1024 input summaries and SHA as local. Verify public output with scalar encoding and independent ORT inference. Benchmark before cloud pytest.",
+  "acceptance": "Freeze weights and sources before revealing the cloud-only seed to a separate evaluation job. Ordinary and hard INT8 development Macro-F1 must be at least .93 and .65 on full and unique projected validation. Cloud public P99 must be strictly below 15 ms. Only then evaluate the new independent cohort. Full opaque and cross-partition/within-holdout unique opaque Macro-F1 must both be >=.92. Keep the actual local result distinct. Real-data miss rate has no labeled denominator.",
+  "timing_input_sha256": "825259d76067e40a4430f4bd6b7062c5eb49438ec61959295310093a9016f3ab",
+  "real_world_false_negative_rate": null
+}

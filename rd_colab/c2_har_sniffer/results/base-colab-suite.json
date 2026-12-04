@@ -1,0 +1,74 @@
+{
+  "measurement_host": "Google Colab CPU",
+  "base_git_commit": "a093aaeed837db056fc9982077b2f5ca0c3c96ef",
+  "started_utc": "2026-12-04T15:29:53.327588+00:00",
+  "finished_utc": "2026-12-04T15:31:56.805294+00:00",
+  "environment": {
+    "python": "3.12.10",
+    "platform": "linux-x86_64",
+    "numpy": true,
+    "ort": false,
+    "torch": false,
+    "ddddocr": false
+  },
+  "optional_dependency_scenario": "Isolated Python 3.12 environment, with optional ddddocr and ONNX Runtime absent. All other applicable project requirements and the listed test tools are installed.",
+  "test_tool_versions": {
+    "pytest": "8.4.2",
+    "pytest-asyncio": "0.26.0",
+    "hypothesis": "6.155.3",
+    "z3-solver": "5.4.1.0",
+    "playwright": "1.63.0",
+    "pillow": "12.2.0",
+    "psutil": "7.2.2",
+    "numpy": "2.4.4"
+  },
+  "suite": {
+    "tests": 515,
+    "errors": 0,
+    "failures": 0,
+    "skipped": 0
+  },
+  "pytest_summary": "515 passed in 121.60s (0:02:01)",
+  "junit_sha256": "3a21a30333567108fca9d6eb9822e56ee15fbd9e80e367a17480c4a0996a5677",
+  "untracked_research_overlay_sha256": {
+    "libs/ml_artifacts/__init__.py": "da5f8d6cdc8e5df594cf7ea575d5c672666bed3c174ba406581c911b650f725d",
+    "libs/ml_artifacts/features.py": "e89ffb8e686617afbe460d644137ece7156fb11c6dd5c958a29dc85f23cdb440",
+    "libs/ml_artifacts/inference.py": "2edc664bcf4b0bf7141340645beea4268b3ee434283f69f752cfda18833c3a2e",
+    "libs/ml_artifacts/batch.py": "a9ff93ef8d94638bec41ba573187de375bc30de7878ea0c4cbaf14f662661937",
+    "libs/ml_artifacts/candidates/supervised/har_sniffer_v1_int8.onnx": "ade4d93ec336659c8400980fb5eb3edff337213d611b926ca5064c4fbea02b40",
+    "libs/ml_artifacts/candidates/distilled/har_sniffer_v1_int8.onnx": "e9e9ec9bc683d06bf78d9042e625066fba8a46a228b679401861224519076f7b",
+    "libs/ml_artifacts/candidates/robust/har_sniffer_v1_int8.onnx": "45713877ab0f65f759a6e12c9f68e3a213417235ab17ec8bc2c613ebf3549c9c",
+    "tests/test_c2_evidence.py": "df1320bd3e3c3af840996ee0b73be5ce804a820176361e6314b28be248b32544",
+    "tests/test_ml_batch.py": "899252b0a9d5f83675e7cab207bf6fbbd61813169e306539c777a3f08c7dd619",
+    "tests/test_ml_artifacts.py": "cb03c9529c8543257c5fba2717fcaf825749938954341c108d3865e0176cf639",
+    "rd_colab/c2_har_sniffer/results/supervised.json": "2afbf7e2c22f09981e4b9351f97f62808f97163bc719a77cfec00adb862c00cb",
+    "rd_colab/c2_har_sniffer/results/distilled.json": "a4829e623e8b0b12bf5adbd3afea94a470f2d556dc659ba914942b440256994d",
+    "rd_colab/c2_har_sniffer/results/robust-protocol.json": "53e2364f3d90f002943593e550c2e6f8f169d6843102be35323eb2ec54d1c488",
+    "rd_colab/c2_har_sniffer/results/robust-freeze.json": "7725cdb0d2b92f37c22755e891e073bd83c809ae120e02a5f9adc16519dfb92f",
+    "rd_colab/c2_har_sniffer/results/robust-training.json": "37f167e15bd38c1a4fc3ff47072be1cf3922862d0bc2a47a85fb32948bd0e487",
+    "rd_colab/c2_har_sniffer/results/robust-cpu.json": "d5ebe776e3eea014f4c92987024b10681231df0e7ef9a3228b7ded0b694bd398",
+    "rd_colab/c2_har_sniffer/results/robust-ood.json": "8e3d905d94caeb7ad73d6484be93205406829b2a5ba2205fa038a22b0f23e2ed"
+  },
+  "unchanged_baseline_ip_test": {
+    "3.12.3": {
+      "returncode": 1,
+      "summary": "1 failed in 0.26s",
+      "stdlib_flags_for_public_mapped_address": {
+        "is_reserved": true,
+        "is_private": false,
+        "is_global": true,
+        "mapped_v4_is_global": true
+      }
+    },
+    "3.12.10": {
+      "returncode": 0,
+      "summary": "1 passed in 1.38s",
+      "stdlib_flags_for_public_mapped_address": {
+        "is_reserved": false,
+        "is_private": false,
+        "is_global": true,
+        "mapped_v4_is_global": true
+      }
+    }
+  }
+}

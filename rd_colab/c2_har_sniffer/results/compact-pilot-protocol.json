@@ -1,0 +1,29 @@
+{
+  "registered_utc": "2026-12-04T15:02:29.339027+00:00",
+  "purpose": "Bounded research pilot for less CPU work inside the complete local classifier. No application wiring.",
+  "columns": {
+    "is_post": 2,
+    "is_json": 24,
+    "status_2xx": 10,
+    "route_length": 30,
+    "opaque_character_fraction": 33,
+    "request_bytes": 40,
+    "response_bytes": 41,
+    "request_depth": 42,
+    "response_depth": 43,
+    "request_keys": 44,
+    "response_keys": 45,
+    "set_cookie_count": 48,
+    "cookie_changed": 49,
+    "redirected": 50
+  },
+  "training_seed": 76159,
+  "seed_commitment_sha256": "7cd5482347798ae244bd1d41566ad992e1f886814182ccc9776eda82068f0217",
+  "opaque_holdout": {
+    "rows": 24576,
+    "sites": 192,
+    "generator_sha256": "cd0876414e9ec1a9349efcd9d50fb4e98fbdfb2cb7698f37f27ca890d0d2f259"
+  },
+  "cpu_gate": "Same computer, win-amd64 Python on ARM64, logical CPU 0, normal priority, one ORT thread, same input digest, three fresh processes times 150 complete wall-clock calls. All 450 samples retained. Compact inputs must be derived inside class_counts and verified against scalar reference logits. No result or per-row caches.",
+  "rule": "Stop pilot if the ordinary or hard development two-class Macro-F1 is below .93 or .65 respectively, or the complete CPU P99 is at least 15 ms. Open the new independent seed only after a model passes those checks and its digest is frozen. A production decision requires independent Macro-F1 >=.92 and the real miss rate remains unknown."
+}

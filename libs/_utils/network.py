@@ -12,6 +12,7 @@ from typing import Union
 
 import config
 from libs.log import Log
+from libs.security import is_private_address
 
 logger_util = Log('QD.Http.Util').getlogger()
 
@@ -33,7 +34,7 @@ def ip2varbinary(addr: str, version: int):
 
 def is_lan(ip):
     try:
-        return ipaddress.ip_address(ip.strip()).is_private
+        return is_private_address(ipaddress.ip_address(ip.strip()))
     except Exception as e:
         logger_util.debug(e, exc_info=config.traceback_print)
         return False
