@@ -49,9 +49,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fi \
     && rm -rf /var/lib/apt/lists/* /root/.cache
 
-COPY chrole.py config.py qd.py run.py web.py worker.py version.json ./
+COPY backup.py chrole.py config.py qd.py run.py web.py worker.py version.json ./
 COPY db/ ./db/
 COPY libs/ ./libs/
+COPY templates/ ./templates/
+COPY services/playwright-go/buttons/ ./services/playwright-go/buttons/
 COPY web/ ./web/
 
 EXPOSE 80/tcp

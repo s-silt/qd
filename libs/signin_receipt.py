@@ -10,7 +10,7 @@ from urllib.parse import quote, quote_plus, unquote, urlsplit
 
 from libs.ai.har_redaction import redact_text
 from libs.ai.redact import redact_secrets
-from libs.signin_workbench import is_public_signin_query
+from libs.signin_validation import is_public_signin_query, json_object, response_objects, unique_object as _unique_object
 
 _MAX_BODY = 64 * 1024
 _HEAD_STEPS = 40
@@ -118,13 +118,6 @@ def _no_receipt(message="站点响应里没有可确认的签到回执。"):
     return {"outcome": "unconfirmed", "message": message, "details": []}
 
 
-def _unique_object(pairs):
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError("duplicate receipt field")
-    return obj
-
-
 def site_signin_receipt(response, url):
     raw_status = getattr(response, "code", None)
     status = raw_status if type(raw_status) is int and 100 <= raw_status < 599 else None
@@ -155,14 +148,10 @@ def site_signin_receipt(response, url):
             return _no_receipt()
         containers = [{"message": text}]
     else:
-        try:
-            obj = json.loads(text, object_pairs_hook=_unique_object)
-        except (ValueError, RecursionError):
+        obj = json_object(text)
+        if obj is None:
             return _no_receipt()
-        if not isinstance(obj, dict):
-            return _no_receipt()
-        nested = obj.get("data")
-        containers = [obj, nested] if isinstance(nested, dict) else [obj]
+        containers = response_objects(obj)
 
     phrases = [
         value.strip().lower()

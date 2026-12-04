@@ -1,6 +1,7 @@
 """Remove credential values before building a model prompt from an imported HAR."""
 
 import functools
+import json
 import re
 from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit, urlunsplit
 
@@ -43,7 +44,46 @@ def _known_pattern(items: frozenset):
     return re.compile("|".join(re.escape(r) for r in non_empty))
 
 
+def _scrub_json(node, known, collect=None, private=False):
+    """Walk both named secret fields and HAR-style header {name, value} pairs."""
+    if isinstance(node, list):
+        return [_scrub_json(item, known, collect, private) for item in node]
+    if isinstance(node, dict):
+        result = {}
+        header = node.get("name")
+        for key, value in node.items():
+            name = header if key == "value" and isinstance(header, str) else key
+            secret = private or sensitive(name)
+            if value is None or isinstance(value, bool) or (
+                name.lower() == "code" and str(value).isdigit() and len(str(value)) < 4
+            ):
+                result[key] = value
+            elif secret and collect is None:
+                result[key] = value if isinstance(value, str) and _PLACEHOLDER_SPAN.fullmatch(value) else placeholder(name)
+            else:
+                result[key] = _scrub_json(value, known, collect, secret)
+        return result
+    if isinstance(node, str):
+        if collect is None:
+            return _redact_plain(node, known)
+        if private:
+            collect(node)
+    return node
+
+
 def redact_text(text, known=()):
+    if text and text.lstrip().startswith(("{", "[")):
+        try:
+            node = json.loads(text)
+            return json.dumps(_scrub_json(node, known), ensure_ascii=False)
+        except (ValueError, TypeError):
+            pass  # Text previews and form values may only resemble JSON.
+        except RecursionError:
+            return "[REDACTED]"
+    return _redact_plain(text, known)
+
+
+def _redact_plain(text, known):
     if not text:
         return text
     known_re = _known_pattern(frozenset(known)) if known else None
@@ -157,7 +197,14 @@ def known_credentials(entries):
         for item in data.get("params", []) or []:
             if sensitive(item.get("name")):
                 add(item.get("value"))
-        for match in VALUE_PAIR.finditer(data.get("text") or ""):
+        body = data.get("text") or ""
+        if body.lstrip().startswith(("{", "[")):
+            try:
+                _scrub_json(json.loads(body), (), collect=add)
+                continue
+            except (ValueError, RecursionError):
+                pass
+        for match in VALUE_PAIR.finditer(body):
             name = match["name"].lower()
             value = match["value"].strip("\"'")
             if name != "code" or not value.isdigit() or len(value) >= 4:

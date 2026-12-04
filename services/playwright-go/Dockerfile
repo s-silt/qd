@@ -18,6 +18,7 @@ RUN go mod download
 
 # Copy source
 COPY *.go ./
+COPY buttons/ ./buttons/
 
 # Build a fully static binary (CGO_ENABLED=0)
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \

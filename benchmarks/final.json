@@ -1,37 +1,48 @@
 {
+  "workload": "unique inputs and committed task identities verified inside the timed interval",
+  "runtime": {
+    "python": "3.12.10",
+    "os": "Windows",
+    "machine": "ARM64",
+    "sqlite": "3.49.1"
+  },
   "codebase": {
-    "repo_files": 319,
-    "repo_bytes": 3389144,
-    "non_test_total_loc": 33701,
-    "non_test_py_loc": 23436,
-    "non_test_frontend_loc": 8814,
-    "test_loc": 9308,
+    "repo_files": 334,
+    "repo_bytes": 3343630,
+    "non_test_total_loc": 34334,
+    "non_test_py_loc": 24062,
+    "non_test_frontend_loc": 8821,
+    "test_loc": 10012,
     "static_files": 42,
-    "static_bytes": 461513,
+    "static_bytes": 465467,
     "my_first_load_asset_count": 4,
-    "my_first_load_local_bytes": 132812,
+    "my_first_load_local_bytes": 135281,
     "my_first_load_external_assets": 0
   },
   "microbenchmarks": {
     "safe_eval_10k": {
       "iterations": 10000,
-      "seconds": 0.0528,
-      "ops_per_sec": 189322.08
+      "unique_inputs": 10000,
+      "seconds": 5.5288,
+      "ops_per_sec": 1808.72
     },
     "jinja_render_10k": {
       "iterations": 10000,
-      "seconds": 0.1117,
-      "ops_per_sec": 89546.73
+      "unique_inputs": 10000,
+      "seconds": 28.3895,
+      "ops_per_sec": 352.24
     },
     "mcrypto_roundtrip_10k": {
       "iterations": 10000,
-      "seconds": 0.644,
-      "ops_per_sec": 15528.83
+      "unique_inputs": 10000,
+      "seconds": 3.3572,
+      "ops_per_sec": 2978.7
     },
     "har_redaction_10k": {
       "iterations": 10000,
-      "seconds": 0.8121,
-      "ops_per_sec": 12313.67
+      "unique_inputs": 10000,
+      "seconds": 3.13,
+      "ops_per_sec": 3194.93
     }
   },
   "task_pipeline": {
@@ -39,10 +50,20 @@
     "success": 1000,
     "failed": 0,
     "http_requests_served": 1000,
+    "unique_http_nonces": 1000,
     "tasklog_rows": 1000,
-    "seconds": 0.8689,
-    "tasks_per_sec": 1150.84,
-    "task_p50_ms": 20.724,
-    "task_p99_ms": 88.51
+    "distinct_logged_tasks": 1000,
+    "successful_tasklog_rows": 1000,
+    "journal_mode": "wal",
+    "wal_checkpoint": {
+      "busy": 0,
+      "frames": 0,
+      "checkpointed": 0
+    },
+    "verification": "full WAL checkpoint and fresh read-only SQLite connection before timer stop",
+    "seconds": 12.7044,
+    "tasks_per_sec": 78.71,
+    "task_p50_ms": 431.539,
+    "task_p99_ms": 2205.528
   }
 }

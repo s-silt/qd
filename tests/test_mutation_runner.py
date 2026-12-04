@@ -24,8 +24,8 @@ def test_ast_mutator_generates_valid_isolated_mutants_and_kills_security_mutant(
     # Pick a high-signal SSRF guard mutant and verify isolated evaluation kills it without touching disk
     sec_mutants = _collect_mutants_for_spec(sec_spec, max_per_module=12)
     guard_mutant = next(m for m in sec_mutants if m.function == "_ip_is_blocked")
-    outcome = _evaluate_mutant(guard_mutant, sec_spec["tests"], timeout_s=25.0)
-    assert outcome["status"] in ("killed", "timeout_killed")
+    outcome = _evaluate_mutant(guard_mutant, sec_spec["tests"], timeout_s=120.0)
+    assert outcome["status"] == "killed"
     assert (ROOT / "libs" / "security.py").read_bytes() == orig_bytes
 
 

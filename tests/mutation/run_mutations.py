@@ -34,10 +34,12 @@ TARGET_SPECS = [
         "functions": {"check_for_pow", "assert_no_dunder_name", "assert_valid_codeobj", "_check_safe_ast"},
         "tests": [
             "tests/formal/test_formal_safe_eval.py",
+            "tests/property/test_prop_eval_budget.py",
+            "tests/test_safe_eval_limits.py",
         ],
     },
     {
-        "file": "worker.py",
+        "file": "libs/worker_schedule.py",
         "functions": {"_is_temporary_error", "failed_count_to_time", "fix_next_time", "_cal_success_next"},
         "tests": [
             "tests/test_worker_pure.py",
@@ -55,6 +57,7 @@ TARGET_SPECS = [
             "verify_signed_session_token",
         },
         "tests": [
+            "tests/test_rolling_session_inputs.py",
             "tests/formal/test_formal_rolling_session.py",
         ],
     },
@@ -162,85 +165,22 @@ def _collect_mutants_for_spec(spec: dict, max_per_module: int = 24) -> List[Muta
         step = len(candidates) / float(max_per_module)
         candidates = [candidates[int(i * step)] for i in range(max_per_module)]
 
-    # Rebuild concrete mutated ASTs cleanly by matching node index via path or second traversal
-    mutants: List[MutantSite] = []
-    # Map target node ids to mutant descriptors by cloning full module cleanly per mutant
-    target_indices = {
-        (fn_n, lineno, op_kind, desc)
-        for _, fn_n, lineno, op_kind, desc, _ in candidates
-    }
-    seen_counts: Dict[Tuple[str, int, str, str], int] = {}
-
-    for cand_idx, fn_n, lineno, op_kind, desc, payload in candidates:
-        clone = copy.deepcopy(tree)
-        applied = {"done": False}
-        ordinal_key = (fn_n, lineno, op_kind, desc)
-        want_nth = seen_counts.get(ordinal_key, 0)
-        seen_counts[ordinal_key] = want_nth + 1
-        seen_now = {"n": 0}
-
-        def apply_visit(n: ast.AST, cfn: Optional[str], prs: List[ast.AST]) -> None:
-            if applied["done"]:
-                return
-            nf = n.name if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) else cfn
-            if nf == fn_n and getattr(n, "lineno", 0) == lineno and not _is_logger_or_assert(prs):
-                if op_kind == "cmp_flip" and isinstance(n, ast.Compare):
-                    _, op_idx, rep_cls = payload
-                    if op_idx < len(n.ops):
-                        cur_desc = f"{type(n.ops[op_idx]).__name__}->{rep_cls.__name__}"
-                        if cur_desc == desc:
-                            if seen_now["n"] == want_nth:
-                                n.ops[op_idx] = rep_cls()
-                                applied["done"] = True
-                                return
-                            seen_now["n"] += 1
-                elif op_kind == "bool_flip" and isinstance(n, ast.BoolOp):
-                    _, rep_cls = payload
-                    cur_desc = f"{type(n.op).__name__}->{rep_cls.__name__}"
-                    if cur_desc == desc:
-                        if seen_now["n"] == want_nth:
-                            n.op = rep_cls()
-                            applied["done"] = True
-                            return
-                        seen_now["n"] += 1
-                elif op_kind == "ret_bool_flip" and isinstance(n, ast.Return) and isinstance(n.value, ast.Constant) and isinstance(n.value.value, bool):
-                    _, new_val = payload
-                    cur_desc = f"return {n.value.value}->{new_val}"
-                    if cur_desc == desc:
-                        if seen_now["n"] == want_nth:
-                            n.value = ast.Constant(value=new_val)
-                            applied["done"] = True
-                            return
-                        seen_now["n"] += 1
-                elif op_kind == "arith_flip" and isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Add, ast.Sub)):
-                    _, rep_cls = payload
-                    cur_desc = f"{type(n.op).__name__}->{rep_cls.__name__}"
-                    if cur_desc == desc:
-                        if seen_now["n"] == want_nth:
-                            n.op = rep_cls()
-                            applied["done"] = True
-                            return
-                        seen_now["n"] += 1
-            prs.append(n)
-            for ch in ast.iter_child_nodes(n):
-                apply_visit(ch, nf, prs)
-            prs.pop()
-
-        apply_visit(clone, None, [])
-        if applied["done"]:
-            ast.fix_missing_locations(clone)
-            mut_src = ast.unparse(clone)
-            mutants.append(
-                MutantSite(
-                    id=f"{rel}:{fn_n}:L{lineno}:{op_kind}:{cand_idx}",
-                    file=rel,
-                    function=fn_n,
-                    line=lineno,
-                    op=op_kind,
-                    desc=desc,
-                    source=mut_src,
-                )
-            )
+    mutants = []
+    for idx, function, line, op, desc, payload in candidates:
+        # deepcopy's identity map locates the exact node, even when several
+        # comparisons with the same operator share a line.
+        memo = {}
+        clone = copy.deepcopy(tree, memo)
+        target = memo[id(payload[0])]
+        if op == "cmp_flip":
+            target.ops[payload[1]] = payload[2]()
+        elif op == "ret_bool_flip":
+            target.value = ast.Constant(value=payload[1])
+        else:
+            target.op = payload[1]()
+        ast.fix_missing_locations(clone)
+        mutants.append(MutantSite(f"{rel}:{function}:L{line}:{op}:{idx}", rel, function,
+                                  line, op, desc, ast.unparse(clone)))
     return mutants
 
 
@@ -265,33 +205,42 @@ def _evaluate_mutant(mutant: MutantSite, tests: Sequence[str], timeout_s: float)
 
         mod_name = ".".join(rel_path.with_suffix("").parts)
         pytest_args = ["-x", "-q", "--no-header", "--tb=no", "-o", "addopts=", "--hypothesis-seed=0", *tests]
+        proof = tmp_path / "failed-nodes.json"
         runner_code = (
-            "import importlib, pathlib, sys, pytest\n"
+            "import importlib, json, pathlib, sys, pytest\n"
             f"sys.path.insert(0, {tmpdir!r})\n"
             f"sys.path.insert(1, {str(ROOT)!r})\n"
             f"mod = importlib.import_module({mod_name!r})\n"
             f"assert str(pathlib.Path(mod.__file__).resolve()).startswith(str(pathlib.Path({tmpdir!r}).resolve())), mod.__file__\n"
-            f"raise SystemExit(pytest.main({pytest_args!r}))\n"
+            "class Evidence:\n"
+            "    def __init__(self): self.failures = []\n"
+            "    def pytest_runtest_logreport(self, report):\n"
+            "        if report.when == 'call' and report.failed: self.failures.append(report.nodeid)\n"
+            "evidence = Evidence()\n"
+            f"code = pytest.main({pytest_args!r}, plugins=[evidence])\n"
+            f"pathlib.Path({str(proof)!r}).write_text(json.dumps(evidence.failures), encoding='utf-8')\n"
+            "raise SystemExit(code)\n"
         )
 
         env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["QD_DISABLE_FASTMATH"] = "0"
 
         cmd = [sys.executable, "-c", runner_code]
         t0 = time.perf_counter()
         try:
-            proc = subprocess.run(cmd, cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=timeout_s)
+            proc = subprocess.run(cmd, cwd=str(ROOT), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout_s)
             dt = round(time.perf_counter() - t0, 3)
             if proc.returncode == 0:
                 status = "survived"
-            elif proc.returncode == 1:
+            elif proc.returncode == 1 and proof.is_file() and json.loads(proof.read_text(encoding="utf-8")):
                 status = "killed"
             else:
                 raise RuntimeError(f"Unexpected pytest exit {proc.returncode} for {mutant.id}: {proc.stderr or proc.stdout}")
         except subprocess.TimeoutExpired:
             dt = round(time.perf_counter() - t0, 3)
-            status = "timeout_killed"
+            status = "timed_out"
         return {
             "id": mutant.id,
             "file": mutant.file,
@@ -304,7 +253,7 @@ def _evaluate_mutant(mutant: MutantSite, tests: Sequence[str], timeout_s: float)
         }
 
 
-def run_suite(max_per_module: int = 20, max_workers: int = 4, timeout_s: float = 25.0, min_score: float = 90.0) -> Dict[str, object]:
+def run_suite(max_per_module: int = 20, max_workers: int = 4, timeout_s: float = 120.0, min_score: float = 90.0) -> Dict[str, object]:
     work_items: List[Tuple[MutantSite, Sequence[str]]] = []
     for spec in TARGET_SPECS:
         # Baseline pre-flight check on clean source guarantees targeted suite collects and passes 100%
@@ -320,6 +269,8 @@ def run_suite(max_per_module: int = 20, max_workers: int = 4, timeout_s: float =
         for m in _collect_mutants_for_spec(spec, max_per_module=max_per_module):
             work_items.append((m, spec["tests"]))
 
+    if not work_items or any(not any(m.file == spec["file"] for m, _ in work_items) for spec in TARGET_SPECS):
+        raise RuntimeError("All target modules must produce mutants")
     results: List[Dict[str, object]] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
         futs = [pool.submit(_evaluate_mutant, m, tests, timeout_s) for m, tests in work_items]
@@ -330,18 +281,19 @@ def run_suite(max_per_module: int = 20, max_workers: int = 4, timeout_s: float =
     per_file: Dict[str, Dict[str, object]] = {}
     for r in results:
         f = str(r["file"])
-        bucket = per_file.setdefault(f, {"total": 0, "killed": 0, "timeout_killed": 0, "survived": 0})
+        bucket = per_file.setdefault(f, {"total": 0, "killed": 0, "timed_out": 0, "survived": 0})
         bucket["total"] = int(bucket["total"]) + 1
         bucket[str(r["status"])] = int(bucket[str(r["status"])]) + 1
     for f, b in per_file.items():
         tot = int(b["total"])
-        k = int(b["killed"]) + int(b["timeout_killed"])
+        k = int(b["killed"])
         b["score_pct"] = round((k * 100.0 / tot), 2) if tot else 100.0
 
     total = len(results)
-    killed_total = sum(1 for r in results if r["status"] in ("killed", "timeout_killed"))
+    killed_total = sum(1 for r in results if r["status"] == "killed")
     score = round((killed_total * 100.0 / total), 2) if total else 100.0
     survivors = [r for r in results if r["status"] == "survived"]
+    timed_out = [r for r in results if r["status"] == "timed_out"]
 
     return {
         "total_mutants": total,
@@ -349,7 +301,9 @@ def run_suite(max_per_module: int = 20, max_workers: int = 4, timeout_s: float =
         "survived_total": len(survivors),
         "mutation_score_pct": score,
         "min_score_pct": min_score,
-        "passed": score >= min_score,
+        "timed_out_total": len(timed_out),
+        "timed_out": timed_out,
+        "passed": score >= min_score and not timed_out,
         "by_module": per_file,
         "survivors": survivors,
     }
@@ -359,7 +313,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run AST mutation testing on QD core security/state modules.")
     parser.add_argument("--max-per-module", type=int, default=20)
     parser.add_argument("--workers", type=int, default=4)
-    parser.add_argument("--timeout", type=float, default=25.0)
+    parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument("--min-score", type=float, default=90.0)
     parser.add_argument("--output", default=str(ROOT / "benchmarks" / "mutation_report.json"))
     args = parser.parse_args()

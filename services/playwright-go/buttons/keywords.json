@@ -1,0 +1,5 @@
+{
+  "high": ["立即签到", "每日签到", "每日打卡", "签到领取", "签到", "打卡", "领取奖励", "立即领取", "每日领取", "今日签到", "去签到"],
+  "medium": ["领取", "签", "打", "check in", "check-in", "checkin", "sign in", "sign-in", "signin", "daily", "attend", "claim", "punch", "clock in"],
+  "negative": ["登录", "登出", "退出", "注销", "注册", "log in", "log out", "login", "logout", "register", "sign up", "signup"]
+}

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from hypothesis import assume, given, settings, strategies as st
 
 from libs.ai.har_redaction import known_credentials, redact_text, redact_url, sensitive
@@ -54,3 +56,32 @@ def test_prop_known_credentials_scans_past_8kb(pad_len: int, secret: str) -> Non
     entries = [{"request": {"url": "https://example.com/a", "headers": [], "cookies": [], "postData": {"text": body}}, "response": {}}]
     creds = known_credentials(entries)
     assert secret in creds
+
+
+@st.composite
+def nested_har_fields(draw):
+    key = draw(st.sampled_from(["refresh_token", "PaSsWoRd", "apiKey", "SESSION", "X-Csrf-Token"]))
+    secret = "test_value_" + draw(st.text(alphabet="Ab3+-/=", min_size=5, max_size=18))
+    header_value = "header_test_" + secret
+    value = draw(st.sampled_from([secret, [secret], {"part": secret}]))
+    tree = {key: value, "label": "public-marker"}
+    for as_list in draw(st.lists(st.booleans(), min_size=4, max_size=20)):
+        tree = [0, tree] if as_list else {"nested": tree}
+    req = {
+        "url": "https://example.invalid/",
+        "headers": [{"name": "aUtHoRiZaTiOn", "value": "Bearer " + header_value}],
+        "postData": {"text": json.dumps(tree)},
+    }
+    return req, secret, header_value
+
+
+@settings(max_examples=100, deadline=None)
+@given(case=nested_har_fields())
+def test_nested_sensitive_json_and_mixed_case_header_never_leak(case):
+    req, body_secret, header_secret = case
+    known = known_credentials([{"request": req}])
+    assert body_secret in known and header_secret in known
+    redacted = redact_text(req["postData"]["text"], known)
+    assert body_secret not in redacted and "public-marker" in redacted
+    assert isinstance(json.loads(redacted), (dict, list))
+    assert header_secret not in redact_text("echo " + header_secret, known)

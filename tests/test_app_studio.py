@@ -410,14 +410,35 @@ async def test_app_studio_routes_csp_ws_ssrf_and_synthesize(tmp_path, monkeypatc
             assert len(synth_data["tpl"]) >= 1
             assert synth_data["har"]["log"]["entries"]
 
-            # 5. APK upload validation route
+            # 5. An uploaded APK never inherits the demo traffic.
+            import time
+            status_path = tmp_path / "status.json"
+            monkeypatch.setenv("QD_APK_SANDBOX_STATUS_FILE", str(status_path))
             apk_bytes = _make_apk_bytes({"AndroidManifest.xml": b"<manifest/>"})
             form = aiohttp.FormData()
             form.add_field("apk", apk_bytes, filename="debug.apk", content_type="application/vnd.android.package-archive")
             apk_res = await authed.post(f"{base}/app-studio/session", data=form)
-            assert apk_res.status == 200
+            assert apk_res.status == 503
             apk_json = await apk_res.json()
             assert apk_json["mode"] == "apk_sandbox"
+            assert apk_json["code"] == "sandbox_offline"
+            assert apk_json["entries"] == [] and "session" not in apk_json
+
+            status_path.write_text(json.dumps({"checked_at": time.time(), "android_booted": True,
+                                              "egress_ready": True, "proxy_ready": True}), encoding="utf-8")
+            form = aiohttp.FormData()
+            form.add_field("apk", apk_bytes, filename="debug.apk", content_type="application/octet-stream")
+            online = await authed.post(f"{base}/app-studio/session", data=form)
+            data = await online.json()
+            assert online.status == 200 and data["entries"] == []
+            assert data["meta"]["capture_state"] == "awaiting_device_traffic"
+            actions = f"{base}/app-studio/session/{data['session']}/action"
+            fake = await authed.post(actions, json={"action": "tap_checkin"})
+            assert fake.status == 409
+            observed = await authed.post(actions, json={"action": "ingest_flow",
+                                         "flow": {"url": "https://93.184.216.34/path", "status": 204}})
+            assert observed.status == 200
+            assert (await observed.json())["entry"]["status"] == 204
     finally:
         await app.fetcher.close()
         server.stop()

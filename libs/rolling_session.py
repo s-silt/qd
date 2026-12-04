@@ -150,10 +150,9 @@ def parse_set_cookie_header(
     explicit_domain: Optional[str] = None
     path = _default_cookie_path(parsed_url.path or "/")
     expires: Optional[float] = None
-    has_max_age = False
+    max_age = None
     http_only = False
     secure = False
-    deleted = value == ""
 
     for attr in parts[1:]:
         if not attr:
@@ -169,25 +168,14 @@ def parse_set_cookie_header(
             elif akl == "max-age":
                 try:
                     max_age = int(avs)
-                    has_max_age = True
-                    if max_age <= 0:
-                        deleted = True
-                        expires = 0.0
-                    else:
-                        expires = now_ts + max_age
                 except ValueError:
                     pass
-            elif akl == "expires" and not has_max_age:
+            elif akl == "expires":
                 try:
                     dt = email.utils.parsedate_to_datetime(avs)
                     if dt.tzinfo is None:
                         dt = dt.replace(tzinfo=datetime.timezone.utc)
-                    exp_ts = dt.timestamp()
-                    if exp_ts <= now_ts:
-                        deleted = True
-                        expires = 0.0
-                    else:
-                        expires = exp_ts
+                    expires = dt.timestamp()
                 except Exception:
                     pass
         else:
@@ -211,7 +199,10 @@ def parse_set_cookie_header(
                 return None
             domain = ("." + explicit_domain) if ("." in explicit_domain and not is_ip) else explicit_domain
 
-    if deleted:
+    if max_age is not None:
+        # Max-Age wins, independent of its order relative to Expires.
+        expires = now_ts + min(max_age, 253402300799) if max_age > 0 else 0.0
+    if not value or (expires is not None and expires <= now_ts):
         return {"name": name, "value": "", "domain": domain, "path": path, "expires": 0.0, "delete": True}
 
     out: Dict[str, Any] = {"name": name, "value": value, "domain": domain, "path": path}

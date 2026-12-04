@@ -1,194 +1,148 @@
-#!/usr/bin/env python
-# -*- encoding: utf-8 -*-
-"""官方签到模板仓库 (qd-today/templates) 与 QD 的格式兼容性单测。
-
-官方仓库通过「公共模板订阅」拉取 tpls_history.json:
-  - 每条 har[].content 为 base64(QD 模板 JSON 数组)，或 content=="" 时按 filename 拉 .har
-  - .har 内容可以是 QD 步骤数组 (request/rule) 或结构化 HAR (log.entries)
-  - 前端按 data.log 分流导入，保存时 har2tpl 转为步骤数组给 Fetcher
-
-本测试不依赖网络；优先读 Desktop 旁的浅克隆目录，找不到则 skip。
-"""
-
-from __future__ import annotations
+"""Offline compatibility checks for shipped templates and an explicitly configured subscription."""
 
 import base64
 import json
 import os
-from typing import Any, Dict, List, Optional
+from io import BytesIO
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from tornado.httpclient import HTTPResponse
+from tornado.httputil import HTTPHeaders
 
 from libs.fetcher import Fetcher
+from worker import BaseWorker
 
-# 候选路径: 与 qd-refactor 同级的浅克隆 / 环境变量 / 仓库内可选子目录
-_CANDIDATES = [
-    os.environ.get("QD_OFFICIAL_TEMPLATES_DIR"),
-    os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..", "..", "qd-today-templates")
+
+TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
+# Responses are supplied at the HTTP transport boundary; rules, rendering and
+# variable extraction run in the same worker/Fetcher path as a scheduled task.
+RESPONSES = {
+    "linkai-signin.json": (
+        '{"token":"offline-token"}',
+        '{"message":"签到成功"}',
     ),
-    os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..", "qd-today-templates")
+    "nodeseek-signin.json": ('{"success":true,"gain":3,"current":8,"message":"签到成功"}',),
+    "right-enshan-signin.json": (
+        '<input name="formhash" value="abc123">',
+        '{"status":1,"message":"签到成功"}',
     ),
-    r"C:\Users\sxl\Desktop\qd-today-templates",
-]
+}
 
 
-def _find_official_dir() -> Optional[str]:
-    for path in _CANDIDATES:
-        if not path:
-            continue
-        hist = os.path.join(path, "tpls_history.json")
-        if os.path.isfile(hist):
-            return path
-    return None
+def bundled(name):
+    path = TEMPLATES / name
+    assert path.is_file(), f"Required shipped asset is missing: {path}"
+    return path
 
 
-OFFICIAL_DIR = _find_official_dir()
-skip_no_official = pytest.mark.skipif(
-    OFFICIAL_DIR is None,
-    reason="official qd-today/templates clone not found (set QD_OFFICIAL_TEMPLATES_DIR)",
-)
+def read_steps(name):
+    steps = json.loads(bundled(name).read_text(encoding="utf-8"))
+    assert isinstance(steps, list) and steps, name
+    return steps
 
 
-def _load_history() -> Dict[str, Any]:
-    assert OFFICIAL_DIR
-    with open(
-        os.path.join(OFFICIAL_DIR, "tpls_history.json"), encoding="utf-8"
-    ) as f:
-        return json.load(f)
-
-
-def _decode_entry(meta: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """模拟 subscribe 落库后的 content 解码 / filename 回源。"""
-    content = meta.get("content") or ""
-    if content:
-        raw = base64.b64decode(content)
-        tpl = json.loads(raw)
-    else:
-        filename = meta.get("filename") or ""
-        assert OFFICIAL_DIR and filename
-        path = os.path.join(OFFICIAL_DIR, filename)
-        with open(path, encoding="utf-8") as f:
-            tpl = json.load(f)
-    if isinstance(tpl, dict):
-        assert isinstance(tpl.get("log", {}).get("entries"), list), "official HAR must have entries"
-        tpl = _har2tpl(tpl)
-    assert isinstance(tpl, list) and tpl, "official template must contain selected QD steps"
-    return tpl
-
-
-def _har2tpl(har: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """对齐 web/static/har/entry_list.js 的 har2tpl (仅 checked 条目)。"""
-    out: List[Dict[str, Any]] = []
+def selected_steps(har):
+    """Recover the editor's checked fields to compare request/rule semantics."""
+    result = []
     for entry in har["log"]["entries"]:
         if not entry.get("checked"):
             continue
         req = entry["request"]
-        post = req.get("postData") or {}
-        out.append(
-            {
-                "comment": entry.get("comment"),
-                "request": {
-                    "method": req["method"],
-                    "url": req["url"],
-                    "headers": [
-                        {"name": h["name"], "value": h["value"]}
-                        for h in (req.get("headers") or [])
-                        if h.get("checked")
-                    ],
-                    "cookies": [
-                        {"name": c["name"], "value": c["value"]}
-                        for c in (req.get("cookies") or [])
-                        if c.get("checked")
-                    ],
-                    "data": post.get("text"),
-                    "mimeType": post.get("mimeType"),
-                },
-                "rule": {
-                    "success_asserts": entry.get("success_asserts"),
-                    "failed_asserts": entry.get("failed_asserts"),
-                    "extract_variables": entry.get("extract_variables"),
-                },
-            }
+        request = {"method": req["method"], "url": req["url"]}
+        for field in ("headers", "cookies"):
+            request[field] = [
+                {"name": item["name"], "value": item["value"]}
+                for item in req.get(field, []) if item.get("checked")
+            ]
+        if req.get("postData"):
+            request.update(data=req["postData"]["text"], mimeType=req["postData"].get("mimeType"))
+        rule = {key: entry.get(key) or [] for key in ("success_asserts", "failed_asserts", "extract_variables")}
+        result.append({"request": request, "rule": rule})
+    return result
+
+
+def assert_roundtrip(steps):
+    restored = selected_steps(Fetcher.tpl2har(steps))
+    assert len(restored) == len(steps) > 0
+    for src, dst in zip(steps, restored):
+        for key in ("method", "url"):
+            assert dst["request"][key] == src["request"][key]
+        for key in ("headers", "cookies"):
+            assert dst["request"][key] == [
+                {"name": item["name"], "value": item["value"]} for item in src["request"].get(key, [])
+            ]
+        if src["request"].get("data"):
+            assert dst["request"]["data"] == src["request"]["data"]
+            assert dst["request"]["mimeType"] == src["request"].get("mimeType")
+        for key, value in dst["rule"].items():
+            assert value == (src["rule"].get(key) or [])
+
+
+def test_shipped_template_manifest():
+    readme = bundled("README.md").read_text(encoding="utf-8")
+    for name in RESPONSES:
+        assert bundled(name).name in readme
+
+
+@pytest.mark.parametrize("name", RESPONSES)
+def test_template_har_roundtrip(name):
+    assert_roundtrip(read_steps(name))
+
+
+@pytest.mark.parametrize("name", RESPONSES)
+async def test_worker_executes_official_template_offline(name):
+    steps = read_steps(name)
+    decrypt = AsyncMock(return_value=steps)
+    worker = BaseWorker(SimpleNamespace(user=SimpleNamespace(decrypt=decrypt)))
+    seen = []
+    bodies = RESPONSES[name]
+
+    async def respond(req):
+        body = bodies[len(seen)].encode()
+        seen.append(req)
+        return HTTPResponse(
+            req, 200, headers=HTTPHeaders({"Content-Type": "text/plain; charset=utf-8"}),
+            buffer=BytesIO(body), request_time=0.001,
         )
-    return out
+
+    worker.fetcher.client = SimpleNamespace(fetch=respond)
+    env = {"variables": {"cookie": "sample=value", "username": "sample", "password": "local only"}, "session": []}
+    result = await worker._execute_har_signin(
+        {"userid": 3}, {"id": 11, "userid": 3, "tpl": b"offline-fixture"}, env, sql_session=None,
+    )
+    decrypt.assert_awaited_once_with(3, b"offline-fixture", sql_session=None)
+    assert [req.method for req in seen] == [step["request"]["method"] for step in steps]
+    assert [req.url for req in seen] == [step["request"]["url"] for step in steps]
+    assert result["variables"]["__log__"] == "签到成功"
+    if name == "linkai-signin.json":
+        assert seen[1].headers["Authorization"] == "Bearer offline-token"
+    elif name == "right-enshan-signin.json":
+        assert seen[1].body == b"formhash=abc123"
+    else:
+        assert (result["variables"]["ns_gain"], result["variables"]["ns_current"]) == ("3", "8")
 
 
-@skip_no_official
-def test_tpls_history_schema():
-    data = _load_history()
-    assert "version" in data and "har" in data
-    assert isinstance(data["har"], dict) and data["har"]
-    # 抽样检查索引字段 (subscribe.py 依赖 name/version/filename/content)
-    sample = next(iter(data["har"].values()))
-    for key in ("name", "filename", "version", "date"):
-        assert key in sample
-    assert "content" in sample  # 可为 ""
-
-
-@skip_no_official
-def test_all_official_entries_tpl2har_and_har2tpl_roundtrip():
-    data = _load_history()
-    ok = 0
-    for name, meta in data["har"].items():
-        tpl = _decode_entry(meta)
-        for i, step in enumerate(tpl):
-            assert "request" in step and "rule" in step, f"{name} step{i}"
-            assert "method" in step["request"] and "url" in step["request"]
-        har = Fetcher.tpl2har(tpl)
-        assert len(har["log"]["entries"]) == len(tpl)
-        back = _har2tpl(har)
-        assert len(back) == len(tpl)
-        for a, b in zip(tpl, back):
-            assert a["request"]["method"] == b["request"]["method"]
-            assert a["request"]["url"] == b["request"]["url"]
-            # rules round-trip; tpl2har fills missing keys as []
-            def _norm(v):
-                return [] if v is None else v
-            ar, br = a.get("rule") or {}, b["rule"]
-            assert _norm(ar.get("success_asserts")) == _norm(br.get("success_asserts"))
-            assert _norm(ar.get("failed_asserts")) == _norm(br.get("failed_asserts"))
-            assert _norm(ar.get("extract_variables")) == _norm(br.get("extract_variables"))
-        ok += 1
-    assert ok == len(data["har"])
-
-
-@skip_no_official
-def test_sample_official_har_files_are_qd_arrays_not_browser_har():
-    """官方 .har 多为 QD 数组；上传路径依赖 if (data.log) else utils.tpl2har(data)。"""
-    assert OFFICIAL_DIR
-    samples = ["V2EX.har", "glados.har", "hostloc主机论坛.har"]
-    found = 0
-    for name in samples:
-        path = os.path.join(OFFICIAL_DIR, name)
-        if not os.path.isfile(path):
-            continue
-        with open(path, encoding="utf-8") as f:
-            obj = json.load(f)
-        assert isinstance(obj, list), f"{name} should be QD array"
-        assert "log" not in (obj[0] if obj else {})
-        found += 1
-    assert found >= 1
-
-
-@skip_no_official
-def test_fetcher_build_request_on_official_sample():
-    data = _load_history()
-    # 取一条含 content 的条目
-    meta = None
-    for m in data["har"].values():
-        if m.get("content"):
-            meta = m
-            break
-    assert meta
-    tpl = _decode_entry(meta)
-    fetcher = Fetcher()
-    env: Dict[str, Any] = {"session": [], "variables": {}}
-    for step in tpl:
-        # 占位变量避免渲染失败；缺省过滤器仍可能需要
-        req, rule, env = fetcher.build_request(
-            {"request": step["request"], "rule": step.get("rule") or {}, "env": env}
-        )
-        assert req is not None
-        assert hasattr(req, "url") and req.url
+# The bundled assets are always required. Developers can additionally validate
+# every entry from a full checkout of the upstream subscription using this flag.
+if os.environ.get("QD_OFFICIAL_TEMPLATES_DIR"):
+    def test_configured_subscription_checkout():
+        root = Path(os.environ["QD_OFFICIAL_TEMPLATES_DIR"])
+        idx = root / "tpls_history.json"
+        assert idx.is_file(), f"Configured subscription index missing: {idx}"
+        history = json.loads(idx.read_text(encoding="utf-8"))
+        assert "version" in history and history["har"]
+        for name, meta in history["har"].items():
+            assert {"name", "filename", "version", "date", "content"} <= meta.keys(), name
+            if meta["content"]:
+                source = base64.b64decode(meta["content"])
+            else:
+                path = root / meta["filename"]
+                assert path.is_file(), f"Subscription template missing: {path}"
+                source = path.read_bytes()
+            template = json.loads(source)
+            if isinstance(template, dict):
+                template = selected_steps(template)
+            assert_roundtrip(template)
