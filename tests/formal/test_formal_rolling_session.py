@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 
 from hypothesis import given, settings
@@ -361,3 +362,30 @@ def test_formal_rolling_session_merge_boundaries_and_signed_tokens() -> None:
         assert relogin_calls == relogin_before
 
     asyncio.run(_run_coord())
+
+
+async def test_contended_refresh_consumes_one_generation_once():
+    coord = SingleflightAuthCoordinator()
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = []
+    async def refresh(env):
+        calls.append(env["variables"]["refresh_token"])
+        entered.set()
+        await release.wait()
+        return {"variables": {"refresh_token": "new-generation"}, "session": []}
+
+    async def attempt():
+        return await coord.refresh_or_relogin(
+            "same-account", {"variables": {"refresh_token": "old-generation"}},
+            run_refresh=refresh, force=True, now=2000,
+        )
+
+    first = asyncio.create_task(attempt())
+    await asyncio.wait_for(entered.wait(), timeout=3)
+    followers = [asyncio.create_task(attempt()) for _ in range(4)]
+    # call_soon runs after all four tasks have attempted to enter the critical section.
+    asyncio.get_running_loop().call_soon(release.set)
+    results = await asyncio.wait_for(asyncio.gather(first, *followers), timeout=3)
+    assert len(calls) == 1, f"simultaneous refresh callbacks: {len(calls)}"
+    assert [mode for _, mode in results].count("reused_inflight") == len(followers)
+    assert all(item["variables"]["_auth_gen"] == 1 for item, _ in results)

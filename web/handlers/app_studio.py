@@ -73,8 +73,22 @@ class AppStudioSessionHandler(BaseHandler):
             except ValueError as exc:
                 self.set_status(400)
                 return await self.finish({"ok": False, "error": str(exc)})
-            meta["ssrf_guard"] = "active"
-            sess = mgr.create(owner, "apk_sandbox", meta=meta, initial_flows=_apk().build_demo_app_flows())
+            status = _apk().sandbox_status()
+            if status["state"] != "ready":
+                self.set_status(503)
+                return await self.finish({"ok": False, "mode": "apk_sandbox", "code": status["code"],
+                                          "error": status["reason"], "sandbox": status, "meta": meta,
+                                          "entries": [], "ui_actions": []})
+            abis = set(meta.get("abis") or ())
+            supported = set(status["abis"])
+            if not status["arm64_ready"]:
+                supported.discard("arm64-v8a")
+            if abis and "universal" not in abis and not abis.intersection(supported):
+                self.set_status(422)
+                return await self.finish({"ok": False, "code": "unsupported_abi",
+                                          "error": "设备没有提供此 APK 所需的 ABI", "sandbox": status, "entries": []})
+            meta.update(sandbox=status, ssrf_guard="active", capture_state="awaiting_device_traffic")
+            sess = mgr.create(owner, "apk_sandbox", meta=meta)
             return await self.finish({"ok": True, "session": sess.id, "mode": sess.mode, "meta": sess.meta, "entries": sess.entries, "ui_actions": sess.ui_actions})
 
         try:
@@ -83,21 +97,30 @@ class AppStudioSessionHandler(BaseHandler):
             self.set_status(400)
             return await self.finish({"ok": False, "error": "无效的 JSON 请求体"})
 
-        mode = str(body.get("mode") or "demo")
+        if not isinstance(body, dict) or body.get("mode") not in ("har", "demo"):
+            self.set_status(400)
+            return await self.finish({"ok": False, "error": "请选择 HAR 导入或演示模式"})
+        mode = body["mode"]
         if mode == "har":
-            har_entries = (((body.get("har") or {}).get("log") or {}).get("entries")) or []
+            har = body.get("har")
+            log = har.get("log") if isinstance(har, dict) else None
+            har_entries = log.get("entries") if isinstance(log, dict) else None
             if not isinstance(har_entries, list) or not har_entries:
                 self.set_status(400)
                 return await self.finish({"ok": False, "error": "HAR 中缺少请求条目"})
             flows = []
             for e in har_entries[:200]:
-                req = e.get("request") or {}
-                resp = e.get("response") or {}
+                req = e.get("request") if isinstance(e, dict) else None
+                resp = e.get("response") if isinstance(e, dict) else None
+                if not (isinstance(req, dict) and isinstance(resp, dict) and
+                        isinstance(resp.get("status"), int) and 100 <= resp["status"] <= 599):
+                    self.set_status(400)
+                    return await self.finish({"ok": False, "error": "HAR 条目缺少有效的 HTTP 响应状态"})
                 flows.append({
                     "method": req.get("method", "GET"),
                     "url": req.get("url", ""),
-                    "status": resp.get("status", 200),
-                    "duration_ms": e.get("time", 25.0),
+                    "status": resp["status"],
+                    "duration_ms": e.get("time"),
                     "mime": (req.get("postData") or {}).get("mimeType") or (resp.get("content") or {}).get("mimeType") or "application/json",
                     "headers": req.get("headers") or [],
                     "body": (req.get("postData") or {}).get("text") or "",
@@ -151,26 +174,26 @@ class AppStudioActionHandler(BaseHandler):
 
         if action == "ingest_flow":
             raw = body.get("flow") or {}
+            if not isinstance(raw, dict):
+                self.set_status(400)
+                return await self.finish({"ok": False, "error": "流量条目格式错误"})
             reason = _apk().check_sandbox_egress(str(raw.get("url") or ""))
             if reason:
                 self.set_status(403)
                 return await self.finish({"ok": False, "error": f"SSRF Guard 拦截: {reason}"})
             if not sess.recording:
                 return await self.finish({"ok": True, "ignored": True})
+            if not isinstance(raw.get("status"), int) or not 100 <= raw["status"] <= 599:
+                self.set_status(400)
+                return await self.finish({"ok": False, "error": "流量条目缺少有效的 HTTP 响应状态"})
             item = sess.add_flow(raw)
-            default_coords = {"tap_login": (0.5, 0.37), "tap_checkin": (0.5, 0.48), "tap_graphql": (0.5, 0.58)}
-            dnx, dny = default_coords[action]
-            ui_step = sess.add_ui_action({
-                "type": "tap",
-                "nx": body.get("nx", dnx),
-                "ny": body.get("ny", dny),
-                "label": action,
-            })
             await _broadcast_event(sess, "flow", item)
-            await _broadcast_event(sess, "macro_step", {"step": ui_step, "macro_count": len(sess.ui_actions)})
-            return await self.finish({"ok": True, "entry": item, "macro_step": ui_step, "macro_count": len(sess.ui_actions)})
+            return await self.finish({"ok": True, "entry": item})
 
         if action in ("tap_login", "tap_checkin", "tap_graphql"):
+            if sess.mode != "demo":
+                self.set_status(409)
+                return await self.finish({"ok": False, "error": "示例操作仅适用于演示会话"})
             if not sess.recording:
                 return await self.finish({"ok": True, "ignored": True, "message": "录制已暂停"})
             ts_now = int(time.time() * 1000)

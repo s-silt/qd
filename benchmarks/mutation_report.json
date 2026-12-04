@@ -1,61 +1,43 @@
 {
-  "total_mutants": 64,
-  "killed_total": 60,
-  "survived_total": 4,
-  "mutation_score_pct": 93.75,
+  "total_mutants": 67,
+  "killed_total": 65,
+  "survived_total": 2,
+  "mutation_score_pct": 97.01,
   "min_score_pct": 90.0,
+  "timed_out_total": 0,
+  "timed_out": [],
   "passed": true,
   "by_module": {
     "libs/rolling_session.py": {
       "total": 20,
-      "killed": 19,
-      "timeout_killed": 0,
-      "survived": 1,
-      "score_pct": 95.0
+      "killed": 20,
+      "timed_out": 0,
+      "survived": 0,
+      "score_pct": 100.0
     },
     "libs/safe_eval.py": {
-      "total": 11,
-      "killed": 10,
-      "timeout_killed": 0,
-      "survived": 1,
-      "score_pct": 90.91
+      "total": 14,
+      "killed": 14,
+      "timed_out": 0,
+      "survived": 0,
+      "score_pct": 100.0
     },
     "libs/security.py": {
       "total": 13,
       "killed": 12,
-      "timeout_killed": 0,
+      "timed_out": 0,
       "survived": 1,
       "score_pct": 92.31
     },
-    "worker.py": {
+    "libs/worker_schedule.py": {
       "total": 20,
       "killed": 19,
-      "timeout_killed": 0,
+      "timed_out": 0,
       "survived": 1,
       "score_pct": 95.0
     }
   },
   "survivors": [
-    {
-      "id": "libs/rolling_session.py:verify_signed_session_token:L516:bool_flip:29",
-      "file": "libs/rolling_session.py",
-      "function": "verify_signed_session_token",
-      "line": 516,
-      "op": "bool_flip",
-      "desc": "Or->And",
-      "status": "survived",
-      "duration_s": 4.727
-    },
-    {
-      "id": "libs/safe_eval.py:assert_valid_codeobj:L356:cmp_flip:1",
-      "file": "libs/safe_eval.py",
-      "function": "assert_valid_codeobj",
-      "line": 356,
-      "op": "cmp_flip",
-      "desc": "GtE->Gt",
-      "status": "survived",
-      "duration_s": 2.163
-    },
     {
       "id": "libs/security.py:_ip_is_blocked:L54:bool_flip:1",
       "file": "libs/security.py",
@@ -64,17 +46,17 @@
       "op": "bool_flip",
       "desc": "Or->And",
       "status": "survived",
-      "duration_s": 3.066
+      "duration_s": 12.05
     },
     {
-      "id": "worker.py:failed_count_to_time:L324:cmp_flip:21",
-      "file": "worker.py",
+      "id": "libs/worker_schedule.py:failed_count_to_time:L113:cmp_flip:21",
+      "file": "libs/worker_schedule.py",
       "function": "failed_count_to_time",
-      "line": 324,
+      "line": 113,
       "op": "cmp_flip",
       "desc": "Eq->NotEq",
       "status": "survived",
-      "duration_s": 4.378
+      "duration_s": 22.476
     }
   ]
 }

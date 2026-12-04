@@ -6,16 +6,12 @@ import ipaddress
 import json
 import os
 import socket
-import time
-import urllib.request
+import tempfile
+from collections import deque
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 from urllib.parse import urlsplit
-
-_INGEST_URL = os.getenv("QD_STUDIO_INGEST_URL", "").strip()
-_STATIC_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".css", ".mp4", ".mp3")
-_STATIC_MIMES = ("image/", "font/", "video/", "audio/", "text/css")
-_SENSITIVE_HEADERS = frozenset({"cookie", "set-cookie", "authorization", "x-auth-token"})
-
 
 def _ip_is_restricted(ip_obj: ipaddress._BaseAddress) -> bool:
     if isinstance(ip_obj, ipaddress.IPv6Address):
@@ -66,55 +62,110 @@ def block_reason_for_host(host: str) -> Optional[str]:
     return None
 
 
-def _is_static_noise(url: str, ctype: str) -> bool:
-    low_ctype = (ctype or "").split(";")[0].strip().lower()
-    if any(low_ctype.startswith(p) for p in _STATIC_MIMES):
-        return True
-    path = urlsplit(url).path.lower()
-    return path.endswith(_STATIC_EXTS)
+def _endpoint(url):
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None:
+        raise ValueError("Capture URLs must be HTTP(S) endpoints without user information")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    return (parsed.scheme, parsed.hostname.lower(), port, parsed.path or "/")
 
 
 class QDAppStudioAddon:
-    """Block private/metadata SSRF egress and forward debuggable app HTTP flows."""
+    """Record timing and status for developer-selected endpoints of a debug app."""
 
-    def request(self, flow) -> None:  # pragma: no cover - invoked by mitmproxy runtime
-        host = flow.request.pretty_host or flow.request.host
-        reason = block_reason_for_host(host)
-        if reason:
-            from mitmproxy import http  # type: ignore
-            flow.response = http.Response.make(403, f"QD Sandbox SSRF Guard: {reason}".encode("utf-8"), {"Content-Type": "text/plain; charset=utf-8"})
+    def __init__(self, urls=None, output=None):
+        items = os.getenv("QD_CAPTURE_URLS", "").split(",") if urls is None else urls
+        self.urls = {}
+        for item in items:
+            if not item.strip():
+                continue
+            url = item.strip()
+            if urlsplit(url).query or urlsplit(url).fragment:
+                raise ValueError("Capture endpoint configuration must omit query and fragment")
+            self.urls[_endpoint(url)] = url
+        self.upstreams = {(host, port) for _, host, port, _ in self.urls}
+        self.entries = deque(maxlen=1000)
+        self.output = Path(output or os.getenv("QD_CAPTURE_HAR_PATH") or Path(tempfile.gettempdir()) / "qd-session.har")
 
-    def response(self, flow) -> None:  # pragma: no cover - invoked by mitmproxy runtime
-        if not _INGEST_URL or not flow.response:
+    def _write(self):
+        document = {"log": {"version": "1.2", "creator": {"name": "QD App Studio", "version": "1"},
+                            "entries": list(self.entries)}}
+        pending = self.output.with_suffix(".tmp")
+        pending.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+        os.replace(pending, self.output)
+
+    def running(self):
+        self._write()
+
+    def http_connect(self, flow):
+        if (flow.request.host.lower(), flow.request.port) not in self.upstreams:
+            self._deny(flow)
+
+    def server_connect(self, data):
+        # Pin the checked address before dialing; upstream TLS still verifies
+        # the configured hostname. A DNS answer cannot change after the check.
+        host, port = data.server.address
+        if (host.lower(), port) not in self.upstreams:
+            data.server.error = "endpoint is outside the configured debug capture"
             return
-        url = flow.request.pretty_url
-        ctype = flow.response.headers.get("content-type", "")
-        if _is_static_noise(url, ctype):
-            return
-        hdrs = [
-            {"name": k, "value": "[REDACTED]" if k.lower() in _SENSITIVE_HEADERS else v}
-            for k, v in flow.request.headers.items(multi=True)
-        ]
-        payload = {
-            "method": flow.request.method,
-            "url": url,
-            "status": int(flow.response.status_code),
-            "duration_ms": round((time.time() - (flow.request.timestamp_start or time.time())) * 1000, 1),
-            "mime": ctype.split(";")[0].strip(),
-            "headers": hdrs,
-            "body": (flow.request.get_text(strict=False) or "")[:8192],
-            "response_body": (flow.response.get_text(strict=False) or "")[:8192],
-        }
         try:
-            req = urllib.request.Request(
-                _INGEST_URL,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            urllib.request.urlopen(req, timeout=2.0).close()
-        except Exception:
-            pass
+            addresses = [rec[4][0] for rec in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+            if not addresses or any(_ip_is_restricted(ipaddress.ip_address(ip)) for ip in addresses):
+                raise ValueError("non-public upstream")
+        except (OSError, ValueError):
+            data.server.error = "upstream address is unavailable or restricted"
+            return
+        data.server.sni = host
+        data.server.address = (addresses[0], port)
+
+    @staticmethod
+    def _deny(flow):
+        from mitmproxy import http
+        flow.response = http.Response.make(403, b"Endpoint outside this debug capture")
+
+    def request(self, flow):
+        try:
+            endpoint = _endpoint(flow.request.url)
+        except ValueError:
+            self._deny(flow)
+            return
+        if endpoint not in self.urls or block_reason_for_host(endpoint[1]):
+            self._deny(flow)
+            return
+        flow.metadata["qd_endpoint"] = self.urls[endpoint]
+
+    def response(self, flow):
+        url = flow.metadata.get("qd_endpoint")
+        if not url or flow.response is None or flow.server_conn.timestamp_start is None:
+            return
+        start = flow.request.timestamp_start
+        end = flow.response.timestamp_end
+        if start is None or end is None:
+            return
+        def milliseconds(left, right):
+            if left is None or right is None:
+                return -1
+            return round(max(0.0, right - left) * 1000, 3)
+
+        request_end = flow.request.timestamp_end
+        response_start = flow.response.timestamp_start
+        # Store the allowlisted URL, not client query parameters, header values,
+        # cookies or bodies. All observed timing and status values come from the flow.
+        self.entries.append({
+            "startedDateTime": datetime.fromtimestamp(start, timezone.utc).isoformat(),
+            "time": milliseconds(start, end),
+            "request": {"method": flow.request.method, "url": url, "httpVersion": flow.request.http_version,
+                        "headers": [], "cookies": [], "queryString": [], "headersSize": -1, "bodySize": -1},
+            "response": {"status": flow.response.status_code, "statusText": flow.response.reason or "",
+                         "httpVersion": flow.response.http_version, "headers": [], "cookies": [],
+                         "content": {"size": len(flow.response.raw_content) if flow.response.raw_content is not None else -1, "mimeType":
+                                     flow.response.headers.get("content-type", "").split(";")[0]},
+                         "redirectURL": "", "headersSize": -1, "bodySize": -1},
+            "cache": {}, "timings": {"send": milliseconds(start, request_end),
+                                    "wait": milliseconds(request_end, response_start),
+                                    "receive": milliseconds(response_start, end)},
+        })
+        self._write()
 
 
 addons = [QDAppStudioAddon()]

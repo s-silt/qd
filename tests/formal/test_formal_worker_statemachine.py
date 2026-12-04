@@ -185,3 +185,12 @@ class SchedulerStateMachine(RuleBasedStateMachine):
 
 TestSchedulerMachine = SchedulerStateMachine.TestCase
 TestSchedulerMachine.settings = settings(max_examples=80, stateful_step_count=15, deadline=None)
+
+
+def test_equal_clock_tick_is_rescheduled_strictly_in_future(monkeypatch):
+    instant = 1_800_000_000.0
+    bw = worker.BaseWorker(db=None)
+    monkeypatch.setattr(time, "time", lambda: instant)
+    monkeypatch.setattr(bw, "_interval_next", lambda tpl: instant)
+    next_ts = bw._cal_success_next({"newontime": '{"sw": false}'}, {"interval": 0})
+    assert next_ts > instant, "completed task would re-enter in the same clock tick"

@@ -87,15 +87,16 @@ def test_egress_firewall_ordering_and_compliance_boundaries() -> None:
     )
     compose_text = (_ROOT / "docker-compose.apk.yml").read_text(encoding="utf-8")
 
-    # SSRF blocklist must strictly precede NAT DNAT redirect
-    assert fw_rules.index("169.254.0.0/16") < fw_rules.index("-j DNAT")
-    for cidr in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"):
+    # The device namespace only permits the explicit proxy address and port.
+    assert "network_mode: service:apk-egress" in compose_text
+    assert "internal: true" in compose_text and "condition: service_healthy" in compose_text
+    for cidr in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+                 "100.64.0.0/10", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10"):
         assert cidr in fw_rules
-        assert fw_rules.index(cidr) < fw_rules.index("-j DNAT")
-
-    # UDP 443 QUIC fallback rule must be active
-    assert "-p udp --dport 443 -j REJECT" in fw_text
-    assert "--mode transparent@8081" in compose_text
+    assert fw_rules.index("--dport 8080 -j ACCEPT") < fw_rules.index("-d $cidr -j REJECT")
+    assert "-p udp --dport 443 -j REJECT" in fw_rules
+    assert "iptables ip6tables" in fw_rules and 'echo "-A $chain -j REJECT"' in fw_rules
+    assert '"--mode", "regular@8080"' in compose_text
 
     # Prohibited bypass/spoofing capabilities must remain completely absent from active code/rules
     combined = fw_text + "\n" + compose_text + "\n" + _SANDBOX_CTL_PATH.read_text(encoding="utf-8")
@@ -271,3 +272,61 @@ async def test_app_studio_ui_event_ws_and_save_macro_route(tmp_path, monkeypatch
         await app.fetcher.close()
         server.stop()
         await engine.dispose()
+
+@pytest.mark.asyncio
+async def test_offline_macro_cannot_generate_success_in_dry_run(monkeypatch):
+    import socket
+
+    monkeypatch.delenv("QD_APK_SANDBOX_RPC", raising=False)
+    macro = build_apk_ui_macro([{"type": "tap", "nx": 0.5, "ny": 0.5}])
+    macro["mode"] = "dry_run"
+    with pytest.raises(apk_wb.SandboxOfflineError, match="sandbox_offline"):
+        await replay_apk_ui_macro(macro, {})
+    with socket.socket() as unavailable:
+        unavailable.bind(("127.0.0.1", 0))
+        monkeypatch.setenv("QD_APK_SANDBOX_RPC", f"http://127.0.0.1:{unavailable.getsockname()[1]}/")
+        monkeypatch.setenv("QD_APK_SANDBOX_ALLOW_LOCAL", "1")
+        with pytest.raises(apk_wb.SandboxOfflineError, match="sandbox_offline"):
+            await replay_apk_ui_macro(macro, {})
+
+
+def test_heartbeat_stale_or_failed_checks_are_offline(tmp_path, monkeypatch):
+    import time
+    path = tmp_path / "status.json"
+    monkeypatch.setenv("QD_APK_SANDBOX_STATUS_FILE", str(path))
+    now = time.time()
+    healthy = dict(checked_at=now, android_booted=True, egress_ready=True, proxy_ready=True)
+    for patch in ({"android_booted": False}, {"egress_ready": False}, {"proxy_ready": False},
+                  {"checked_at": now - 40}, {"checked_at": now + 100}):
+        path.write_text(json.dumps({**healthy, **patch}), encoding="utf-8")
+        assert apk_wb.sandbox_status()["state"] == "offline"
+
+
+def test_scoped_gateway_export_needs_an_upstream_response(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    spec = importlib.util.spec_from_file_location("qd_gateway", _SANDBOX_CTL_PATH.with_name("mitm_addon.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    path = tmp_path / "sample.har"
+    url = "https://debug.example.invalid/check"
+    addon = module.QDAppStudioAddon([url], path)
+    addon.running()
+    flow = SimpleNamespace(
+        metadata={}, request=SimpleNamespace(method="POST", url=url + "?token=private-test",
+                                             timestamp_start=1500, timestamp_end=1500.025, http_version="HTTP/2"),
+        response=SimpleNamespace(status_code=204, reason="", headers={}, raw_content=b"", timestamp_start=1500.1, timestamp_end=1500.125,
+                                 http_version="HTTP/2"),
+        server_conn=SimpleNamespace(timestamp_start=None),
+    )
+    monkeypatch.setattr(module, "block_reason_for_host", lambda host: None)
+    addon.request(flow)
+    addon.response(flow)
+    assert json.loads(path.read_text())["log"]["entries"] == []
+    flow.server_conn.timestamp_start = 1500
+    addon.response(flow)
+    rows = json.loads(path.read_text())["log"]["entries"]
+    assert len(rows) == 1 and rows[0]["request"]["url"] == url
+    assert rows[0]["time"] == 125 and rows[0]["response"]["status"] == 204
+    assert rows[0]["timings"] == {"send": 25, "wait": 75, "receive": 25}
+    assert "private-test" not in path.read_text()

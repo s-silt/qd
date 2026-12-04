@@ -6,7 +6,7 @@ import ipaddress
 import socket
 from unittest.mock import patch
 
-from hypothesis import given, settings, strategies as st
+from hypothesis import example, given, settings, strategies as st
 
 from libs.parse_url import parse_url
 from libs.security import resolve_blocked_reason, resolve_url_blocked_reason
@@ -106,3 +106,18 @@ def test_prop_parse_url_and_ssrf_never_raise_on_arbitrary_inputs(
     with patch("libs.security.socket.getaddrinfo", side_effect=socket.gaierror("offline")):
         reason = resolve_url_blocked_reason(url)
     assert isinstance(reason, str)
+
+
+@settings(max_examples=120, deadline=None)
+@given(
+    host=st.one_of(ipv4_loopback_strs(), embedded_ipv6_loopback_strs().map(lambda s: f"[{s}]")),
+    userinfo=st.sampled_from(["", "name@", "example.invalid:password@", "name%40host@", "first@second@"]),
+    tail=st.sampled_from(["/", ":443/p?u=@else", "/path#public.invalid", "\\@public.invalid/"]),
+)
+@example(host="[::ffff:127.0.0.1]", userinfo="example.invalid@", tail="/")
+@example(host="2130706433", userinfo="", tail="/")
+def test_url_with_obscured_loopback_authority_is_rejected(host, userinfo, tail):
+    # A permissive DNS stub ensures an accidentally ignored IP literal cannot
+    # pass only because a lookup raised an error. No socket is opened.
+    with patch("libs.security.socket.getaddrinfo", return_value=[]):
+        assert resolve_url_blocked_reason(f"https://{userinfo}{host}{tail}"), "restricted authority accepted"

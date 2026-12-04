@@ -255,10 +255,10 @@ def timeout(sec, raise_sec=1):
                 thread.join(timeout=sec)
 
                 if thread.is_alive():
-                    # a timeout thread keeps alive after join method, terminate and raise TimeoutError
-                    exc = type('TimeoutError', FuncTimeoutError.__bases__, dict(FuncTimeoutError.__dict__))
+                    # The evaluator handles the private termination signal in run_func.
+                    # Its caller receives the public timeout exception.
                     thread.terminate(exception_cls=FuncTimeoutError, repeat_sec=raise_sec)
-                    raise exc(err_msg)
+                    raise TimeoutError(err_msg)
                 elif exception:
                     # if exception occurs during the thread running, raise it
                     raise exception[0]
@@ -427,11 +427,23 @@ _FAST_PURE_NODES = (
     ast.operator, ast.unaryop, ast.boolop, ast.cmpop,
 )
 
+# Bound compiler work as well as evaluation time. Count AST nodes before
+# Python folds constants or builds a recursively nested code object.
+MAX_AST_NODES = 1024
+MAX_EXPRESSION_LENGTH = 65536
+
 
 def _check_safe_ast(expr, mode="eval") -> bool:
-    tree = ast.parse(expr, mode=mode)
+    if len(expr) > MAX_EXPRESSION_LENGTH:
+        raise BadCompilingInput("Expression length limit exceeded")
+    try:
+        tree = ast.parse(expr, mode=mode)
+    except RecursionError as exc:
+        raise BadCompilingInput("Expression nesting limit exceeded") from exc
     fast_pure = (mode == "eval")
-    for node in ast.walk(tree):
+    for steps, node in enumerate(ast.walk(tree), start=1):
+        if steps > MAX_AST_NODES:
+            raise BadCompilingInput("AST node limit exceeded")
         if isinstance(node, (ast.Name, ast.Attribute)):
             name = node.id if isinstance(node, ast.Name) else node.attr
             if "__" in name or name in _UNSAFE_ATTRIBUTES:

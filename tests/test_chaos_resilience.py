@@ -7,7 +7,9 @@ import gzip
 import json
 import logging
 import pathlib
+import sqlite3
 import tracemalloc
+from contextlib import asynccontextmanager, closing
 
 import aiohttp
 from aiohttp import web
@@ -44,6 +46,84 @@ def isolated_sqlite_db(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch):
         ),
     )
     return engine
+
+
+@pytest.mark.asyncio
+async def test_write_batcher_rollback_retry_with_concurrent_enqueue(isolated_sqlite_db, monkeypatch):
+    database = await _init_database(logging.getLogger(__name__))
+    batcher = database.batcher
+    batcher.flush_delay = 30.0
+    tpl = await database.tpl.add(1, b"", b"", "", b"")
+    tid = await database.task.add(tpl, 1, b"")
+    fields = ("success_count", "failed_count")
+    assert await database.tpl.get(tpl, fields=fields) == dict(success_count=0, failed_count=0)
+
+    at_commit, release = asyncio.Event(), asyncio.Event()
+    fail_once = True
+    transaction = database.transaction
+
+    @asynccontextmanager
+    async def fail_first_commit():
+        nonlocal fail_once
+        async with transaction() as session:
+            yield session
+            if fail_once:
+                fail_once = False
+                at_commit.set()
+                await release.wait()
+                raise RuntimeError("forced transaction rollback")
+
+    monkeypatch.setattr(database, "transaction", fail_first_commit)
+    try:
+        batcher.enqueue_post_execution(tid, {"next": 100}, True, "first", tpl)
+        waiting = asyncio.create_task(batcher.flush())
+        await asyncio.wait_for(at_commit.wait(), 5)
+        cancelled_waiter = asyncio.create_task(batcher.flush())
+        await asyncio.sleep(0)
+        cancelled_waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled_waiter
+        batcher.enqueue_post_execution(tid, {"next": 200}, False, "second", tpl)
+        release.set()
+        with pytest.raises(RuntimeError, match="forced transaction rollback"):
+            await waiting
+        assert batcher.pending_next == {tid: 200}
+        assert await database.tpl.get(tpl, fields=fields) == dict(success_count=0, failed_count=0)
+        with closing(sqlite3.connect(config.sqlite3.path)) as reader:
+            assert reader.execute("SELECT count(*) FROM tasklog WHERE taskid=?", (tid,)).fetchone() == (0,)
+            await asyncio.gather(batcher.flush(), batcher.flush())
+            assert reader.execute("SELECT msg FROM tasklog WHERE taskid=? ORDER BY id", (tid,)).fetchall() == [
+                ("first",), ("second",)
+            ]
+            assert reader.execute("SELECT next FROM task WHERE id=?", (tid,)).fetchone() == (200,)
+            assert reader.execute("SELECT success_count, failed_count FROM tpl WHERE id=?", (tpl,)).fetchone() == (1, 1)
+        assert not batcher.pending_next
+        assert await database.tpl.get(tpl, fields=fields) == dict(success_count=1, failed_count=1)
+    finally:
+        release.set()
+        await batcher.flush()
+        await isolated_sqlite_db.dispose()
+
+
+@pytest.mark.asyncio
+async def test_batched_log_cleanup_uses_each_tasks_cutoff(isolated_sqlite_db):
+    database = await _init_database(logging.getLogger(__name__))
+    try:
+        tpl = await database.tpl.add(1, b"", b"", "", b"")
+        older = await database.task.add(tpl, 1, b"")
+        newer = await database.task.add(tpl, 1, b"")
+        with closing(sqlite3.connect(config.sqlite3.path)) as reader:
+            reader.executemany(
+                "INSERT INTO tasklog (taskid, success, msg, ctime) VALUES (?, 1, 'old', 150)",
+                [(older,), (newer,)],
+            )
+            reader.commit()
+            for tid, cutoff in ((older, 100), (newer, 200)):
+                database.batcher.enqueue_post_execution(tid, {"next": 500}, True, "new", clear_before_ts=cutoff)
+            await database.flush()
+            assert reader.execute("SELECT taskid FROM tasklog WHERE msg='old'").fetchall() == [(older,)]
+    finally:
+        await isolated_sqlite_db.dispose()
 
 
 @pytest.mark.asyncio

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import inspect
 import io
 import ipaddress
 import json
+import math
+from pathlib import Path
 import os
 import re
 import secrets
@@ -244,8 +247,10 @@ def classify_traffic_entry(
     ]
     body = str(raw.get("body") or raw.get("postData", {}).get("text", "") or "")
     resp_body = str(raw.get("response_body") or raw.get("response", {}).get("content", {}).get("text", "") or "")
-    status = int(raw.get("status") or raw.get("response", {}).get("status") or 200)
-    duration_ms = float(raw.get("duration_ms") or raw.get("time") or 24.0)
+    status = raw.get("status", (raw.get("response") or {}).get("status"))
+    duration = raw.get("duration_ms", raw.get("time"))
+    duration_ms = -1.0 if duration is None else float(duration)
+    status = None if status is None else int(status)
 
     known = known_credentials([{"request": {"headers": headers, "cookies": [], "postData": {"text": body}}}])
     safe_url = redact_url(url, known)
@@ -438,6 +443,30 @@ def synthesize_qd_template(entries: Sequence[Dict[str, Any]], site_name: str = "
     }
 
 
+class SandboxOfflineError(RuntimeError):
+    code = "sandbox_offline"
+
+
+def sandbox_status():
+    """Read the sidecar's atomic device/proxy heartbeat, shared via QD's config mount."""
+    path = Path(os.environ.get("QD_APK_SANDBOX_STATUS_FILE") or
+                Path(__file__).resolve().parents[1] / "config/apk-sandbox/status.json")
+    offline = {"state": "offline", "code": "sandbox_offline"}
+    try:
+        with path.open(encoding="utf-8") as stream:
+            status = json.loads(stream.read(4096))
+        stamp = float(status["checked_at"])
+        if not math.isfinite(stamp) or not 0 <= time.time() - stamp <= 30:
+            return {**offline, "reason": "沙箱设备状态已过期"}
+        if status.get("android_booted") is True and status.get("proxy_ready") is True and status.get("egress_ready") is True:
+            return {"state": "ready", "code": "runtime_ready", "checked_at": stamp,
+                    "arm64_ready": status.get("arm64_ready") is True,
+                    "abis": [abi for abi in status.get("abis", []) if isinstance(abi, str)]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {**offline, "reason": "未检测到有效的沙箱设备状态"}
+    return {**offline, "reason": "Android、代理或出口隔离尚未就绪"}
+
+
 def build_demo_app_flows() -> List[Dict[str, Any]]:
     """Return realistic compliant sample mobile API & GraphQL traffic for App Studio Demo mode."""
     return [
@@ -593,33 +622,39 @@ async def replay_apk_ui_macro(
         if rpc_runner is not None:
             fn = getattr(rpc_runner, "replay", rpc_runner)
             result = await _maybe_await(fn(macro, out_env))
-        elif macro.get("mode") == "dry_run":
-            result = {"screen_text": "签到成功 (dry_run)", "status": 200}
         else:
             rpc_url = os.getenv("QD_APK_SANDBOX_RPC", "").strip()
             if not rpc_url:
-                raise RuntimeError("未配置 APK 沙箱 RPC 端点 (QD_APK_SANDBOX_RPC)")
+                raise SandboxOfflineError("sandbox_offline: 未配置 APK 沙箱回放端点")
             if os.getenv("QD_APK_SANDBOX_ALLOW_LOCAL", "") != "1":
                 blocked = check_sandbox_egress(rpc_url, resolve_dns=False)
                 if blocked:
                     raise RuntimeError(f"APK 沙箱 RPC URL 被 SSRF 守卫拒绝: {blocked}")
             import aiohttp
-            async with aiohttp.ClientSession() as client:
-                async with client.post(
-                    rpc_url,
-                    json={"action": "replay_ui_macro", "macro": macro, "variables": variables},
-                    timeout=aiohttp.ClientTimeout(total=45),
-                ) as resp:
-                    result = await resp.json()
-                    if resp.status >= 400:
-                        raise RuntimeError(f"APK 沙箱回放失败 HTTP {resp.status}: {result}")
+            try:
+                async with aiohttp.ClientSession() as client:
+                    async with client.post(
+                        rpc_url,
+                        json={"action": "replay_ui_macro", "macro": macro, "variables": variables},
+                        timeout=aiohttp.ClientTimeout(total=45),
+                    ) as resp:
+                        if resp.status >= 400:
+                            raise RuntimeError(f"APK 沙箱回放失败 HTTP {resp.status}")
+                        result = await resp.json()
+            except (aiohttp.ClientConnectionError, asyncio.TimeoutError) as exc:
+                raise SandboxOfflineError("sandbox_offline: 无法连接 APK 沙箱回放端点") from exc
 
-        res_dict = result if isinstance(result, dict) else {"screen_text": str(result or "")}
+        if not isinstance(result, dict) or not any(result.get(k) for k in ("screen_text", "screenshot_sha256")):
+            raise RuntimeError("沙箱未提供回放回执")
+        if result.get("ok") is False or int(result.get("status", 200)) >= 400:
+            raise RuntimeError("沙箱报告回放失败")
+        res_dict = result
         screen_sig = f"{res_dict.get('screen_text', '')}\n{res_dict.get('message', '')}"
         if _CHALLENGE_SCREEN_RE.search(screen_sig):
             raise RuntimeError("HTTP 403 CHALLENGE_BLOCKED: 沙箱画面出现人机验证，已中止自动回放")
 
-        msg_tail = f"UI 触控兜底回放完成（共 {len(steps)} 步，沙箱已销毁释放）"
+        cleanup = "，沙箱已销毁释放" if callable(teardown or getattr(rpc_runner, "teardown", None)) else ""
+        msg_tail = f"UI 触控兜底回放完成（共 {len(steps)} 步{cleanup}）"
         receipt = str(res_dict.get("screen_text") or "").strip()
         if res_dict.get("screenshot_sha256"):
             variables["__screenshot_sha256__"] = str(res_dict["screenshot_sha256"])

@@ -1,51 +1,64 @@
-# Optional compliant developer QA sandbox sidecar for debuggable Android apps & MITM HAR capture.
-# NOTE: No root/APEX CA injection, Frida, SSL-pinning bypass, or retail device spoofing is included.
+# Offline by default. The debug app opts into its own test CA and HTTP proxy.
 services:
   apk-sandbox:
-    image: ${REDROID_IMAGE:-redroid/redroid:12.0.0-latest}
-    container_name: qd-apk-sandbox
-    restart: unless-stopped
+    build:
+      context: ./services/apk-sandbox
+      target: android
+      args:
+        REDROID_IMAGE: ${REDROID_IMAGE:-redroid/redroid:12.0.0-latest}
     privileged: true
-    environment:
-      - ANDROID_HTTP_PROXY=mitm-gateway:8080
-      - REDROID_NDK_TRANSLATION=${REDROID_NDK_TRANSLATION:-0}
-      - MITM_HOST_IP=172.28.0.10
-      - MITM_PORT=8081
-    volumes:
-      - ./services/apk-sandbox:/opt/qd-sandbox:ro
-    healthcheck:
-      test: ["CMD", "python3", "/opt/qd-sandbox/sandbox_ctl.py", "--healthcheck"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-    networks:
-      - qd-sandbox-egress
+    restart: unless-stopped
+    network_mode: service:apk-egress
     depends_on:
-      - mitm-gateway
+      apk-egress:
+        condition: service_healthy
+      mitm-gateway:
+        condition: service_healthy
+    command:
+      - androidboot.redroid_net_proxy_type=static
+      - androidboot.redroid_net_proxy_host=172.28.0.10
+      - androidboot.redroid_net_proxy_port=8080
+
+  apk-egress:
+    build:
+      context: ./services/apk-sandbox
+      target: guard
+    cap_add: [NET_ADMIN]
+    restart: unless-stopped
+    environment:
+      APP_UID: ${APP_UID:-10000-2147483647}
+    volumes:
+      - ./config/apk-sandbox:/status
+    healthcheck:
+      test: ["CMD", "/opt/qd/egress_firewall.sh", "--check"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+    networks: [device]
 
   mitm-gateway:
-    image: mitmproxy/mitmproxy:10.4.2
-    container_name: qd-mitm-gateway
+    build:
+      context: ./services/apk-sandbox
+      target: gateway
     restart: unless-stopped
-    command: >
-      mitmdump
-      --mode regular@8080
-      --mode transparent@8081
-      --listen-host 0.0.0.0
-      -s /app/mitm_addon.py
+    command: ["mitmdump", "--mode", "regular@8080", "--listen-host", "172.28.0.10",
+              "--set", "connection_strategy=lazy", "--set", "flow_detail=0", "-s", "/app/mitm_addon.py"]
     environment:
-      - QD_STUDIO_INGEST_URL=${QD_STUDIO_INGEST_URL:-}
-      - QD_SANDBOX_TOKEN=${QD_SANDBOX_TOKEN:-}
-      - QD_ALLOWED_PACKAGES=${QD_ALLOWED_PACKAGES:-}
-    volumes:
-      - ./services/apk-sandbox/mitm_addon.py:/app/mitm_addon.py:ro
+      QD_CAPTURE_URLS: ${QD_CAPTURE_URLS:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('172.28.0.10', 8080), 2).close()"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
     networks:
-      qd-sandbox-egress:
+      device:
         ipv4_address: 172.28.0.10
+      upstream: {}
 
 networks:
-  qd-sandbox-egress:
-    driver: bridge
+  device:
+    internal: true
     ipam:
       config:
         - subnet: 172.28.0.0/24
+  upstream: {}

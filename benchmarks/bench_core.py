@@ -7,9 +7,12 @@ import asyncio
 import json
 import os
 import pathlib
+import platform
 import re
-import socket
-import statistics
+import secrets
+import sqlite3
+import subprocess
+from contextlib import closing
 import sys
 import tempfile
 import time
@@ -26,17 +29,6 @@ os.environ.setdefault("NO_PROXY", "*")
 
 def measure_codebase_metrics() -> Dict[str, Any]:
     """Measure repository file counts, bytes, non-test LOC, and /my/ first-load assets."""
-    exclude_dirs = {
-        ".git",
-        "__pycache__",
-        ".pytest_cache",
-        ".hypothesis",
-        ".mypy_cache",
-        ".ruff_cache",
-        "node_modules",
-        ".venv",
-        "venv",
-    }
     code_exts = {".py", ".js", ".coffee", ".css", ".html", ".go", ".sh", ".ts", ".tsx"}
 
     total_files = 0
@@ -46,14 +38,18 @@ def measure_codebase_metrics() -> Dict[str, Any]:
     non_test_frontend_loc = 0
     test_loc = 0
 
-    for p in ROOT.rglob("*"):
+    manifest = subprocess.check_output(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=ROOT
+    )
+    for filename in manifest.split(b"\0"):
+        if not filename:
+            continue
+        rel = pathlib.Path(os.fsdecode(filename))
+        p = ROOT / rel
         if not p.is_file():
             continue
-        rel = p.relative_to(ROOT)
-        if any(part in exclude_dirs for part in rel.parts):
-            continue
         rel_posix = rel.as_posix()
-        # Exclude benchmark snapshot JSONs & planning docs so metrics measure the shipped project cleanly
+        # Exclude generated benchmark reports from their own repository metrics.
         if rel_posix.startswith("benchmarks/") and p.suffix == ".json":
             continue
         sz = p.stat().st_size
@@ -134,89 +130,61 @@ def measure_codebase_metrics() -> Dict[str, Any]:
 
 def bench_microbenchmarks(iterations: int = 10000) -> Dict[str, Any]:
     """Run 10,000-op hot-path benchmarks for safe_eval, Jinja2 render, mcrypto, and har_redaction."""
-    import libs.fetcher as fetcher_mod
-    import libs.mcrypto as mcrypto_mod
-    import libs.safe_eval as safe_eval_mod
-    from libs.ai.har_redaction import known_credentials, redact_text, redact_url
+    from libs.ai.har_redaction import redact_text, redact_url
+    from libs.fetcher import Fetcher
+    from libs.mcrypto import aes_decrypt, aes_encrypt
+    from libs.safe_eval import safe_eval
 
-    results: Dict[str, Any] = {}
+    # Pre-generate outside the timer. Each invocation must use its own expression,
+    # template source, plaintext and HAR values, and verify the computed result.
+    nonces = [secrets.token_hex(12) for _ in range(iterations)]
+    assert iterations > 0 and len(set(nonces)) == iterations
+    ctx = {"a": 12, "items": ["x", "y", "z"]}
+    fetcher = Fetcher()
+    key = secrets.token_bytes(32)
 
-    # 1. safe_eval (10,000 ops)
-    ctx = {"a": 12, "items": ["x", "y", "z"], "ok": True}
-    expr = "min(100, a * 3 + len(items)) if ok else 0"
-    assert safe_eval_mod.safe_eval(expr, ctx) == 39
-    t0 = time.perf_counter()
-    for _ in range(iterations):
-        safe_eval_mod.safe_eval(expr, ctx)
-    dt = time.perf_counter() - t0
-    results["safe_eval_10k"] = {
-        "iterations": iterations,
-        "seconds": round(dt, 4),
-        "ops_per_sec": round(iterations / max(dt, 1e-9), 2),
-    }
+    def eval_once(nonce):
+        offset = int(nonce, 16)
+        expr = f"a * 3 + len(items) + {offset}"
+        assert safe_eval(expr, ctx) == 39 + offset
 
-    # 2. Jinja template rendering via Fetcher.render (10,000 ops)
-    fetcher = fetcher_mod.Fetcher()
-    req_tpl = {
-        "method": "POST",
-        "url": "https://example.com/api/{{uid}}/checkin?t={{ts}}",
-        "headers": [
-            {"name": "Cookie", "value": "sid={{cookie}}"},
-            {"name": "X-Sign", "value": "{{token | upper}}"},
-        ],
-        "cookies": [{"name": "csrf", "value": "{{token}}"}],
-        "data": '{"id": {{uid}}, "ok": true}',
-    }
-    env = {
-        "variables": {"uid": "1001", "ts": "1700000000", "cookie": "abc_xyz", "token": "tok_99"},
-        "session": [],
-    }
-    fetcher.render(req_tpl, env)
-    t0 = time.perf_counter()
-    for _ in range(iterations):
-        fetcher.render(req_tpl, env)
-    dt = time.perf_counter() - t0
-    results["jinja_render_10k"] = {
-        "iterations": iterations,
-        "seconds": round(dt, 4),
-        "ops_per_sec": round(iterations / max(dt, 1e-9), 2),
-    }
+    def render_once(nonce):
+        request = {
+            "method": "POST",
+            "url": f"https://example.invalid/{nonce}/{{{{ uid | int + 1 }}}}",
+            "headers": [{"name": "X-Token", "value": "{{token | upper}}"}],
+            "data": "id={{uid}}",
+        }
+        rendered = fetcher.render(request, {"uid": "41", "token": nonce})
+        assert rendered["url"] == f"https://example.invalid/{nonce}/42"
+        assert rendered["headers"][0]["value"] == nonce.upper()
+        assert rendered["data"] == "id=41"
 
-    # 3. mcrypto aes_encrypt + aes_decrypt roundtrip (10,000 ops)
-    key = b"0123456789abcdef0123456789abcdef"  # exact 32-byte AES-256 key
-    payload = {"cookie": "session=abc123xyz", "uid": 42, "items": [1, 2, 3]}
-    ct = mcrypto_mod.aes_encrypt(payload, key)
-    assert mcrypto_mod.aes_decrypt(ct, key) == payload
-    t0 = time.perf_counter()
-    for _ in range(iterations):
-        c = mcrypto_mod.aes_encrypt(payload, key)
-        mcrypto_mod.aes_decrypt(c, key)
-    dt = time.perf_counter() - t0
-    results["mcrypto_roundtrip_10k"] = {
-        "iterations": iterations,
-        "seconds": round(dt, 4),
-        "ops_per_sec": round(iterations / max(dt, 1e-9), 2),
-    }
+    def encrypt_once(nonce):
+        payload = {"cookie": f"session={nonce}", "uid": 42, "items": [1, 2, 3]}
+        assert aes_decrypt(aes_encrypt(payload, key), key) == payload
 
-    # 4. har_redaction (10,000 ops)
-    sample_har_text = (
-        'Authorization: Bearer secret_bearer_tok_12345\n'
-        'Cookie: session=my_secret_cookie_val; csrf=csrf_tok_777\n'
-        '{"username": "alice", "token": "api_tok_987654", "password": "pw_secret_val"}'
-    )
-    sample_url = "https://example.com/login?token=api_tok_987654&session=my_secret_cookie_val&next=/home"
-    known = {"api_tok_987654", "my_secret_cookie_val", "secret_bearer_tok_12345"}
-    t0 = time.perf_counter()
-    for _ in range(iterations):
-        redact_text(sample_har_text, known=known)
-        redact_url(sample_url, known=known)
-    dt = time.perf_counter() - t0
-    results["har_redaction_10k"] = {
-        "iterations": iterations,
-        "seconds": round(dt, 4),
-        "ops_per_sec": round(iterations / max(dt, 1e-9), 2),
-    }
+    def redact_once(nonce):
+        url = f"https://example.invalid/{nonce[:8]}/login?token={nonce}"
+        raw = f'Authorization: Bearer {nonce}\nCookie: sid={nonce}\n' + json.dumps({"password": nonce})
+        safe_text = redact_text(raw, known=(nonce,))
+        safe_url = redact_url(url, (nonce,))
+        assert nonce not in safe_text and nonce not in safe_url
+        assert "{{token}}" in safe_url and nonce[:8] in safe_url
 
+    results = {}
+    for name, run in (
+        ("safe_eval_10k", eval_once),
+        ("jinja_render_10k", render_once),
+        ("mcrypto_roundtrip_10k", encrypt_once),
+        ("har_redaction_10k", redact_once),
+    ):
+        start = time.perf_counter()
+        for nonce in nonces:
+            run(nonce)
+        elapsed = time.perf_counter() - start
+        results[name] = {"iterations": iterations, "unique_inputs": len(nonces),
+                         "seconds": round(elapsed, 4), "ops_per_sec": round(iterations / elapsed, 2)}
     return results
 
 
@@ -224,7 +192,6 @@ async def _run_task_pipeline_async(num_tasks: int = 1000) -> Dict[str, Any]:
     """Run N realistic checkin tasks end-to-end through QueueWorker + SQLite + 0ms local HTTP server."""
     import queue
     import threading
-    import aiohttp
     from aiohttp import web
 
     with tempfile.TemporaryDirectory(prefix="qd_bench_") as tmpdir:
@@ -234,6 +201,7 @@ async def _run_task_pipeline_async(num_tasks: int = 1000) -> Dict[str, Any]:
         import config
 
         # Isolate persistent paths into temp directory so workspace stays spotless
+        config.db_type = 'sqlite3'
         config.sqlite3.path = str(db_file)
 
         import db
@@ -252,17 +220,25 @@ async def _run_task_pipeline_async(num_tasks: int = 1000) -> Dict[str, Any]:
         worker_mod.logger_worker.setLevel(40)  # ERROR
         fetcher_mod.logger_fetcher.setLevel(40)
 
+        bound_db = db.basedb.engine.url
+        if bound_db.get_backend_name() != "sqlite" or pathlib.Path(bound_db.database).resolve() != db_file.resolve():
+            raise RuntimeError("Benchmark requires its own temporary SQLite engine")
         database = await run_mod._init_database(QuietLogger())
 
         # Local 0ms Mock HTTP Server isolated on its own daemon thread + event loop
+        task_nonces = [secrets.token_hex(12) for _ in range(num_tasks)]
+        expected_nonces = set(task_nonces)
+        assert num_tasks > 0 and len(expected_nonces) == num_tasks
+        seen_nonces = set()
         request_count = 0
         srv_ready: queue.Queue = queue.Queue()
         srv_stop_box: list = []
 
         def _run_mock_server():
-            async def handle(_req):
+            async def handle(req):
                 nonlocal request_count
                 request_count += 1
+                seen_nonces.add(req.query.get('nonce'))
                 return web.Response(
                     body=b'{"ok":true,"token":"tok123456","msg":"signed"}',
                     content_type="application/json",
@@ -299,13 +275,7 @@ async def _run_task_pipeline_async(num_tasks: int = 1000) -> Dict[str, Any]:
 
         try:
             # Seed 1 user + 1 realistic template + N tasks (fixture setup only; outside timed region)
-            import db.user as user_mod
-            orig_pw_hash = user_mod.crypto.password_hash
-            user_mod.crypto.password_hash = lambda word, salt=None, iterations=1000: orig_pw_hash(word, salt=salt, iterations=1000)
-            try:
-                await database.user.add("bench@example.com", "bench_password_123", "127.0.0.1")
-            finally:
-                user_mod.crypto.password_hash = orig_pw_hash
+            await database.user.add("bench@example.com", "bench_password_123", "127.0.0.1")
             user_row = await database.user.get(email="bench@example.com", fields=("id",))
             userid = user_row["id"]
 
@@ -313,7 +283,7 @@ async def _run_task_pipeline_async(num_tasks: int = 1000) -> Dict[str, Any]:
                 {
                     "request": {
                         "method": "GET",
-                        "url": f"http://127.0.0.1:{port}/checkin?user={{{{cookie}}}}",
+                        "url": f"http://127.0.0.1:{port}/checkin?nonce={{{{cookie}}}}",
                         "headers": [{"name": "X-Token", "value": "{{cookie}}"}],
                         "cookies": [],
                         "data": "",
@@ -344,8 +314,8 @@ async def _run_task_pipeline_async(num_tasks: int = 1000) -> Dict[str, Any]:
             newontime_val = json.dumps({"sw": True, "time": "00:10:00"})
             pushsw_val = json.dumps({"logen": False, "pushen": False})
             async with database.transaction() as sql_session:
-                for i in range(num_tasks):
-                    task_env = await database.user.encrypt(userid, {"cookie": f"sess_{i}"}, sql_session=sql_session)
+                for nonce in task_nonces:
+                    task_env = await database.user.encrypt(userid, {"cookie": nonce}, sql_session=sql_session)
                     tid = await database.task.add(tplid, userid, task_env, sql_session=sql_session)
                     await database.task.mod(
                         tid,
@@ -355,8 +325,7 @@ async def _run_task_pipeline_async(num_tasks: int = 1000) -> Dict[str, Any]:
                         sql_session=sql_session,
                     )
 
-            if hasattr(database, "flush"):
-                await database.flush()
+            await database.flush()
 
             qw = worker_mod.QueueWorker(database)
             latencies: List[float] = []
@@ -377,22 +346,32 @@ async def _run_task_pipeline_async(num_tasks: int = 1000) -> Dict[str, Any]:
             producer_task = asyncio.create_task(qw.producer())
             runner_tasks = [asyncio.create_task(qw.runner(i)) for i in range(config.queue_num)]
 
-            await asyncio.wait_for(done_event.wait(), timeout=120.0)
-            # Wait briefly for runner bookkeeping increment / write batcher flush
-            while (qw.success + qw.failed) < num_tasks:
-                await asyncio.sleep(0.001)
-            if hasattr(database, "flush"):
-                await database.flush()
+            try:
+                await asyncio.wait_for(done_event.wait(), timeout=120)
+            finally:
+                for job in (producer_task, *runner_tasks):
+                    job.cancel()
+                await asyncio.gather(producer_task, *runner_tasks, return_exceptions=True)
+
+            # observed_do returns to runner on this loop before the event waiter resumes.
+            await database.flush()
+            with closing(sqlite3.connect(db_file.as_uri() + "?mode=rw", uri=True)) as writer:
+                busy, frames, checkpointed = writer.execute("PRAGMA wal_checkpoint(FULL)").fetchone()
+            if busy or frames < 0 or frames != checkpointed:
+                raise RuntimeError(f"Incomplete WAL checkpoint: {busy=}, {frames=}, {checkpointed=}")
+            with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as reader:
+                journal = reader.execute("PRAGMA journal_mode").fetchone()[0]
+                tasklog_count, distinct_tasks, successes = reader.execute(
+                    "SELECT COUNT(*), COUNT(DISTINCT t.id), SUM(l.success) "
+                    "FROM tasklog l LEFT JOIN task t ON t.id = l.taskid"
+                ).fetchone()
+            if not (journal == "wal" and qw.failed == 0 and seen_nonces == expected_nonces
+                    and qw.success == request_count == tasklog_count == distinct_tasks == successes == num_tasks):
+                raise RuntimeError(
+                    f"Benchmark conservation failed: {journal=}, {qw.success=}, {qw.failed=}, "
+                    f"{request_count=}, {len(seen_nonces)=}, {tasklog_count=}, {distinct_tasks=}, {successes=}"
+                )
             total_dt = time.perf_counter() - t0
-
-            for rt in runner_tasks:
-                rt.cancel()
-            producer_task.cancel()
-            await asyncio.gather(producer_task, *runner_tasks, return_exceptions=True)
-
-            # Verify DB tasklogs written
-            logs_res = await database._execute(f"SELECT COUNT(*) FROM tasklog")
-            tasklog_count = logs_res.scalar() or 0
 
             sorted_lat = sorted(latencies)
             p50 = sorted_lat[int(0.50 * (len(sorted_lat) - 1))] * 1000.0 if sorted_lat else 0.0
@@ -403,7 +382,13 @@ async def _run_task_pipeline_async(num_tasks: int = 1000) -> Dict[str, Any]:
                 "success": qw.success,
                 "failed": qw.failed,
                 "http_requests_served": request_count,
+                "unique_http_nonces": len(seen_nonces),
                 "tasklog_rows": int(tasklog_count),
+                "distinct_logged_tasks": distinct_tasks,
+                "successful_tasklog_rows": successes,
+                "journal_mode": journal,
+                "wal_checkpoint": {"busy": busy, "frames": frames, "checkpointed": checkpointed},
+                "verification": "full WAL checkpoint and fresh read-only SQLite connection before timer stop",
                 "seconds": round(total_dt, 4),
                 "tasks_per_sec": round(num_tasks / max(total_dt, 1e-9), 2),
                 "task_p50_ms": round(p50, 3),
@@ -423,21 +408,24 @@ async def _run_task_pipeline_async(num_tasks: int = 1000) -> Dict[str, Any]:
 def format_comparison(current: Dict[str, Any], baseline: Dict[str, Any]) -> str:
     """Format a readable comparison against a baseline JSON report."""
     lines = ["", "=== Comparison vs Baseline ==="]
-    cur_tp = current["task_pipeline"]
-    base_tp = baseline["task_pipeline"]
-    tp_speedup = cur_tp["tasks_per_sec"] / max(base_tp["tasks_per_sec"], 1e-9)
-    lines.append(
-        f"task_pipeline ({cur_tp['num_tasks']} tasks): "
-        f"{base_tp['tasks_per_sec']} -> {cur_tp['tasks_per_sec']} tasks/s ({tp_speedup:.2f}x)"
-    )
+    if current.get("workload") == baseline.get("workload") and baseline.get("workload"):
+        cur_tp = current["task_pipeline"]
+        base_tp = baseline["task_pipeline"]
+        tp_speedup = cur_tp["tasks_per_sec"] / max(base_tp["tasks_per_sec"], 1e-9)
+        lines.append(
+            f"task_pipeline ({cur_tp['num_tasks']} tasks): "
+            f"{base_tp['tasks_per_sec']} -> {cur_tp['tasks_per_sec']} tasks/s ({tp_speedup:.2f}x)"
+        )
 
-    for k, cur_m in current["microbenchmarks"].items():
-        base_m = baseline["microbenchmarks"].get(k)
-        if base_m:
-            sp = cur_m["ops_per_sec"] / max(base_m["ops_per_sec"], 1e-9)
-            lines.append(
-                f"{k}: {base_m['ops_per_sec']} -> {cur_m['ops_per_sec']} ops/s ({sp:.2f}x)"
-            )
+        for k, cur_m in current["microbenchmarks"].items():
+            base_m = baseline["microbenchmarks"].get(k)
+            if base_m:
+                sp = cur_m["ops_per_sec"] / max(base_m["ops_per_sec"], 1e-9)
+                lines.append(
+                    f"{k}: {base_m['ops_per_sec']} -> {cur_m['ops_per_sec']} ops/s ({sp:.2f}x)"
+                )
+    else:
+        lines.append("Workload or commit verification differs; throughput ratios are unavailable.")
 
     cur_cb = current["codebase"]
     base_cb = baseline["codebase"]
@@ -464,10 +452,14 @@ def main() -> int:
     parser.add_argument("--compare", type=str, default="", help="Compare against baseline JSON path")
     args = parser.parse_args()
 
+    if not __debug__ or args.tasks < 1 or args.iterations < 1:
+        parser.error("positive sample sizes and unoptimized Python are required for verification")
+
     # Keep DB isolated BEFORE heavy imports inside microbenchmarks too
     with tempfile.TemporaryDirectory(prefix="qd_bench_init_") as tmp_init:
         import config
 
+        config.db_type = 'sqlite3'
         config.sqlite3.path = str(pathlib.Path(tmp_init) / "init.db")
         codebase = measure_codebase_metrics()
         micro = bench_microbenchmarks(iterations=args.iterations)
@@ -475,6 +467,9 @@ def main() -> int:
     pipeline = asyncio.run(_run_task_pipeline_async(num_tasks=args.tasks))
 
     report = {
+        "workload": "unique inputs and committed task identities verified inside the timed interval",
+        "runtime": {"python": platform.python_version(), "os": platform.system(), "machine": platform.machine(),
+                    "sqlite": sqlite3.sqlite_version},
         "codebase": codebase,
         "microbenchmarks": micro,
         "task_pipeline": pipeline,
