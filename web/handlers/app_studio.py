@@ -109,22 +109,25 @@ class AppStudioSessionHandler(BaseHandler):
                 self.set_status(400)
                 return await self.finish({"ok": False, "error": "HAR 中缺少请求条目"})
             flows = []
-            for e in har_entries[:200]:
+            for e in har_entries:
                 req = e.get("request") if isinstance(e, dict) else None
                 resp = e.get("response") if isinstance(e, dict) else None
                 if not (isinstance(req, dict) and isinstance(resp, dict) and
                         isinstance(resp.get("status"), int) and 100 <= resp["status"] <= 599):
                     self.set_status(400)
                     return await self.finish({"ok": False, "error": "HAR 条目缺少有效的 HTTP 响应状态"})
+                post_data = req.get("postData") if isinstance(req.get("postData"), dict) else {}
+                resp_content = resp.get("content") if isinstance(resp.get("content"), dict) else {}
                 flows.append({
                     "method": req.get("method", "GET"),
                     "url": req.get("url", ""),
                     "status": resp["status"],
                     "duration_ms": e.get("time"),
-                    "mime": (req.get("postData") or {}).get("mimeType") or (resp.get("content") or {}).get("mimeType") or "application/json",
+                    "mime": post_data.get("mimeType") or resp_content.get("mimeType") or "application/json",
                     "headers": req.get("headers") or [],
-                    "body": (req.get("postData") or {}).get("text") or "",
-                    "response_body": (resp.get("content") or {}).get("text") or "",
+                    "response_headers": resp.get("headers") or [],
+                    "body": post_data.get("text") or "",
+                    "response_body": resp_content.get("text") or "",
                 })
             sess = mgr.create(owner, "har_import", meta={"filename": "imported.har", "ssrf_guard": "active"}, initial_flows=flows)
             return await self.finish({"ok": True, "session": sess.id, "mode": sess.mode, "meta": sess.meta, "entries": sess.entries, "ui_actions": sess.ui_actions})

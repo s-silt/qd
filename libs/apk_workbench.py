@@ -63,6 +63,8 @@ _CHALLENGE_SCREEN_RE = re.compile(
 )
 _ALLOWED_UI_KEYS = frozenset({"BACK", "HOME", "APP_SWITCH"})
 _ALLOWED_UI_TYPES = frozenset({"tap", "swipe", "keyevent", "text"})
+# Recording a semantic anchor must work without loading the optional detector.
+_GUI_ANCHORS = ("MODAL_DISMISS", "NAV_PROFILE_TAB", "CHECKIN_TRIGGER", "SIGNED_BADGE")
 APK_MACRO_MAX_STEPS = 50
 
 
@@ -213,7 +215,11 @@ def _detect_dynamic_keys(url: str, headers: Sequence[Dict[str, Any]], body: str)
             seen.add(kl)
             found.append(k.strip())
 
-    for k, _ in parse_qsl(urlsplit(url).query):
+    try:
+        query = urlsplit(url).query
+    except ValueError:
+        query = ""
+    for k, _ in parse_qsl(query):
         _mark(k)
     for h in headers:
         _mark(h.get("name", ""))
@@ -223,7 +229,7 @@ def _detect_dynamic_keys(url: str, headers: Sequence[Dict[str, Any]], body: str)
             if isinstance(obj, dict):
                 for k in obj:
                     _mark(str(k))
-        except ValueError:
+        except (ValueError, RecursionError):
             pass
     elif body and "=" in body:
         for k, _ in parse_qsl(body):
@@ -231,27 +237,42 @@ def _detect_dynamic_keys(url: str, headers: Sequence[Dict[str, Any]], body: str)
     return found
 
 
-def classify_traffic_entry(
+def _normalize_traffic_entry(
     raw: Dict[str, Any],
     idx: int,
     seen_cookies: Optional[Dict[str, str]] = None,
-) -> Dict[str, Any]:
-    """Normalize, redact, and AI-tag a captured traffic flow."""
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Build the legacy display record and the transient, full-length scorer input."""
     url = str(raw.get("url") or "")
     egress_blocked = check_sandbox_egress(url, resolve_dns=False)
     method = str(raw.get("method") or "GET").upper()
     mime = str(raw.get("mime") or raw.get("mimeType") or "application/json")
+    incoming_headers = raw.get("headers") or []
+    if isinstance(incoming_headers, dict):
+        incoming_headers = [{"name": key, "value": value} for key, value in incoming_headers.items()]
     headers = [
         {"name": str(h.get("name", "")), "value": str(h.get("value", ""))}
-        for h in (raw.get("headers") or [])
+        for h in (incoming_headers if isinstance(incoming_headers, (list, tuple)) else ())
         if isinstance(h, dict) and h.get("name")
     ]
-    body = str(raw.get("body") or raw.get("postData", {}).get("text", "") or "")
-    resp_body = str(raw.get("response_body") or raw.get("response", {}).get("content", {}).get("text", "") or "")
-    status = raw.get("status", (raw.get("response") or {}).get("status"))
+    post_data = raw.get("postData") if isinstance(raw.get("postData"), dict) else {}
+    response = raw.get("response") if isinstance(raw.get("response"), dict) else {}
+    content = response.get("content") if isinstance(response.get("content"), dict) else {}
+    request_payload = raw.get("body") or raw.get("raw_body") or post_data.get("text") or ""
+    response_payload = raw.get("response_body") or content.get("text") or ""
+    body, resp_body = str(request_payload), str(response_payload)
+    status = raw.get("status", response.get("status"))
     duration = raw.get("duration_ms", raw.get("time"))
-    duration_ms = -1.0 if duration is None else float(duration)
-    status = None if status is None else int(status)
+    try:
+        duration_ms = float(duration)
+        if not math.isfinite(duration_ms):
+            duration_ms = -1.0
+    except (TypeError, ValueError, OverflowError):
+        duration_ms = -1.0
+    try:
+        status = int(status)
+    except (TypeError, ValueError, OverflowError):
+        status = None
 
     known = known_credentials([{"request": {"headers": headers, "cookies": [], "postData": {"text": body}}}])
     safe_url = redact_url(url, known)
@@ -267,7 +288,7 @@ def classify_traffic_entry(
 
     parsed_u = urlsplit(safe_url)
     signal_text = f"{parsed_u.path} {body[:512]} {resp_body[:512]}"
-    is_noise = _is_noise_entry(url, mime) or bool(egress_blocked)
+    is_noise = bool(egress_blocked) or _is_noise_entry(url, mime)
 
     ai_tag = ""
     ai_label = ""
@@ -293,7 +314,7 @@ def classify_traffic_entry(
                             cookie_diff.append({"name": ck, "state": "updated"})
                         seen_cookies[ck] = cv
 
-    return {
+    item = {
         "id": str(raw.get("id") or f"flow_{idx}"),
         "seq": idx,
         "method": method,
@@ -316,6 +337,49 @@ def classify_traffic_entry(
         "raw_body": body,
         "response_body": safe_resp,
     }
+    model_input = {
+        **raw, "url": url, "method": method, "status": status, "mime": mime,
+        "raw_body": raw.get("raw_body") or request_payload, "response_body": response_payload,
+        "response_headers": raw.get("response_headers", response.get("headers")),
+        "cookie_diff": cookie_diff or raw.get("cookie_diff"),
+    }
+    return item, model_input
+
+
+def _traffic_hints(model_inputs: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    try:
+        from libs.ml_artifacts.c2_stream_scorer import score_traffic_batch
+
+        return score_traffic_batch(model_inputs)
+    except (ImportError, OSError):
+        # Recording remains available on installations without the optional model or NumPy.
+        return [{"ai_hint_tag": "", "ai_hint_confidence": 0.0, "ai_hint_badge": "", "ai_hint_scores": {}}
+                for _ in model_inputs]
+
+
+def classify_traffic_entry(
+    raw: Dict[str, Any], idx: int, seen_cookies: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Normalize, redact, and attach advisory metadata to one captured flow."""
+    item, model_input = _normalize_traffic_entry(raw, idx, seen_cookies)
+    item.update(_traffic_hints([model_input])[0])
+    return item
+
+
+def annotate_session_flows(
+    raw_flows: Sequence[Dict[str, Any]], seen_cookies: Optional[Dict[str, str]] = None,
+) -> List[Dict[str, Any]]:
+    cookie_state = {} if seen_cookies is None else seen_cookies
+    items, model_inputs = [], []
+    for raw in raw_flows:
+        item, model_input = _normalize_traffic_entry(raw, len(items) + 1, cookie_state)
+        if not item["blocked_reason"]:
+            items.append(item)
+            model_inputs.append(model_input)
+    if items:
+        for item, hints in zip(items, _traffic_hints(model_inputs), strict=True):
+            item.update(hints)
+    return items
 
 
 def _parameterize_body(raw_body: str, has_auth_upstream: bool) -> str:
@@ -522,6 +586,14 @@ def _norm_coord(raw: Any, field_name: str) -> float:
     return round(val, 4)
 
 
+def _explicit_gui_anchor(action):
+    for key in ("anchor_type", "semantic_anchor"):
+        anchor = action.get(key)
+        if anchor in _GUI_ANCHORS:
+            return anchor
+    return None
+
+
 def validate_ui_action(raw: Dict[str, Any]) -> Dict[str, Any]:
     """Validate and normalize a recorded Android sandbox touch/key/text step."""
     if not isinstance(raw, dict):
@@ -540,6 +612,9 @@ def validate_ui_action(raw: Dict[str, Any]) -> Dict[str, Any]:
         out["label"] = label
     if selector:
         out["selector"] = selector
+    anchor = _explicit_gui_anchor(raw)
+    if anchor is not None:
+        out["anchor_type"] = anchor
 
     if etype == "tap":
         out["nx"] = _norm_coord(raw.get("nx"), "nx")
@@ -564,6 +639,138 @@ def validate_ui_action(raw: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError("文本注入长度须在 1..128 字符之间")
         out["text"] = text
     return out
+
+
+def _tap_anchor(action):
+    if action.get("type") != "tap":
+        return None
+    anchor = _explicit_gui_anchor(action)
+    if anchor is not None:
+        return anchor
+    label = str(action.get("label") or "")
+    if label.lower() in ("modal_dismiss", "tap_modal_dismiss"):
+        return "MODAL_DISMISS"
+    if _CHECKIN_RE.search(label):
+        return "CHECKIN_TRIGGER"
+    if re.search(r"(?:^|[^a-z0-9])(?:profile|account|mine)(?:$|[^a-z0-9])", label, re.I):
+        return "NAV_PROFILE_TAB"
+    return None
+
+
+def _gui_detections(frame, model_path, detector_fn, threshold):
+    if not frame:
+        return []
+    try:
+        options = {"conf_threshold": min(0.35, threshold), "model_path": model_path}
+        if detector_fn is None:
+            from libs.ml_artifacts import detect_gui_controls
+
+            return detect_gui_controls(frame, **options) or []
+        # Both a frame-only callback and a detector with the public inference signature work.
+        try:
+            parameters = inspect.signature(detector_fn).parameters
+        except (TypeError, ValueError):
+            return detector_fn(frame) or []
+        if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()):
+            options = {k: v for k, v in options.items() if k in parameters}
+        return detector_fn(frame, **options) or []
+    except Exception:
+        # Frame analysis is optional. Device command failures have a separate path.
+        return []
+
+
+def _best_controls(detections):
+    best = {}
+    for detection in detections:
+        label = detection["label"]
+        if label in _GUI_ANCHORS and (label not in best or detection["conf"] > best[label]["conf"]):
+            best[label] = detection
+    return best
+
+
+def check_signed_badge_receipt(
+    frame_bytes, *, conf_threshold: float = 0.75, model_path=None, detector_fn=None,
+) -> Optional[Dict[str, Any]]:
+    """Return the strongest signed badge on this frame if it qualifies as a receipt."""
+    controls = _best_controls(_gui_detections(frame_bytes, model_path, detector_fn, conf_threshold))
+    badge = controls.get("SIGNED_BADGE")
+    if badge and badge["conf"] >= conf_threshold:
+        return {**badge, "status": "ALREADY_SIGNED", "receipt_status": "ALREADY_SIGNED"}
+    return None
+
+
+def guard_and_resolve_step(
+    frame_bytes, recorded_action, *, modal_conf_threshold: float = 0.82,
+    anchor_conf_threshold: float = 0.65, signed_conf_threshold: float = 0.75,
+    max_modal_dismissals: int = 3, dismiss_count: int = 0, model_path=None, detector_fn=None,
+    frame_provider=None, tap_dispatcher=None, stabilize_fn=None,
+) -> Dict[str, Any]:
+    """Resolve one recorded step. Synchronous hooks may execute dismissals and recapture.
+
+    Without both hooks, pre_actions contains the dismissal still to be dispatched.
+    The caller always owns dispatch of the returned recorded action.
+    """
+    action = dict(recorded_action)
+    anchor = _tap_anchor(action)
+    targets_dismiss = anchor == "MODAL_DISMISS" or _explicit_gui_anchor(action) == "MODAL_DISMISS"
+    live = callable(frame_provider) and callable(tap_dispatcher)
+    if frame_bytes is None and live:
+        frame_bytes = frame_provider()
+    thresholds = {
+        "MODAL_DISMISS": modal_conf_threshold, "SIGNED_BADGE": signed_conf_threshold,
+        "NAV_PROFILE_TAB": anchor_conf_threshold, "CHECKIN_TRIGGER": anchor_conf_threshold,
+    }
+    dismiss_count = max(0, dismiss_count)
+    pre_actions = []
+    dismiss_tap = None
+    while True:
+        detections = _gui_detections(frame_bytes, model_path, detector_fn, min(thresholds.values()))
+        controls = _best_controls(detections)
+        modal = controls.get("MODAL_DISMISS")
+        if (not modal or modal["conf"] < modal_conf_threshold or targets_dismiss
+                or dismiss_count >= max_modal_dismissals):
+            break
+        cx, cy, *_ = modal["bbox"]
+        dismiss_tap = {
+            "type": "tap", "nx": round(min(1.0, max(0.0, cx)), 4), "ny": round(min(1.0, max(0.0, cy)), 4),
+            "reason": "modal_dismiss", "conf": round(modal["conf"], 4), "bbox": list(modal["bbox"]),
+        }
+        if not live:
+            pre_actions.append(dismiss_tap)
+            break
+        tap_dispatcher(dismiss_tap)
+        if stabilize_fn is not None:
+            stabilize_fn()
+        dismiss_count += 1
+        frame_bytes = frame_provider()
+
+    status = "PROCEED" if any(d["conf"] >= thresholds[k] for k, d in controls.items()) else "FALLBACK_RAW"
+    badge = controls.get("SIGNED_BADGE")
+    receipt_status = "ALREADY_SIGNED" if badge and badge["conf"] >= signed_conf_threshold else None
+    if receipt_status:
+        status = receipt_status
+
+    match = controls.get(anchor)
+    if match and match["conf"] >= anchor_conf_threshold:
+        nx, ny = action["nx"], action["ny"]
+        cx, cy, width, height = match["bbox"]
+        dx, dy = abs(float(nx) - cx), abs(float(ny) - cy)
+        if dx > width / 2 or dy > height / 2 or math.hypot(dx, dy) > 1e-4:
+            action.update(nx=round(min(1.0, max(0.0, cx)), 4), ny=round(min(1.0, max(0.0, cy)), 4),
+                          healed_from=[nx, ny], anchor_conf=round(match["conf"], 4))
+            status = "ANCHOR_SNAPPED"
+        elif not receipt_status:
+            status = "PROCEED"
+
+    resolution = {
+        "action": action, "pre_actions": pre_actions, "status": status, "receipt_status": receipt_status,
+        "dismiss_tap": dismiss_tap, "detections": detections,
+    }
+    if dismiss_tap is not None:
+        if status == "ANCHOR_SNAPPED":
+            resolution["anchor_snapped"] = True
+        resolution["status"] = "MODAL_DISMISSED"
+    return resolution
 
 
 def expand_swipe_kinematics(
@@ -628,14 +835,109 @@ async def _maybe_await(res: Any) -> Any:
     return res
 
 
+_REPLAY_FRAME_FIELDS = ("screenshot_bytes", "final_frame", "frame_bytes")
+_LOCAL_REPLAY_FIELDS = ("step_frames", "pre_frame_bytes", "get_frame", "frame_provider",
+                        "dispatch_step", "tap_dispatcher", "stabilize_fn")
+
+
+def _receipt_frame(result):
+    for key in _REPLAY_FRAME_FIELDS:
+        frame = result.get(key)
+        if isinstance(frame, (bytes, bytearray, memoryview, str)) and frame:
+            return frame
+    return None
+
+
+def _check_replay_response(result):
+    if result.get("ok") is False or int(result.get("status", 200)) >= 400:
+        raise RuntimeError("沙箱报告回放失败")
+    screen_sig = f"{result.get('screen_text', '')}\n{result.get('message', '')}"
+    if _CHALLENGE_SCREEN_RE.search(screen_sig):
+        raise RuntimeError("HTTP 403 CHALLENGE_BLOCKED: 沙箱画面出现人机验证，已中止自动回放")
+
+
+def _step_frame(step_frames, index, pre_frame):
+    if isinstance(step_frames, (list, tuple)) and index < len(step_frames):
+        frame = step_frames[index]
+    elif isinstance(step_frames, dict):
+        frame = step_frames.get(index, step_frames.get(str(index)))
+    else:
+        frame = None
+    return pre_frame if frame is None and index == 0 else frame
+
+
+def _live_response(value):
+    if isinstance(value, dict):
+        _check_replay_response(value)
+        return value
+    if isinstance(value, (bytes, bytearray, memoryview, str)) and value:
+        return {"screenshot_bytes": value}
+    return {}
+
+
+async def _capture_replay_screen(get_frame):
+    try:
+        frame = await _maybe_await(get_frame())
+    except (OSError, StopIteration, StopAsyncIteration):
+        return {}
+    return _live_response(frame)
+
+
+async def _ground_replay_steps(steps, *, step_frames, pre_frame, get_frame, dispatch_step,
+                               stabilize_fn, model_path, detector_fn, has_batch_runner):
+    """Prepare a batch from supplied frames, or dispatch and recapture on a live device."""
+    live = callable(get_frame) and callable(dispatch_step)
+    prepared = []
+    last_result = None
+    for index, step in enumerate(steps):
+        frame = _step_frame(step_frames, index, pre_frame)
+        # A batch runner can only capture its first screen before the batch starts.
+        if frame is None and callable(get_frame) and (live or index == 0):
+            frame = _receipt_frame(await _capture_replay_screen(get_frame))
+        dismiss_count = 0
+        while True:
+            decision = guard_and_resolve_step(frame, step, dismiss_count=dismiss_count,
+                                              model_path=model_path, detector_fn=detector_fn)
+            if not live:
+                prepared.extend(decision["pre_actions"])
+                prepared.append(decision["action"])
+                break
+            first_frame = index == 0 and dismiss_count == 0
+            if first_frame and has_batch_runner and detector_fn is None and not decision["detections"]:
+                # The first probe can discover an invalid model. Keep the original batch
+                # RPC and its receipt while it is still safe to dispatch the batch once.
+                try:
+                    from libs.ml_artifacts import is_gui_grounding_available
+                except ImportError:
+                    return steps, None
+                if not is_gui_grounding_available(model_path=model_path):
+                    return steps, None
+            if not decision["pre_actions"]:
+                last_result = _live_response(await _maybe_await(dispatch_step(decision["action"])))
+                break
+            _live_response(await _maybe_await(dispatch_step(decision["dismiss_tap"])))
+            if stabilize_fn is not None:
+                await _maybe_await(stabilize_fn())
+            dismiss_count += 1
+            frame = _receipt_frame(await _capture_replay_screen(get_frame))
+    if live and _receipt_frame(last_result) is None:
+        last_result = {**last_result, **await _capture_replay_screen(get_frame)}
+    return prepared, last_result
+
+
 async def replay_apk_ui_macro(
     macro: Dict[str, Any],
     env: Optional[Dict[str, Any]],
     *,
     rpc_runner: Any = None,
     teardown: Any = None,
+    frame_provider=None, tap_dispatcher=None, stabilize_fn=None, model_path=None, detector_fn=None,
 ) -> Dict[str, Any]:
-    """Execute apk_ui_macro against an ephemeral sandbox runner and always teardown on exit."""
+    """Replay in bulk or use get_frame() and dispatch_step(action) hooks (sync or async).
+
+    step_frames is indexed by recorded step. pre_frame_bytes describes the first step.
+    A live dispatch can return the final receipt or leave the screenshot to get_frame().
+    """
     if not isinstance(macro, dict) or macro.get("kind") != "apk_ui_macro":
         raise ValueError("无效的 apk_ui_macro 文档")
     raw_steps = macro.get("steps") or []
@@ -648,11 +950,18 @@ async def replay_apk_ui_macro(
         else s
         for s in steps
     ]
-    exec_macro = {**macro, "steps": enriched_steps}
+    exec_macro = {k: v for k, v in macro.items() if k not in _LOCAL_REPLAY_FIELDS}
+    exec_macro["steps"] = enriched_steps
 
     out_env = dict(env or {})
     variables = dict(out_env.get("variables") or {})
     out_env["variables"] = variables
+
+    def option(name):
+        for source in (out_env, macro):
+            if source.get(name) is not None:
+                return source[name]
+        return getattr(rpc_runner, name, None)
 
     async def _run_teardown() -> None:
         cb = teardown or getattr(rpc_runner, "teardown", None)
@@ -660,10 +969,23 @@ async def replay_apk_ui_macro(
             await _maybe_await(cb(macro, out_env))
 
     try:
-        if rpc_runner is not None:
-            fn = getattr(rpc_runner, "replay", rpc_runner)
-            result = await _maybe_await(fn(exec_macro, out_env))
-        else:
+        batch_runner = getattr(rpc_runner, "replay", rpc_runner)
+        provider = frame_provider or option("frame_provider")
+        get_frame = getattr(provider, "get_frame", None) or (provider if callable(provider) else option("get_frame"))
+        step_frames = option("step_frames")
+        pre_frame = option("pre_frame_bytes")
+        result = None
+        if callable(get_frame) or step_frames is not None or pre_frame is not None:
+            exec_macro["steps"], result = await _ground_replay_steps(
+                enriched_steps, step_frames=step_frames, pre_frame=pre_frame, get_frame=get_frame,
+                dispatch_step=(tap_dispatcher or getattr(provider, "dispatch_step", None)
+                               or option("dispatch_step") or option("tap_dispatcher")),
+                stabilize_fn=stabilize_fn or getattr(provider, "stabilize_fn", None) or option("stabilize_fn"),
+                model_path=model_path, detector_fn=detector_fn, has_batch_runner=callable(batch_runner),
+            )
+        if result is None and rpc_runner is not None:
+            result = await _maybe_await(batch_runner(exec_macro, out_env))
+        elif result is None:
             rpc_url = os.getenv("QD_APK_SANDBOX_RPC", "").strip()
             if not rpc_url:
                 raise SandboxOfflineError("sandbox_offline: 未配置 APK 沙箱回放端点")
@@ -685,21 +1007,24 @@ async def replay_apk_ui_macro(
             except (aiohttp.ClientConnectionError, asyncio.TimeoutError) as exc:
                 raise SandboxOfflineError("sandbox_offline: 无法连接 APK 沙箱回放端点") from exc
 
-        if not isinstance(result, dict) or not any(result.get(k) for k in ("screen_text", "screenshot_sha256")):
+        if not isinstance(result, dict):
             raise RuntimeError("沙箱未提供回放回执")
-        if result.get("ok") is False or int(result.get("status", 200)) >= 400:
-            raise RuntimeError("沙箱报告回放失败")
-        res_dict = result
-        screen_sig = f"{res_dict.get('screen_text', '')}\n{res_dict.get('message', '')}"
-        if _CHALLENGE_SCREEN_RE.search(screen_sig):
-            raise RuntimeError("HTTP 403 CHALLENGE_BLOCKED: 沙箱画面出现人机验证，已中止自动回放")
+        final_frame = _receipt_frame(result)
+        if not (result.get("screen_text") or result.get("screenshot_sha256") or final_frame):
+            raise RuntimeError("沙箱未提供回放回执")
+        _check_replay_response(result)
 
         cleanup = "，沙箱已销毁释放" if callable(teardown or getattr(rpc_runner, "teardown", None)) else ""
         msg_tail = f"UI 触控兜底回放完成（共 {len(steps)} 步{cleanup}）"
-        receipt = str(res_dict.get("screen_text") or "").strip()
-        if res_dict.get("screenshot_sha256"):
-            variables["__screenshot_sha256__"] = str(res_dict["screenshot_sha256"])
+        receipt = str(result.get("screen_text") or "").strip()
+        if result.get("screenshot_sha256"):
+            variables["__screenshot_sha256__"] = str(result["screenshot_sha256"])
         variables["__log__"] = f"{msg_tail} | {receipt}" if receipt else msg_tail
+        if final_frame is not None and check_signed_badge_receipt(
+            final_frame, model_path=model_path, detector_fn=detector_fn,
+        ):
+            variables["__signin_status__"] = "ALREADY_SIGNED"
+            variables["__log__"] += " | ALREADY_SIGNED / SUCCESS"
         return out_env
     finally:
         await _run_teardown()
@@ -752,8 +1077,9 @@ class AppStudioManager:
         self.prune()
         sid = secrets.token_urlsafe(18)
         sess = AppStudioSession(id=sid, owner=owner, mode=mode, meta=meta or {})
-        for raw in initial_flows:
-            sess.add_flow(raw)
+        if initial_flows:
+            sess.entries = annotate_session_flows(initial_flows, sess.seen_cookies)
+            sess.last_active = time.time()
         self.sessions[sid] = sess
         return sess
 

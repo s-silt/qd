@@ -1,9 +1,10 @@
-"""Optional CPU inference for offline batches of already redacted summaries."""
+"""Lazy CPU inference for protocol summaries and image frames."""
 
 import base64
 import importlib.util
 import io
 import math
+import operator
 import stat
 import sys
 import threading
@@ -31,13 +32,27 @@ _vision_lock = threading.Lock()
 _vision_cache = (None, None)
 _vision_stat_at = 0.0
 
+GUI_MODEL_PATH = Path(__file__).with_name("app_gui_grounding_v1.onnx")
+MAX_GUI_MODEL_BYTES = 3_500_000
+GUI_CLASS_NAMES = ("MODAL_DISMISS", "NAV_PROFILE_TAB", "CHECKIN_TRIGGER", "SIGNED_BADGE")
+DEFAULT_GUI_CONF_THRESHOLD = 0.35
+DEFAULT_MODAL_DISMISS_THRESHOLD = 0.82
+DEFAULT_ANCHOR_SNAP_THRESHOLD = 0.65
+DEFAULT_SIGNED_BADGE_THRESHOLD = 0.75
+_gui_lock = threading.Lock()
+_gui_cache = (None, None)
 
-def _model_key(model_path):
-    path = Path(model_path if model_path is not None else MODEL_PATH).absolute()
+
+def _stat_model_key(path, max_bytes):
+    path = Path(path).absolute()
     info = path.stat()
-    if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_MODEL_BYTES:
+    if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= max_bytes:
         return None
     return path, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino
+
+
+def _model_key(model_path):
+    return _stat_model_key(model_path if model_path is not None else MODEL_PATH, MAX_MODEL_BYTES)
 
 
 def _dependencies_available():
@@ -172,11 +187,7 @@ def _vision_dependencies_available() -> bool:
 
 
 def _vision_model_key(model_path):
-    path = Path(model_path if model_path is not None else VISION_MODEL_PATH).absolute()
-    info = path.stat()
-    if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_VISION_MODEL_BYTES:
-        return None
-    return path, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino
+    return _stat_model_key(model_path if model_path is not None else VISION_MODEL_PATH, MAX_VISION_MODEL_BYTES)
 
 
 def _available_vision_key(model_path):
@@ -463,5 +474,146 @@ def estimate_rotation_angle(
             "cos": round(cos_u, 6),
             "conf": round(min(1.0, mag), 6),
         }
+    except Exception:
+        return None
+
+
+def _available_gui_key(model_path):
+    try:
+        key = _stat_model_key(GUI_MODEL_PATH if model_path is None else model_path, MAX_GUI_MODEL_BYTES)
+        if key is None or not _vision_dependencies_available():
+            return None
+        cached_key, session = _gui_cache
+        return None if cached_key == key and session is None else key
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def is_gui_grounding_available(*, model_path=None) -> bool:
+    """Probe file metadata and optional dependencies without opening a model."""
+    return _available_gui_key(model_path) is not None
+
+
+def _open_gui_session(key):
+    import onnxruntime as ort
+
+    path, size, *_ = key
+    with path.open("rb") as stream:
+        weights = stream.read(size + 1)
+    if len(weights) != size or _stat_model_key(path, MAX_GUI_MODEL_BYTES) != key:
+        raise ValueError("GUI model changed during loading")
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 1
+    opts.inter_op_num_threads = 1
+    opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    session = ort.InferenceSession(weights, sess_options=opts, providers=["CPUExecutionProvider"])
+    for nodes, name, tail in (
+        (session.get_inputs(), "gui_input", (3, 256, 144)),
+        (session.get_outputs(), "dets_map", (8, 32, 18)),
+    ):
+        if len(nodes) != 1:
+            raise ValueError(f"Expected exactly one GUI tensor for {name}")
+        tensor = nodes[0]
+        dims = tensor.shape
+        if (tensor.name != name or tensor.type != "tensor(float)" or not isinstance(dims, (tuple, list))
+                or len(dims) != 4 or tuple(dims[1:]) != tail
+                or not (dims[0] is None or isinstance(dims[0], str) or (type(dims[0]) is int and dims[0] == 1))):
+            raise ValueError(f"Incompatible GUI tensor {name}")
+    return session
+
+
+def _gui_session_for(key):
+    global _gui_cache
+    cached_key, session = _gui_cache
+    if cached_key == key:
+        return session
+    with _gui_lock:
+        if _gui_cache[0] != key:
+            try:
+                session = _open_gui_session(key)
+            except Exception:
+                session = None
+            _gui_cache = key, session
+        return _gui_cache[1]
+
+
+def _gui_iou(a, b):
+    if a[2] <= b[0] or a[3] <= b[1] or b[2] <= a[0] or b[3] <= a[1]:
+        return 0.0
+    overlap = (min(a[2], b[2]) - max(a[0], b[0])) * (min(a[3], b[3]) - max(a[1], b[1]))
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - overlap
+    return overlap / union if union > 0 else 0.0
+
+
+def _decode_gui_detections(dets, conf_threshold, iou_threshold, top_k, np):
+    heat = dets[0, :4]
+    scores = heat.ravel()
+    candidates = np.flatnonzero(scores >= conf_threshold)
+    if top_k <= 0 or not candidates.size:
+        return []
+    # Equal neighbours are both peaks. Stable ranking preserves class, row, column order.
+    rows, cols = heat.shape[1:]
+    padded = np.pad(heat, ((0, 0), (1, 1), (1, 1)), constant_values=-np.inf)
+    maxima = np.maximum.reduce([padded[:, y:y + rows, x:x + cols] for y in range(3) for x in range(3)])
+    peaks = candidates[scores[candidates] == maxima.ravel()[candidates]]
+    order = peaks[np.argsort(-scores[peaks], kind="stable")]
+
+    by_class = [[] for _ in GUI_CLASS_NAMES]
+    kept = []
+    for index in order:
+        cls, pos = divmod(int(index), rows * cols)
+        y, x = divmod(pos, cols)
+        dx, dy, width, height = map(float, dets[0, 4:, y, x])
+        cx, cy = (x + dx) / cols, (y + dy) / rows
+        xyxy = [max(0.0, cx - width * .5), max(0.0, cy - height * .5),
+                min(1.0, cx + width * .5), min(1.0, cy + height * .5)]
+        if any(_gui_iou(xyxy, other) > iou_threshold for other in by_class[cls]):
+            continue
+        by_class[cls].append(xyxy)
+        kept.append({
+            "cls": cls, "label": GUI_CLASS_NAMES[cls], "conf": round(float(scores[index]), 6),
+            "bbox": [round(v, 6) for v in (cx, cy, width, height)], "xyxy": [round(v, 6) for v in xyxy],
+        })
+        if len(kept) == top_k:
+            break
+    return kept
+
+
+def detect_gui_controls(
+    frame_bytes, *, conf_threshold: float = DEFAULT_GUI_CONF_THRESHOLD, iou_threshold: float = 0.45,
+    top_k: int = 12, model_path=None,
+) -> list[dict] | None:
+    """Detect normalized controls. A clean frame with no qualifying peaks returns an empty list."""
+    key = _available_gui_key(model_path)
+    if key is None:
+        return None
+    try:
+        top_k = operator.index(top_k)
+        raw = _coerce_image_bytes(frame_bytes)
+        if raw is None or not (math.isfinite(conf_threshold) and math.isfinite(iou_threshold)):
+            return None
+        import numpy as np
+        from PIL import Image
+
+        with Image.open(io.BytesIO(raw)) as src:
+            width, height = src.size
+            if not 0 < width * height <= MAX_VISION_PIXELS:
+                return None
+            src.draft("RGB", (144, 256))
+            if src.mode != "RGB":
+                src = src.convert("RGB")
+            resized = src.resize((144, 256), Image.Resampling.BILINEAR) if src.size != (144, 256) else src
+            hwc = np.asarray(resized)
+        inp = np.empty((1, 3, 256, 144), dtype=np.float32)
+        np.divide(hwc.transpose(2, 0, 1), np.float32(255.0), out=inp[0], casting="unsafe")
+        session = _gui_session_for(key)
+        if session is None:
+            return None
+        (dets,) = session.run(["dets_map"], {"gui_input": inp})
+        if (not isinstance(dets, np.ndarray) or dets.dtype != np.float32 or dets.shape != (1, 8, 32, 18)
+                or not np.isfinite(dets).all()):
+            return None
+        return _decode_gui_detections(dets, conf_threshold, iou_threshold, top_k, np)
     except Exception:
         return None

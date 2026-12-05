@@ -29,3 +29,4 @@ tests
 libs/ml_artifacts/candidates/
 rd_colab/c2_har_sniffer/
 rd_colab/c1_vision_reg/
+rd_colab/c4_gui_grounding/
