@@ -15,6 +15,7 @@ import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
+from libs._utils.kinematics import interpolate_drag_2d
 from libs.button_finder import JS_FIND_CANDIDATES, pick_button
 from libs.security import (
     parse_cookie_str_to_storage_state,
@@ -366,6 +367,66 @@ async def _find_and_click(page, hint: str, actions: List[Dict[str, Any]]):
 
     actions.append({"type": "click", "selector": selector, "text": chosen["text"]})
     return True, chosen, top
+
+
+async def smooth_drag(
+    page: Any,
+    start_x: float,
+    start_y: float,
+    distance_x: float,
+    distance_y: float = 0.0,
+    *,
+    profile: str = "mouse",
+    overshoot: Optional[bool] = None,
+) -> List[Dict[str, Any]]:
+    """使用 Minimum-Jerk + OU 运动学插值轨迹执行平滑拖拽。"""
+    pts = interpolate_drag_2d(
+        start_x,
+        start_y,
+        start_x + distance_x,
+        start_y + distance_y,
+        profile=profile,
+        overshoot=overshoot,
+    )
+    await page.mouse.move(pts[0]["x"], pts[0]["y"])
+    await page.mouse.down()
+    try:
+        prev_t = int(pts[0]["t"])
+        for pt in pts[1:]:
+            dt_sec = max(0.0, (int(pt["t"]) - prev_t) / 1000.0)
+            if dt_sec > 0:
+                await asyncio.sleep(dt_sec)
+            await page.mouse.move(pt["x"], pt["y"])
+            prev_t = int(pt["t"])
+    finally:
+        await page.mouse.up()
+    return pts
+
+
+async def drag_element_smooth(
+    page: Any,
+    selector: str,
+    distance_x: float,
+    distance_y: float = 0.0,
+    *,
+    profile: str = "mouse",
+    overshoot: Optional[bool] = None,
+) -> List[Dict[str, Any]]:
+    """定位页面组件并以 Minimum-Jerk 轨迹拖拽指定位移。"""
+    box = await page.locator(selector).first.bounding_box()
+    if not box:
+        raise ValueError(f"无法获取拖拽元素的包围盒: {selector}")
+    cx = float(box["x"]) + float(box["width"]) * (0.45 + random.random() * 0.1)
+    cy = float(box["y"]) + float(box["height"]) * (0.45 + random.random() * 0.1)
+    return await smooth_drag(
+        page,
+        cx,
+        cy,
+        distance_x,
+        distance_y,
+        profile=profile,
+        overshoot=overshoot,
+    )
 
 
 async def capture_har(

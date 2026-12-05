@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from urllib.parse import parse_qsl, urlsplit
 
+from libs._utils.kinematics import interpolate_drag_2d
 from libs.ai.har_pipeline import split_auth_lifecycle_flows
 from libs.ai.har_redaction import known_credentials, redact_text, redact_url
 from libs.parse_url import parse_url
@@ -565,6 +566,39 @@ def validate_ui_action(raw: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def expand_swipe_kinematics(
+    step: Dict[str, Any],
+    *,
+    viewport_width: float = 360.0,
+    viewport_height: float = 800.0,
+    seed: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """Expand a normalized Android swipe step into a Minimum-Jerk touch trajectory."""
+    validated = validate_ui_action(step) if "nx2" not in step or step.get("type") != "swipe" else step
+    if validated.get("type") != "swipe":
+        raise ValueError("仅支持对 swipe 动作生成触控运动学轨迹")
+    vw = max(1.0, float(viewport_width))
+    vh = max(1.0, float(viewport_height))
+    pts = interpolate_drag_2d(
+        float(validated["nx"]) * vw,
+        float(validated["ny"]) * vh,
+        float(validated["nx2"]) * vw,
+        float(validated["ny2"]) * vh,
+        profile="touch",
+        duration_ms=float(validated.get("duration_ms") or 280),
+        seed=seed,
+    )
+    return [
+        {
+            "nx": round(min(1.0, max(0.0, float(pt["x"]) / vw)), 4),
+            "ny": round(min(1.0, max(0.0, float(pt["y"]) / vh)), 4),
+            "t": int(pt["t"]),
+            "radius": float(pt["radius"]),
+        }
+        for pt in pts
+    ]
+
+
 def build_apk_ui_macro(
     steps: Sequence[Dict[str, Any]],
     site_name: str = "App UI 兜底任务",
@@ -608,6 +642,13 @@ async def replay_apk_ui_macro(
     if not isinstance(raw_steps, list) or not raw_steps or len(raw_steps) > APK_MACRO_MAX_STEPS:
         raise ValueError("apk_ui_macro 缺少合法动作序列")
     steps = [validate_ui_action(s) for s in raw_steps]
+    enriched_steps = [
+        {**s, "trajectory": expand_swipe_kinematics(s)}
+        if s["type"] == "swipe" and "trajectory" not in s
+        else s
+        for s in steps
+    ]
+    exec_macro = {**macro, "steps": enriched_steps}
 
     out_env = dict(env or {})
     variables = dict(out_env.get("variables") or {})
@@ -621,7 +662,7 @@ async def replay_apk_ui_macro(
     try:
         if rpc_runner is not None:
             fn = getattr(rpc_runner, "replay", rpc_runner)
-            result = await _maybe_await(fn(macro, out_env))
+            result = await _maybe_await(fn(exec_macro, out_env))
         else:
             rpc_url = os.getenv("QD_APK_SANDBOX_RPC", "").strip()
             if not rpc_url:
@@ -635,7 +676,7 @@ async def replay_apk_ui_macro(
                 async with aiohttp.ClientSession() as client:
                     async with client.post(
                         rpc_url,
-                        json={"action": "replay_ui_macro", "macro": macro, "variables": variables},
+                        json={"action": "replay_ui_macro", "macro": exec_macro, "variables": variables},
                         timeout=aiohttp.ClientTimeout(total=45),
                     ) as resp:
                         if resp.status >= 400:
