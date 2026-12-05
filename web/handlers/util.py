@@ -568,6 +568,19 @@ class DdddOcrServer:
     ):
         if comparison:
             return self.slide.slide_comparison(imgtarget, imgbg)
+        if imgbg:
+            try:
+                from libs.ml_artifacts.inference import estimate_patch_offset as _fast_patch
+                fast = _fast_patch(imgbg)
+                if fast is not None:
+                    return {
+                        "target_y": 0,
+                        "target": fast["target"],
+                        "x_norm": fast["x_norm"],
+                        "conf": fast["conf"],
+                    }
+            except Exception:
+                pass
         if not simple_target:
             try:
                 return self.slide.slide_match(imgtarget, imgbg)
@@ -682,6 +695,72 @@ def get_ddddocr_server() -> Optional[DdddOcrServer]:
         )
         return None
     return _ddddocr_singleton
+
+
+def estimate_patch_offset(
+    img_bytes,
+    *,
+    imgtarget: bytes = b"",
+    width: float = 300.0,
+    conf_threshold: float = 0.55,
+    fallback_fn=None,
+):
+    """尝试轻量 ONNX 凹槽横向配准快速通道; 缺依赖/坏图像/低置信度时 100% 静默回退至 ddddocr 或外部回调。"""
+    try:
+        from libs.ml_artifacts.inference import estimate_patch_offset as _ml_patch
+        fast = _ml_patch(img_bytes, width=width, conf_threshold=conf_threshold)
+        if fast is not None:
+            return fast
+    except Exception:
+        pass
+
+    try:
+        server = get_ddddocr_server()
+        if server is not None:
+            raw = img_bytes if isinstance(img_bytes, (bytes, bytearray)) else base64.b64decode(str(img_bytes))
+            if imgtarget:
+                return server.slide.slide_match(imgtarget, bytes(raw), simple_target=True)
+            boxes = server.detection(bytes(raw))
+            if boxes:
+                b0 = boxes[0]
+                return {
+                    "target": [int(b0[0]), int(b0[1]), int(b0[2]), int(b0[3])],
+                    "offset_px": round(float(b0[0]), 2),
+                    "x_px": round((float(b0[0]) + float(b0[2])) * 0.5, 2),
+                    "fallback": "ddddocr",
+                }
+    except Exception:
+        pass
+
+    if callable(fallback_fn):
+        try:
+            return fallback_fn(img_bytes)
+        except Exception:
+            return None
+    return None
+
+
+def estimate_rotation_angle(
+    img_bytes,
+    *,
+    conf_threshold: float = 0.35,
+    fallback_fn=None,
+):
+    """尝试轻量 ONNX 同心圆旋转角快速通道; 缺依赖/坏图像/低置信度时 100% 静默回退至外部回调或 None。"""
+    try:
+        from libs.ml_artifacts.inference import estimate_rotation_angle as _ml_rot
+        fast = _ml_rot(img_bytes, conf_threshold=conf_threshold)
+        if fast is not None:
+            return fast
+    except Exception:
+        pass
+
+    if callable(fallback_fn):
+        try:
+            return fallback_fn(img_bytes)
+        except Exception:
+            return None
+    return None
 
 
 async def get_img_from_url(imgurl):

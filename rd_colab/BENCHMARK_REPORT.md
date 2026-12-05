@@ -1,4 +1,99 @@
-# QD 脱敏 HAR 摘要分类实验
+# QD 算法与模型实验报告（C1 / C2 / C3 / C4）
+
+## 2026-12-05 C2 纯矩阵流量嗅探徽章与 C4 移动端 GUI 视觉清障验收
+
+在基线提交 `7db630f`（532 passed）基础上完成 **C2 14 维抓包分类器纯矩阵化与 App Studio 非破坏性提示徽章激活**，以及 **C4 移动端屏幕弹窗清障与签到控件定位模型** 云端 Tesla T4 训练、独立 OOD 盲测、本机单核端到端择优落盘与 `apk_ui_macro` 自愈回放闭环。`requirements.txt` 保持零重依赖污染（未引入 `torch`、`torchvision` 或 `opencv-python`），训练用 Colab T4 会话已在产物拉回核验后立即销毁。
+
+### 1. C2 纯矩阵批量打分与零丢包软提示徽章
+
+- **离线权重提取与零依赖加载**：从已冻结的 `4,687` 字节 14 维静态 INT8 ONNX 资产（SHA-256 `5a36763565a6838a453dd2429dea8a69e03a9256929fddb0189be2a2552ea40c`）提取精确 QDQ 尺度、零点、整型权重与偏置至无压缩 [c2_compact_weights.npz](../libs/ml_artifacts/c2_compact_weights.npz)（**`3,596` 字节**，SHA-256 `8f67146a07d200764f148f7466b525e339c8f0bd9611b191b78c3a0b5ec5c5b2`，热读取中位耗时 `0.0837 ms`），由纯 NumPy 矩阵前向模块 [c2_stream_scorer.py](../libs/ml_artifacts/c2_stream_scorer.py) 直接执行 6 阶段定点等价矩阵运算，全程不导入 `onnxruntime`。
+- **与原 ONNX 数值对齐校验**：在 `2,048` 条合成摘要、`500` 条原始抓包事务与 `32` 条量化饱和边界样本上对拍原 `CPUExecutionProvider`（`ORT_DISABLE_ALL` 参考图），logits 最大绝对误差 **`max_abs_diff_vs_onnx = 0.0`（`< 1e-5` 门禁）**，`argmax` 类别一致率 **`100.00%`（`1.0`）**。
+- **本机 500 条不重复抓包完整入口压测**（含预编译特征提取 + 批量矩阵前向 + 只读徽章字典封装，单进程禁用 GC 连续计时 200 轮）：[本机矩阵实测记录](c2_har_sniffer/results/c2_matrix_benchmark.json)
+
+| 方案口径 | 批处理规模 | P50 耗时 | P95 耗时 | P99 耗时 | 较历史 `91.80 ms` 加速比 | `< 10.0 ms` 门禁 |
+|---|---:|---:|---:|---:|---:|---|
+| 历史逐条特征 + ORT 跨边界调用 | 500 条 | — | — | 91.8005 ms | 1.00× | 未通过 |
+| **C2 纯 NumPy 向量化矩阵前向（当前）** | **500 条** | **6.1353 ms** | **6.4099 ms** | **6.8208 ms** | **13.46×** | **通过** |
+
+- **零丢包契约与 UI 软徽章接线**（[apk_workbench.py](../libs/apk_workbench.py)、[app_studio.js](../web/static/js/app_studio.js)、[test_prop_c2_zero_drop.py](../tests/property/test_prop_c2_zero_drop.py)）：仅附加只读字段 `ai_hint_tag`、`ai_hint_confidence`、`ai_hint_badge`（`CHECKIN_ACTION -> ✨ 疑似签到`、`TOKEN_REFRESH -> 🔑 凭证续期`、`AUTH_LOGIN -> 🛡️ 登录鉴权`）及前端可逆软排序按钮，`Hypothesis` 属性测试证明任意 $N$ 条抓包（含强制 `0.999` 置信度 `NOISE_TRACKING` 与 `1,025` 条大流式/HAR 导入）100% 原样保留 $N$ 条抓包，零丢弃、零隐藏、零截断。
+
+### 2. C4 移动端 GUI 清障与控件定位模型产物与盲测精度
+
+- **落盘路径**：[app_gui_grounding_v1.onnx](../libs/ml_artifacts/app_gui_grounding_v1.onnx)（选中紧凑 FP32 权重，输入 `gui_input: 1×3×256×144`，输出 `dets_map: 1×8×32×18` + 纯 NumPy 类内 NMS）
+- **骨干参数量**：`132,680`（`< 900,000` 上限）
+- **精确字节数**：**`553,735` 字节**（`0.5281 MB` ≤ `3.5 MB` 门禁）
+- **SHA-256**：`0f8d7bc54b765a457bea941431d691c058a37074115b66172ee59ed34ea471c1`
+- **Static INT8 QDQ 候选对照**：`266,279` 字节（SHA-256 `942aab893e8dfbb12206befd014ff66a9b7ce0afc7df5d7bedf0f4a1b3f2dc5c`）。[云端训练与盲测记录](c4_gui_grounding/results/cloud_training_and_ood.json) · [本机端到端实测记录](c4_gui_grounding/results/local_benchmark.json)
+- **独立 OOD 盲测精度（4,200 帧物理隔离盲测竖屏图）**：云端训练共使用 `149,760` 帧多主题合成界面（种子 `20261240`，其中纯几何无字 `×` 占弹窗样本 `55.0%`、不含 `"签到"` 字样的泛化打卡控件占 `80.2%`；80,000 帧含图集构建总渲染耗时 `15.77s`，吞吐 `5,074 fps`）。模型冻结导出并锁定哈希后，首次导入独立盲测脚本 [synth_ood_blind.py](c4_gui_grounding/synth_ood_blind.py)（盲测种子 `94817263`）生成 `4,200` 帧未见深色/节日高饱和皮肤、独立字体/图标画法、未见竖屏宽高比（`9:16` / `9:19.5` / `9:21`）与物理隔离遮罩透明度区间（`[0.42, 0.54]` 与 `[0.74, 0.84]`）样本（含弹窗 `2,600` 帧、无弹窗正常页 `1,600` 帧）：
+
+| 候选版本 | 文件大小 | 四类 `mAP@0.5` | 分项 AP (`MODAL / NAV / CHECKIN / SIGNED`) | `MODAL_DISMISS` 框内点击命中率 (`@0.82`) | 正常页弹窗误报率 (`@0.82`) | OOD 精度门禁 |
+|---|---:|---:|---:|---:|---:|---|
+| **紧凑 FP32（入选落盘）** | **553,735 B (0.53 MB)** | **0.9392** | **0.9355 / 0.9590 / 0.8851 / 0.9770** | **93.69% (2436/2600)** | **1.25% (20/1600)** | **全部通过**（≥0.88, ≥93%, <1.5%） |
+| Static INT8 QDQ（淘汰） | 266,279 B (0.25 MB) | 0.9216 | 0.9166 / 0.9647 / 0.8472 / 0.9581 | 91.85% (2388/2600) | 1.19% (19/1600) | 未达 93% 框内命中门禁 |
+
+### 3. C4 本机单核端到端耗时对比（含竖屏图解码 + Resize + NumPy 归一化 + ORT 推理 + NumPy NMS）
+
+固定 `CPUExecutionProvider / ORT_SEQUENTIAL / intra_op_num_threads=1 / inter_op_num_threads=1`，预热 15 帧后连续测量 **100 帧不重复竖屏 PNG/JPEG 截图**（覆盖 `360×640`、`360×780`、`360×840`）：
+
+| 候选版本 | 100 帧单核 E2E P50 | 100 帧单核 E2E P95 | 100 帧单核 E2E P99 | `< 12.0 ms` 时延门禁 |
+|---|---:|---:|---:|---|
+| **紧凑 FP32（入选落盘）** | **7.4140 ms** | **9.4524 ms** | **10.1911 ms** | **通过** |
+| Static INT8 QDQ（淘汰） | 14.7629 ms | 16.7501 ms | 17.4451 ms | 未通过（深度可分离卷积 QDQ 重排开销） |
+
+### 4. `apk_ui_macro` 自愈回放闭环与双条件全量回归
+
+- **自愈回放与空载零开销**（[inference.py](../libs/ml_artifacts/inference.py)、[apk_workbench.py](../libs/apk_workbench.py)、[test_gui_grounding_c4.py](../tests/test_gui_grounding_c4.py)）：`guard_and_resolve_step` 与 `replay_apk_ui_macro` 支持最多 3 次防死循环 `MODAL_DISMISS` 自动清障点击（`conf >= 0.82`）、语义锚点偏移吸附（`ANCHOR_SNAPPED`）、回放后 `SIGNED_BADGE` 幂等成功判定（`ALREADY_SIGNED / SUCCESS`），并在无 `onnxruntime`、模型缺失或低置信度时 100% 静默回退至原始归一化坐标。子进程审计钩子验证 `import worker, libs.fetcher, libs.apk_workbench` 时 `'onnxruntime' not in sys.modules` 且打开 `.onnx` 文件数为 `0`。
+
+| 全量回归条件 | 运行环境 | pytest 结果 | 跳过 |
+|---|---|---|---:|
+| **已安装 `onnxruntime` (1.32.0)** | 本机 CPython 3.12.10 | **604 passed in 285.19s** | **0** |
+| **`monkeypatch` 模拟无 `onnxruntime`** | 本机 CPython 3.12.10 (`-p no_ort_plugin`) | **604 passed in 344.07s** | **0** |
+
+---
+
+## 2026-12-05 C3 运动学插值器与 C1 双头几何视觉配准验收
+
+在基线提交 `fc788b0`（516 passed）基础上完成纯标准库 UI 运动学平滑插值器（C3）与轻量级双头几何视觉配准模型（C1）云端 GPU 训练、独立 OOD 盲测、本机单核端到端择优落盘与按需懒加载接线。`requirements.txt` 保持零重依赖污染（未引入 `torch`、`torchvision` 或 `opencv-python`），训练用 Colab Tesla T4 会话已在产物拉回核验后立即销毁（`colab sessions` 活动会话数为 0）。
+
+### 1. C1 模型产物、体积与哈希
+
+- **落盘路径**：[vision_reg_v1.onnx](../libs/ml_artifacts/vision_reg_v1.onnx)（选中紧凑 FP32 `If(is_patch)` 单分支执行图）
+- **骨干参数量**：`150,622`（`< 800,000` 上限）
+- **精确字节数**：**`863,910` 字节**（`0.8239 MB` ≤ `3.5 MB` 门禁）
+- **SHA-256**：`75d0f11154552af0d3336d0bae3a679426c6ca2a15bfb6b53b0b2bf675399657`
+- **云端原始平坦图对照**：FP32 `851,472` 字节（SHA-256 `9cc0145edf249d7349e8313d88bd339048de5daf7555980e0d0178e836e51141`）；Static INT8 QDQ `469,880` 字节（`If` 封装后 `473,348` 字节，SHA-256 `2628faa0253bb77456fb87c5c83252a5a1ee58e7b8209ed6814e3e339b85e86e`）。FP32 `If` 封装与 2D 傅里叶矩阵折叠为纯无参图等价改写（Head A 最大浮点差 `0.0`，Head B 最大浮点差 `3.01e-6`）。[云端训练与盲测记录](c1_vision_reg/results/cloud_training_and_ood.json) · [本机端到端实测记录](c1_vision_reg/results/local_benchmark.json)
+
+### 2. 独立 OOD 盲测精度（6,400 张物理隔离盲测图）
+
+云端训练共使用 `358,400` 张合成图像（Head A `179,200` 张 + Head B `179,200` 张，训练种子 `20261205`）。模型冻结导出后，由独立脚本 [synth_ood_blind.py](c1_vision_reg/synth_ood_blind.py)（盲测种子 `90817263`）生成 `6,400` 张训练期未见频段、未见凹槽轮廓（梯形/圆弧拱顶/胶囊/斜切六边形，强制附带 1~2 个无高光或异对比度干扰块）、未见阴影透明度区间、内圆独立亮度/对比度/色相微扰 + 高斯接缝羽化及 JPEG `QF 55~75` 压缩图像（Head A `3,200` 张 + Head B `3,200` 张）：
+
+| 候选版本 | 文件大小 | Head A `\|Δx\| ≤ 4px` (300px) | Head A MAE | Head B 旋转 MAE | Head B `\|Δθ\| ≤ 8°` | OOD 精度门禁 |
+|---|---:|---:|---:|---:|---:|---|
+| **紧凑 FP32（入选落盘）** | **863,910 B (0.82 MB)** | **100.00% (3200/3200)** | **0.8286 px** | **3.2186°** | **95.84% (3067/3200)** | **通过**（≥93%, ≤4.0°, ≥92%） |
+| Static INT8 QDQ（淘汰） | 473,348 B (0.45 MB) | 100.00% (3200/3200) | 0.8954 px | 20.7951° | 68.59% (2195/3200) | 未通过（极坐标谐波量化失真） |
+
+### 3. 本机单核端到端耗时对比（含 Pillow 解码 + Resize + NumPy 归一化 + ORT 推理）
+
+本机环境为 Windows 11 ARM64（CPython 3.12.10 `win-amd64`、ONNX Runtime `1.32.0`、Pillow `12.2.0`、NumPy `2.4.4`），固定 `intra_op_num_threads=1, inter_op_num_threads=1, ORT_SEQUENTIAL`，每个任务预热 15 张后连续推理 **200 张不重复盲测 JPEG 图像**，从公开入口 `estimate_patch_offset(img_bytes)` / `estimate_rotation_angle(img_bytes)` 完整计时：
+
+| 候选版本 | Head A (200 张) P50 / P99 | Head B (200 张) P50 / P99 | 合并 400 张 P50 / P99 | 最差单头 P99 | `< 8.0 ms` 时延门禁 |
+|---|---:|---:|---:|---:|---|
+| **紧凑 FP32（入选落盘）** | **1.5872 ms / 3.1928 ms** | **4.5951 ms / 6.7617 ms** | **4.3637 ms / 6.3968 ms** | **6.7617 ms** | **通过** |
+| Static INT8 QDQ（淘汰） | 2.7902 ms / 4.8450 ms | 10.3875 ms / 22.4202 ms | 5.8650 ms / 21.7742 ms | 22.4202 ms | 未通过（小卷积 QDQ 重排开销） |
+
+### 4. C3 最小加加速度插值器、懒加载断言与双条件全量回归
+
+- **C3 运动学插值器**（[kinematics.py](../libs/_utils/kinematics.py)）：纯标准库实现五次多项式最小加加速度基底 $s(\tau)=10\tau^3-15\tau^4+6\tau^5$、精确解析步进 Ornstein-Uhlenbeck 法向/切向微扰、概率末端过冲回拉，以及 `mouse`（`8~18ms`）/ `touch`（`6~14ms` + `radius`）双剖面；已注册 `min_jerk_track` Jinja2 过滤器并接入 Playwright 平滑拖拽与 APK UI 宏滑动轨迹扩展。`Hypothesis` 属性门禁（[test_prop_kinematics.py](../tests/property/test_prop_kinematics.py)）对 $D \in [40, 360]$ 验证终点误差 $\le 1\text{ px}$、时间戳严格单调递增、瞬时速度 $< 4.5\text{ px/ms}$ 及同距离连续采样 50 次轨迹两两不坍缩。
+- **空载零开销与优雅回退**（[inference.py](../libs/ml_artifacts/inference.py)、[test_vision_reg_c1.py](../tests/test_vision_reg_c1.py)）：独立子进程挂载 `sys.addaudithook` 与 `tracemalloc` 验证 `import worker, libs.fetcher` 时：`onnxruntime` 不在 `sys.modules` 中、`libs.ml_artifacts` 不在 `sys.modules` 中、打开 `.onnx` 文件数为 `0`、ML/ORT 相关堆内存增量为 **`0` 字节**。缺失 `onnxruntime`、损坏字节流或预测置信度低于阈值时 100% 静默回退至原有 `ddddocr` / 外部接口路径。
+
+| 全量回归条件 | 运行环境 | pytest 结果 | 跳过 |
+|---|---|---|---:|
+| **已安装 `onnxruntime` (1.32.0)** | 本机 CPython 3.12.10 | **532 passed in 299.96s** | **0** |
+| **`monkeypatch` 模拟无 `onnxruntime`** | 本机 CPython 3.12.10 (`-p no_ort_plugin`) | **532 passed in 269.16s** | **0** |
+
+---
+
+## C2 脱敏 HAR 摘要分类实验历史记录
 
 2026-12-04 在本地分支 `codex/qd-har-classifier` 验收。基线 `a093aae` 与 `06d045e` 拥有相同的 Git tree。
 

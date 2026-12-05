@@ -1,0 +1,88 @@
+{
+  "python": "3.12.10",
+  "numpy": "2.4.4",
+  "pillow": "12.2.0",
+  "onnx": "1.23.2",
+  "onnxruntime": "1.32.0",
+  "torch_installed": false,
+  "oracle": {
+    "frames": 12,
+    "classes": {
+      "MODAL_DISMISS": 8,
+      "NAV_PROFILE_TAB": 4,
+      "CHECKIN_TRIGGER": 2,
+      "SIGNED_BADGE": 1
+    },
+    "oracle_map50": 1.0,
+    "jittered_boxes_map50": 1.0,
+    "injected_errors_map50": 0.95,
+    "injected_errors_at_0.82": {
+      "modal_frames": 8,
+      "modal_free_frames": 4,
+      "point_hits": 7,
+      "false_positive_frames": 1,
+      "point_in_box_hit_rate": 0.875,
+      "modal_free_fpr": 0.25
+    },
+    "formats": [
+      "JPEG",
+      "PNG"
+    ],
+    "native_heights": [
+      640,
+      780,
+      840
+    ]
+  },
+  "training_art": {
+    "atlas_seconds_cpu": 2.1074820419999014,
+    "page_textures": 192,
+    "sq_control_sprites": 1152,
+    "wide_control_sprites": 960,
+    "distinct_control_sprites": 1539,
+    "panel_textures": 256,
+    "scheduled_frames": 89600,
+    "modal": 44800,
+    "pure_cross": 24640,
+    "checkin": 24640,
+    "checkin_without_named_text": 19681
+  },
+  "development": {
+    "rendered_frames": 32,
+    "modal": 19,
+    "underconfident_fixture_calibrated": true
+  },
+  "untrained_ort_fixture": {
+    "opset": 17,
+    "static_qdq_calibration_frames": 256,
+    "timed_unique_images_per_fixture": 100,
+    "hash_rejection": true,
+    "fastest_passing_selection": true,
+    "existing_deployment_preserved_on_failure": true
+  },
+  "blind_corpus": {
+    "seed": 94817263,
+    "scheduled_frames": 4200,
+    "scheduled_counts": {
+      "modal": 2600,
+      "textless_cross": 1600,
+      "modal_free": 1600,
+      "checkin": 845,
+      "checkin_without_named_text": 785
+    },
+    "full_rendered_frames": 0,
+    "paired_ort_fixture_evaluation_frames": 0,
+    "ordered_frames_sha256": null,
+    "rendered_foreground_objects": {}
+  },
+  "sparse_decoder": {
+    "median_block_mean_us_by_input_peaks": {
+      "2": 15.86652049991244,
+      "12": 39.4112709991532,
+      "14": 40.16812499958178
+    },
+    "calls_per_block": 2000,
+    "blocks": 7,
+    "top_k": 12
+  }
+}

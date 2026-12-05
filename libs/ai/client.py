@@ -109,3 +109,48 @@ class AIClient:
         from libs.ai.redact import redact_secrets
 
         logger_ai.warning("AI 调用失败: %s", redact_secrets(str(exc)))
+
+    def estimate_patch_offset(
+        self,
+        img_bytes: Any,
+        *,
+        width: float = 300.0,
+        conf_threshold: float = 0.55,
+        fallback_fn: Any = None,
+    ) -> Any:
+        """视觉客户端调用前的本地轻量凹槽配准快速通道，低置信度或异常时静默回退。"""
+        try:
+            from libs.ml_artifacts.inference import estimate_patch_offset as _ml_patch
+            res = _ml_patch(img_bytes, width=width, conf_threshold=conf_threshold)
+            if res is not None:
+                return res
+        except Exception:
+            pass
+        if callable(fallback_fn):
+            try:
+                return fallback_fn(img_bytes)
+            except Exception:
+                return None
+        return None
+
+    def estimate_rotation_angle(
+        self,
+        img_bytes: Any,
+        *,
+        conf_threshold: float = 0.35,
+        fallback_fn: Any = None,
+    ) -> Any:
+        """视觉客户端调用前的本地轻量同心圆旋转角快速通道，低置信度或异常时静默回退。"""
+        try:
+            from libs.ml_artifacts.inference import estimate_rotation_angle as _ml_rot
+            res = _ml_rot(img_bytes, conf_threshold=conf_threshold)
+            if res is not None:
+                return res
+        except Exception:
+            pass
+        if callable(fallback_fn):
+            try:
+                return fallback_fn(img_bytes)
+            except Exception:
+                return None
+        return None

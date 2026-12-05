@@ -93,6 +93,9 @@ from libs._utils.jinja_filters import (
     regex_escape,
     ternary,
     mandatory,
+    min_jerk_track,
+    estimate_patch_offset,
+    estimate_rotation_angle,
     jinja_globals,
     jinja_inner_globals,
 )

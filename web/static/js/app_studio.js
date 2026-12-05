@@ -14,6 +14,7 @@
     activeFlowId: null,
     activeKind: 'ALL',
     aiOnly: false,
+    hintSort: false,
     search: '',
     inspTab: 'headers',
     synthesized: null,
@@ -57,6 +58,7 @@
     splitRight: $('#as-splitter-right'),
     search: $('#as-search'),
     aiOnly: $('#as-ai-only'),
+    hintSort: $('#as-hint-sort'),
     flowList: $('#as-flow-list'),
     inspector: $('#as-inspector'),
     inspClose: $('#as-insp-close'),
@@ -209,14 +211,32 @@
     el.inspBody.appendChild(pre);
   }
 
+  const hintRanks = new Map([['CHECKIN_ACTION', 0], ['TOKEN_REFRESH', 1], ['AUTH_LOGIN', 2]]);
+
+  function hintSortRank(item) {
+    return !item.noise && item.ai_hint_confidence >= 0.45 ? (hintRanks.get(item.ai_hint_tag) ?? 3) : 3;
+  }
+
+  function appendFlowEntry(entry) {
+    if (state.entries.some((e) => e.seq === entry.seq && e.id === entry.id)) return;
+    state.entries.push(entry);
+    if (entry.ai_tag) state.checkedIds.add(entry.id);
+    renderFlowList(entry.id);
+  }
+
   function filteredEntries() {
     const q = state.search.trim().toLowerCase();
-    return state.entries.filter((item) => {
+    const list = state.entries.filter((item) => {
       if (state.activeKind !== 'ALL' && item.kind !== state.activeKind) return false;
-      if (state.aiOnly && !item.ai_tag) return false;
+      if (state.aiOnly && !item.ai_tag && !item.ai_hint_badge && !hintRanks.has(item.ai_hint_tag)) return false;
       if (!q) return true;
-      const hay = `${item.method} ${item.host} ${item.path} ${item.url} ${item.ai_label}`.toLowerCase();
+      const hay = `${item.method || ''} ${item.host || ''} ${item.path || ''} ${item.url || ''} ${item.ai_label || ''} ${item.ai_hint_badge || ''} ${item.ai_hint_tag || ''}`.toLowerCase();
       return hay.includes(q);
+    });
+    if (!state.hintSort) return list;
+    return list.sort((a, b) => {
+      const rank = hintSortRank(a);
+      return rank - hintSortRank(b) || (rank === 3 ? 0 : b.ai_hint_confidence - a.ai_hint_confidence);
     });
   }
 
@@ -275,6 +295,13 @@
         badge.className = 'as-ai-badge';
         badge.textContent = `${item.ai_tag === 'checkin' ? '✨' : '🔑'} ${item.ai_label}`;
         badgeSlot.appendChild(badge);
+      } else if (item.ai_hint_badge) {
+        const hintBadge = document.createElement('span');
+        hintBadge.className = 'as-ai-badge';
+        hintBadge.textContent = String(item.ai_hint_badge);
+        const pct = Math.round(Math.max(0, Math.min(1, Number(item.ai_hint_confidence) || 0)) * 100);
+        hintBadge.title = `C2 协议嗅探提示 (${pct}%) · 仅供参考，不丢弃任何抓包`;
+        badgeSlot.appendChild(hintBadge);
       } else if (item.noise) {
         const nTag = document.createElement('span');
         nTag.className = 'as-muted';
@@ -348,11 +375,7 @@
         if (Array.isArray(msg.data.ui_actions)) updateMacroUi(msg.data.ui_actions.length);
         renderFlowList();
       } else if (msg.type === 'flow' && msg.data) {
-        if (!state.entries.some((e) => e.id === msg.data.id)) {
-          state.entries.push(msg.data);
-          if (msg.data.ai_tag) state.checkedIds.add(msg.data.id);
-          renderFlowList(msg.data.id);
-        }
+        appendFlowEntry(msg.data);
       } else if (msg.type === 'macro_step' && msg.data) {
         updateMacroUi(msg.data.macro_count);
       } else if (msg.type === 'state' && msg.data) {
@@ -447,11 +470,7 @@
       body: JSON.stringify(payload),
     });
     if (typeof res.macro_count === 'number') updateMacroUi(res.macro_count);
-    if (res.entry && !state.entries.some((e) => e.id === res.entry.id)) {
-      state.entries.push(res.entry);
-      if (res.entry.ai_tag) state.checkedIds.add(res.entry.id);
-      renderFlowList(res.entry.id);
-    }
+    if (res.entry) appendFlowEntry(res.entry);
   }
 
   async function recordUiEvent(payload) {
@@ -765,6 +784,13 @@
     el.aiOnly.setAttribute('aria-pressed', String(state.aiOnly));
     renderFlowList();
   });
+  if (el.hintSort) {
+    el.hintSort.addEventListener('click', () => {
+      state.hintSort = !state.hintSort;
+      el.hintSort.setAttribute('aria-pressed', String(state.hintSort));
+      renderFlowList();
+    });
+  }
   el.search.addEventListener('input', () => { state.search = el.search.value; renderFlowList(); });
 
   document.querySelectorAll('[data-insp-tab]').forEach((btn) => {

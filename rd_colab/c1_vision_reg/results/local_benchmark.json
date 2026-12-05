@@ -1,0 +1,148 @@
+{
+  "measured_utc": "2026-12-05T03:18:11.631856+00:00",
+  "environment": {
+    "python": "3.12.10",
+    "python_platform": "win-amd64",
+    "native_machine": "ARM64",
+    "os": "Windows-11-10.0.26200-SP0",
+    "logical_cpus": 4,
+    "onnxruntime": "1.32.0",
+    "numpy": "2.4.4",
+    "pillow": "12.2.0"
+  },
+  "affinity": {
+    "pinned_to": null,
+    "mode": "ort_single_thread"
+  },
+  "protocol": {
+    "intra_op_num_threads": 1,
+    "inter_op_num_threads": 1,
+    "warmup_images_per_head": 15,
+    "unique_blind_images_per_head": 200,
+    "includes_jpeg_decode_resize_and_numpy_norm": true,
+    "max_model_bytes": 3500000,
+    "latency_p99_limit_ms": 8.0
+  },
+  "local_candidates": {
+    "fp32": {
+      "file": "opt_if_fp32.onnx",
+      "model_bytes": 863910,
+      "model_mb": 0.8239,
+      "model_sha256": "75d0f11154552af0d3336d0bae3a679426c6ca2a15bfb6b53b0b2bf675399657",
+      "size_gate_passed": true,
+      "patch_200_ms": {
+        "p50": 1.5872,
+        "p95": 2.0166,
+        "p99": 3.1928,
+        "mean": 1.6942,
+        "max": 4.4636
+      },
+      "rot_200_ms": {
+        "p50": 4.5951,
+        "p95": 5.8355,
+        "p99": 6.7617,
+        "mean": 4.8691,
+        "max": 9.1332
+      },
+      "pooled_400_ms": {
+        "p50": 4.3637,
+        "p95": 5.5118,
+        "p99": 6.3968,
+        "mean": 3.2817,
+        "max": 9.1332
+      },
+      "worst_head_p99_ms": 6.7617,
+      "local_200_patch_hit_4px": 1.0,
+      "local_200_rot_mae_deg": 2.1986,
+      "local_200_rot_hit_8deg": 0.975,
+      "ood_gate_passed": true,
+      "latency_gate_passed": true,
+      "all_gates_passed": true
+    },
+    "int8": {
+      "file": "opt_if_int8.onnx",
+      "model_bytes": 473348,
+      "model_mb": 0.4514,
+      "model_sha256": "2628faa0253bb77456fb87c5c83252a5a1ee58e7b8209ed6814e3e339b85e86e",
+      "size_gate_passed": true,
+      "patch_200_ms": {
+        "p50": 2.7902,
+        "p95": 3.5849,
+        "p99": 4.845,
+        "mean": 2.9487,
+        "max": 5.865
+      },
+      "rot_200_ms": {
+        "p50": 10.3875,
+        "p95": 20.8086,
+        "p99": 22.4202,
+        "mean": 11.862,
+        "max": 22.7046
+      },
+      "pooled_400_ms": {
+        "p50": 5.865,
+        "p95": 19.7398,
+        "p99": 21.7742,
+        "mean": 7.4054,
+        "max": 22.7046
+      },
+      "worst_head_p99_ms": 22.4202,
+      "local_200_patch_hit_4px": 1.0,
+      "local_200_rot_mae_deg": 15.3299,
+      "local_200_rot_hit_8deg": 0.745,
+      "ood_gate_passed": false,
+      "latency_gate_passed": false,
+      "all_gates_passed": false
+    }
+  },
+  "cloud_ood_summary": {
+    "fp32": {
+      "model_bytes": 851472,
+      "model_mb": 0.812,
+      "model_sha256": "9cc0145edf249d7349e8313d88bd339048de5daf7555980e0d0178e836e51141",
+      "ood_patch_samples": 3200,
+      "ood_patch_hit_4px": 1.0,
+      "ood_patch_hit_3px": 0.999687,
+      "ood_patch_mae_px": 0.8286,
+      "ood_patch_mean_conf": 0.9834,
+      "ood_rot_samples": 3200,
+      "ood_rot_mae_deg": 3.2186,
+      "ood_rot_hit_8deg": 0.958438,
+      "ood_rot_hit_5deg": 0.894375,
+      "cloud_cpu_200_patch_ms": {
+        "p50": 7.5087,
+        "p99": 9.8691
+      },
+      "cloud_cpu_200_rot_ms": {
+        "p50": 5.1571,
+        "p99": 7.2543
+      }
+    },
+    "int8": {
+      "model_bytes": 469880,
+      "model_mb": 0.4481,
+      "model_sha256": "e3c12d05466789c175098443ed8a3f72e877f9b3777c4adc9c19d93a4449ab3e",
+      "ood_patch_samples": 3200,
+      "ood_patch_hit_4px": 1.0,
+      "ood_patch_hit_3px": 1.0,
+      "ood_patch_mae_px": 0.8954,
+      "ood_patch_mean_conf": 0.9834,
+      "ood_rot_samples": 3200,
+      "ood_rot_mae_deg": 20.7951,
+      "ood_rot_hit_8deg": 0.685937,
+      "ood_rot_hit_5deg": 0.60625,
+      "cloud_cpu_200_patch_ms": {
+        "p50": 8.5427,
+        "p99": 13.393
+      },
+      "cloud_cpu_200_rot_ms": {
+        "p50": 8.1361,
+        "p99": 13.1028
+      }
+    }
+  },
+  "selected_variant": "fp32",
+  "deployed_path": "libs/ml_artifacts/vision_reg_v1.onnx",
+  "deployed_bytes": 863910,
+  "deployed_sha256": "75d0f11154552af0d3336d0bae3a679426c6ca2a15bfb6b53b0b2bf675399657"
+}

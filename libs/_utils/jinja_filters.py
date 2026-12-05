@@ -43,6 +43,7 @@ from libs._utils.crypto import (
     nonce, rsa_encrypt, secure_hash_s, timestamp_ms, to_uuid, totp, uuid4,
 )
 from libs._utils.datetime_fmt import get_date_time, timestamp
+from libs._utils.kinematics import min_jerk_track
 
 logger_util = Log('QD.Http.Util').getlogger()
 
@@ -447,6 +448,52 @@ def mandatory(value, msg=None):
 
 
 # ---------------------------------------------------------------------------
+# Lazy vision registration filters (strictly deferred imports for zero idle overhead)
+# ---------------------------------------------------------------------------
+
+def estimate_patch_offset(img_bytes: Any, width: float = 300.0, conf_threshold: float = 0.55) -> Any:
+    """Estimate horizontal notch patch offset; silently falls back to ddddocr or None."""
+    try:
+        from libs.ml_artifacts.inference import estimate_patch_offset as _ml_patch
+        res = _ml_patch(img_bytes, width=width, conf_threshold=conf_threshold)
+        if res is not None:
+            return res
+    except Exception:
+        pass
+    try:
+        import importlib.util
+        if importlib.util.find_spec("ddddocr") is not None and getattr(config, "enable_ddddocr", True):
+            from libs.ml_artifacts.inference import _coerce_image_bytes
+            raw = _coerce_image_bytes(img_bytes)
+            if raw:
+                import ddddocr  # type: ignore
+                boxes = ddddocr.DdddOcr(det=True, show_ad=False).detection(raw)
+                if boxes:
+                    b0 = boxes[0]
+                    cx = (float(b0[0]) + float(b0[2])) * 0.5
+                    bw = max(1.0, float(b0[2]) - float(b0[0]))
+                    return {
+                        "x_px": round(cx, 2),
+                        "w_px": round(bw, 2),
+                        "offset_px": round(float(b0[0]), 2),
+                        "target": [int(b0[0]), int(b0[1]), int(b0[2]), int(b0[3])],
+                        "fallback": "ddddocr",
+                    }
+    except Exception:
+        pass
+    return None
+
+
+def estimate_rotation_angle(img_bytes: Any, conf_threshold: float = 0.35) -> Any:
+    """Estimate concentric inner-disk relative rotation angle; silently returns None on fallback."""
+    try:
+        from libs.ml_artifacts.inference import estimate_rotation_angle as _ml_rot
+        return _ml_rot(img_bytes, conf_threshold=conf_threshold)
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------------------
 # Jinja globals dict
 # ---------------------------------------------------------------------------
 
@@ -520,6 +567,10 @@ jinja_globals = {
     'shuffle': randomize_list,
     # undefined
     'mandatory': mandatory,
+    # kinematics & vision registration
+    'min_jerk_track': min_jerk_track,
+    'estimate_patch_offset': estimate_patch_offset,
+    'estimate_rotation_angle': estimate_rotation_angle,
     # debug
     'type_debug': lambda value: value.__class__.__name__,
 }
