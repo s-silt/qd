@@ -18,12 +18,14 @@
       <span id="as-apk-badge" class="as-status-chip as-mono">未挂载容器</span>
     </div>
     <div class="as-top-actions">
-      <span class="as-status-chip" title="仅限授权可调试构建或静态 HAR · 严格拦截私网/回环/云元数据出口">
+      <span class="as-status-chip" title="真实设备仅运行管理员批准的安装包；演示和 HAR 导入不启动设备">
         <span class="as-guard-dot" aria-hidden="true"></span>
-        SSRF Guard Active · Debuggable/HAR Only
+        授权设备 / HAR
       </span>
       <button type="button" id="as-demo-btn" class="as-btn as-btn-brand">加载示例 App</button>
       <button type="button" id="as-upload-trigger" class="as-btn">上传 APK / HAR</button>
+      <button type="button" id="as-refresh-frame" class="as-btn" title="操作后自动更新；点击获取最新设备截图" hidden>刷新画面</button>
+      <button type="button" id="as-close-device" class="as-btn" hidden>关闭并卸载</button>
       <button type="button" class="as-btn" data-theme-toggle aria-pressed="true">
         <span data-theme-label>浅色</span>
       </button>
@@ -42,6 +44,8 @@
           </div>
           <div class="as-phone-screen">
             <canvas id="as-phone-canvas" width="320" height="640" aria-label="云手机交互画布"></canvas>
+            <img id="as-device-frame" alt="专用 Android 设备的实际画面" draggable="false" hidden>
+            <p id="as-har-only" class="as-empty" hidden>已导入 HAR。此模式不连接 Android 设备。</p>
 
             <div id="as-dropzone" class="as-dropzone">
               <div class="as-drop-icon" aria-hidden="true">
@@ -50,15 +54,9 @@
                   <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
                 </svg>
               </div>
-              <div class="as-drop-title">拖入 Debuggable `.apk` / `.apks` / `.xapk` 或 `.har`</div>
-              <div class="as-drop-sub">单文件上限 {{ max_apk_mb }}MB · 支持 ARM64 Split APKs · 仅限授权调试构建 · 严格防内网越权</div>
+              <div class="as-drop-title">上传已批准的安装包或 HAR</div>
+              <div class="as-drop-sub">APK / APKS / XAPK 上限 {{ max_apk_mb }} MiB，需管理员和专用设备；HAR 无需设备。</div>
               <input id="as-apk-input" type="file" accept=".apk,.apks,.xapk,.har,.json" hidden>
-              <div class="as-mount-steps as-mono">
-                <div id="as-step-magic" class="as-mount-step">1. 校验 ZIP 魔数与体积上限</div>
-                <div id="as-step-sandbox" class="as-mount-step">2. 初始化隔离容器 / 解析会话</div>
-                <div id="as-step-policy" class="as-mount-step">3. 启用 SSRF 出口网关校验</div>
-                <div id="as-step-launch" class="as-mount-step">4. 拉起可调试 App / 回放抓包流</div>
-              </div>
               <div class="as-row-actions">
                 <button type="button" id="as-drop-demo" class="as-btn as-btn-brand">启动演示 App</button>
                 <button type="button" id="as-drop-pick" class="as-btn">选择本地文件</button>
@@ -163,6 +161,9 @@
           <span id="as-trial-status" class="as-mono">等待合成或试跑</span>
         </div>
         <div id="as-macro-count" class="as-muted as-mono">UI 兜底动作: 0 步</div>
+        <label id="as-receipt-field" hidden>回放成功时界面显示的完整文本
+          <input id="as-receipt-text" class="as-input" maxlength="80" placeholder="例如：今日签到成功">
+        </label>
         <div id="as-trial-log" class="as-trial-log as-scroll">支持直接以纯协议异步 HTTP/GraphQL 引擎脱离仿真容器试跑验证；重度加固场景可保存 UI 动作序列按需回放。</div>
         <div class="as-row-actions">
           <button type="button" id="as-trial-btn" class="as-btn as-btn-emerald" disabled>纯协议试跑</button>

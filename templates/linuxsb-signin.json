@@ -1,0 +1,110 @@
+[
+ {
+  "comment": "linux.sb 每日签到。变量：cookie。先读今日状态；已签直接结束，待签时用本页的 CSRF 提交一次，再回查同一页。",
+  "request": {
+   "method": "GET",
+   "url": "https://linux.sb/daily_checkin",
+   "headers": [
+    {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+    {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+    {"name": "Referer", "value": "https://linux.sb/"},
+    {"name": "Cookie", "value": "{{ cookie|regex_replace('(?:^|; *)__daily_checkin_stats=[^;]*', '') }}"}
+   ],
+   "cookies": []
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"re": "今天已签到", "from": "content"},
+    {"re": "(?s)\\A(?=.*今天待签到).*?name=\"_csrf\"\\s+value=\"[^\"\\s]+\"", "from": "content"}
+   ],
+   "failed_asserts": [
+    {"re": "请先登录|未登录|请登录", "from": "content"},
+    {"re": "(?s)今天待签到.*今天已签到|今天已签到.*今天待签到", "from": "content"}
+   ],
+   "extract_variables": [
+    {"name": "csrf", "re": "name=\"_csrf\"\\s+value=\"([^\"\\s]+)\"", "from": "content"},
+    {"name": "checkin_state", "re": "今天(?:待|已)签到", "from": "content"},
+    {"name": "__log__", "re": "今天已签到", "from": "content"}
+   ]
+  }
+ },
+ {
+  "comment": "第2步：仅当『今天待签到』时 POST 提交 CSRF 完成签到（{% if %} 控制流分支）。",
+  "request": {
+   "method": "GET",
+   "url": "{% if checkin_state == '今天待签到' %}",
+   "headers": [],
+   "cookies": []
+  },
+  "rule": {
+   "success_asserts": [],
+   "extract_variables": []
+  }
+ },
+ {
+  "comment": "第3步（分支内）：POST 提交 _csrf 完成签到。",
+  "request": {
+   "method": "POST",
+   "url": "https://linux.sb/daily_checkin",
+   "headers": [
+    {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+    {"name": "Content-Type", "value": "application/x-www-form-urlencoded"},
+    {"name": "Accept", "value": "application/json"},
+    {"name": "X-Requested-With", "value": "XMLHttpRequest"},
+    {"name": "Origin", "value": "https://linux.sb"},
+    {"name": "Referer", "value": "https://linux.sb/daily_checkin"},
+    {"name": "Cookie", "value": "{{ cookie|regex_replace('(?:^|; *)__daily_checkin_stats=[^;]*', '') }}"}
+   ],
+   "cookies": [],
+   "data": "_csrf={{ csrf|urlencode }}",
+   "mimeType": "application/x-www-form-urlencoded"
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"re": "\"ok\"\\s*:\\s*(?:true|1)\\s*[,}]", "from": "content"}
+   ],
+   "failed_asserts": [
+    {"re": "\"ok\"\\s*:\\s*(?:false|0)\\s*[,}]|请求已过期", "from": "content"}
+   ],
+   "extract_variables": []
+  }
+ },
+ {
+  "comment": "第4步（分支内）：回查原签到页。站点仍显示待签时任务失败，不重复提交。",
+  "request": {
+   "method": "GET",
+   "url": "https://linux.sb/daily_checkin",
+   "headers": [
+    {"name": "Accept", "value": "text/html"},
+    {"name": "Cache-Control", "value": "no-cache"},
+    {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+    {"name": "Cookie", "value": "{{ cookie|regex_replace('(?:^|; *)__daily_checkin_stats=[^;]*', '') }}"}
+   ],
+   "cookies": []
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"re": "今天已签到", "from": "content"}
+   ],
+   "failed_asserts": [{"re": "今天待签到|请先登录|未登录|请登录", "from": "content"}],
+   "extract_variables": [{"name": "__log__", "re": "今天已签到", "from": "content"}]
+  }
+ },
+ {
+  "comment": "结束待签到分支。",
+  "request": {
+   "method": "GET",
+   "url": "{% endif %}",
+   "headers": [],
+   "cookies": []
+  },
+  "rule": {
+   "success_asserts": [],
+   "failed_asserts": [],
+   "extract_variables": []
+  }
+ }
+]

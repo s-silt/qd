@@ -248,18 +248,6 @@ body.as-body {
   transform: scale(0.96);
   pointer-events: none;
 }
-.as-mount-steps {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 11px;
-  color: #a1a1aa;
-  text-align: left;
-}
-.as-mount-step { display: flex; align-items: center; gap: 6px; opacity: 0.45; transition: opacity 180ms ease, color 180ms ease; }
-.as-mount-step.is-done { opacity: 1; color: var(--as-emerald); }
-.as-mount-step.is-active { opacity: 1; color: #a5b4fc; }
 
 #as-phone-canvas {
   width: 100%;
@@ -267,6 +255,8 @@ body.as-body {
   display: block;
   cursor: pointer;
 }
+
+#as-device-frame { width: 100%; height: 100%; object-fit: contain; touch-action: none; user-select: none; cursor: pointer; }
 
 /* Floating Glass Hardware Dock */
 .as-dock {

@@ -6,6 +6,11 @@
 
   const state = {
     sessionId: null,
+    mode: null,
+    frameUrl: null,
+    frameBusy: null,
+    framePending: false,
+    canReplay: false,
     ws: null,
     mounted: false,
     recording: true,
@@ -44,6 +49,10 @@
     dropPick: $('#as-drop-pick'),
     islandText: $('#as-island-text'),
     canvas: $('#as-phone-canvas'),
+    frame: $('#as-device-frame'),
+    closeDevice: $('#as-close-device'),
+    refreshFrame: $('#as-refresh-frame'),
+    receiptText: $('#as-receipt-text'),
     clipPop: $('#as-clip-pop'),
     clipInput: $('#as-clip-input'),
     clipSend: $('#as-clip-send'),
@@ -79,7 +88,7 @@
   function updateMacroUi(count) {
     state.macroCount = Math.max(0, Number(count || 0));
     el.macroCount.textContent = `UI 兜底动作: ${state.macroCount} 步`;
-    el.saveMacroBtn.disabled = !state.sessionId || state.macroCount === 0;
+    el.saveMacroBtn.disabled = !state.sessionId || state.macroCount === 0 || (state.mode === 'apk_sandbox' && !state.canReplay);
   }
 
   function syncLayoutVars() {
@@ -88,9 +97,9 @@
   syncLayoutVars();
 
   async function apiJson(url, opts = {}) {
-    const res = await fetch(url, { credentials: 'same-origin', ...opts });
+    const res = await fetch(url, { credentials: 'same-origin', ...opts, headers: { 'X-QD-Studio': '1', ...opts.headers } });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || data.message || `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(data.error || data.message || `HTTP ${res.status}`), { code: data.code });
     return data;
   }
 
@@ -248,7 +257,7 @@
       empty.className = 'as-empty';
       empty.textContent = state.entries.length
         ? '当前过滤条件下无匹配请求，请调整上方协议标签或关键字。'
-        : '在左侧启动「演示 App」或上传 `.apk`/`.har`，即可查看实时协议抓取与 AI 标注。';
+        : (state.mode === 'apk_sandbox' ? '尚无授权网关的真实请求。设备画面和触控不依赖网关。' : '加载演示 App 或导入 HAR 后可查看请求。');
       el.flowList.appendChild(empty);
       updateIslandAndDock();
       return;
@@ -342,6 +351,26 @@
   }
 
   function applySessionPayload(data) {
+    state.frameBusy = null;
+    state.framePending = false;
+    if (state.frameUrl) URL.revokeObjectURL(state.frameUrl);
+    state.frameUrl = null;
+    el.frame.removeAttribute('src');
+    state.mode = data.mode;
+    const live = data.mode === 'apk_sandbox';
+    state.canReplay = Boolean(data.meta?.replay_available);
+    state.synthesized = null;
+    el.pipelineCards.replaceChildren();
+    el.trialBtn.disabled = el.saveBtn.disabled = true;
+    el.frame.hidden = !live;
+    el.canvas.hidden = data.mode !== 'demo';
+    $('#as-har-only').hidden = data.mode !== 'har_import';
+    el.closeDevice.hidden = el.refreshFrame.hidden = !live;
+    $('#as-receipt-field').hidden = !live || !state.canReplay;
+    el.receiptText.value = '';
+    el.homeBtn.disabled = el.clipBtn.disabled = data.mode !== 'demo';
+    el.backBtn.disabled = data.mode === 'har_import';
+    el.clipPop.hidden = true;
     state.sessionId = data.session;
     state.mounted = true;
     state.recording = true;
@@ -357,6 +386,12 @@
     updateMacroUi(Array.isArray(data.ui_actions) ? data.ui_actions.length : 0);
     renderFlowList();
     renderInspector();
+    if (live) {
+      setTrialState('', '设备已启动', `${meta.package} · ${meta.activity}。${meta.capture_state === 'manual_har' ? '未接入网关流量；可另行导入授权 HAR。' : '仅显示网关观察到的授权请求。'}${state.canReplay ? '' : ' 未启用安装包留存，不能保存设备回放宏。'}`);
+      refreshDeviceFrame(data.session);
+    } else {
+      setTrialState('', data.mode === 'demo' ? '演示数据' : 'HAR 已导入', '请选择要合成的请求。');
+    }
     openSocket(data.session);
   }
 
@@ -368,6 +403,7 @@
     const ws = new WebSocket(`${proto}//${location.host}/app-studio/session/${encodeURIComponent(sid)}/ws`);
     state.ws = ws;
     ws.onmessage = (ev) => {
+      if (state.sessionId !== sid) return;
       const msg = JSON.parse(ev.data || '{}');
       if (msg.type === 'snapshot' && msg.data) {
         state.entries = msg.data.entries || [];
@@ -392,20 +428,56 @@
     };
   }
 
-  async function animateMountSteps() {
-    const ids = ['#as-step-magic', '#as-step-sandbox', '#as-step-policy', '#as-step-launch'];
-    ids.forEach((id) => $(id).classList.remove('is-done', 'is-active'));
-    for (const id of ids) {
-      const node = $(id);
-      node.classList.add('is-active');
-      await new Promise((r) => setTimeout(r, 90));
-      node.classList.remove('is-active');
-      node.classList.add('is-done');
+  async function refreshDeviceFrame(sid) {
+    if (state.sessionId !== sid || state.mode !== 'apk_sandbox') return;
+    if (state.frameBusy === sid) { state.framePending = true; return; }
+    state.frameBusy = sid;
+    el.refreshFrame.disabled = true;
+    try {
+      do {
+        state.framePending = false;
+        const response = await fetch(`/app-studio/session/${encodeURIComponent(sid)}/frame`, {cache: 'no-store'});
+        if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`);
+        const blob = await response.blob();
+        if (state.sessionId !== sid) return;
+        const previous = state.frameUrl;
+        state.frameUrl = URL.createObjectURL(blob);
+        el.frame.src = state.frameUrl;
+        if (previous) URL.revokeObjectURL(previous);
+      } while (state.framePending);
+    } catch (err) {
+      if (state.sessionId === sid) {
+        el.frame.removeAttribute('src');
+        setTrialState('fail', '未取得设备画面', err.message);
+      }
+    } finally {
+      if (state.frameBusy === sid) { state.frameBusy = null; el.refreshFrame.disabled = false; }
     }
   }
 
+  async function releaseDevice() {
+    if (state.mode !== 'apk_sandbox' || !state.sessionId) return;
+    const sid = state.sessionId;
+    await apiJson(`/app-studio/session/${encodeURIComponent(sid)}/close`, {method: 'POST'});
+    state.sessionId = state.mode = null;
+    state.mounted = false;
+    state.frameBusy = null;
+    state.framePending = false;
+    if (state.frameUrl) URL.revokeObjectURL(state.frameUrl);
+    state.frameUrl = null;
+    el.frame.removeAttribute('src');
+    el.frame.hidden = el.refreshFrame.hidden = el.closeDevice.hidden = $('#as-receipt-field').hidden = true;
+    state.ws?.close();
+    state.entries = []; state.synthesized = null; state.activeFlowId = null; state.checkedIds.clear();
+    el.pipelineCards.replaceChildren(); updateMacroUi(0); renderFlowList(); renderInspector();
+    el.trialBtn.disabled = el.saveBtn.disabled = true;
+    el.dropzone.classList.remove('is-hidden');
+    el.apkBadge.textContent = '未连接设备';
+    setTrialState('', '设备已释放', '本会话安装的应用已卸载。');
+  }
+
   async function launchDemoSession() {
-    await animateMountSteps();
+    await releaseDevice();
     const res = await apiJson('/app-studio/session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -414,6 +486,13 @@
     applySessionPayload(res);
   }
 
+  const deviceUploadErrors = new Map([
+    ['sandbox_offline', '隔离设备不可用'],
+    ['device_busy', '隔离设备被占用'],
+    ['device_denied', '设备操作未获授权'],
+    ['device_mismatch', '设备未确认应用启动'],
+  ]);
+
   async function uploadArtifactFile(file) {
     if (!file || el.apkInput.dataset.qdBusy === '1') return;
     el.apkInput.dataset.qdBusy = '1';
@@ -421,11 +500,13 @@
     el.uploadTrigger.setAttribute('aria-busy', 'true');
     const origTriggerText = el.uploadTrigger.textContent;
     el.uploadTrigger.textContent = '校验安装包中…';
+    let phase = 'release';
     try {
       const name = String(file.name || '').toLowerCase();
-      await animateMountSteps();
-      el.uploadTrigger.textContent = '装载隔离沙箱…';
+      await releaseDevice();
+      el.uploadTrigger.textContent = '正在导入…';
       if (name.endsWith('.har') || name.endsWith('.json')) {
+        phase = 'har';
         const parsed = JSON.parse(await file.text());
         const res = await apiJson('/app-studio/session', {
           method: 'POST',
@@ -435,14 +516,29 @@
         applySessionPayload(res);
         return;
       }
-      const fd = new FormData();
-      fd.append('apk', file);
-      const res = await apiJson('/app-studio/session', { method: 'POST', body: fd });
+      phase = 'apk';
+      if (file.size > Number(document.body.dataset.maxApkMb) * 1024 * 1024) {
+        setTrialState('fail', '安装包未通过预检', '安装包超过站点大小限制');
+        return;
+      }
+      el.uploadTrigger.textContent = '正在上传、安装并验证启动…';
+      const res = await apiJson(`/app-studio/apk?filename=${encodeURIComponent(file.name)}`, {
+        method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: file,
+      });
       applySessionPayload(res);
+    } catch (err) {
+      if (phase === 'release') setTrialState('fail', '原设备未释放', err.message);
+      else if (phase === 'har') setTrialState('fail', 'HAR 导入失败', err.message);
+      else if (deviceUploadErrors.has(err.code)) {
+        setTrialState('fail', deviceUploadErrors.get(err.code), `安装包已通过结构预检，未确认应用启动。\n${err.message}`);
+      } else {
+        setTrialState('fail', err.code === 'apk_preflight_failed' ? '安装包未通过预检' : '安装包导入失败', err.message);
+      }
     } finally {
       el.apkInput.dataset.qdBusy = '0';
       el.uploadTrigger.disabled = false;
       el.uploadTrigger.removeAttribute('aria-busy');
+      el.apkInput.value = '';
       el.uploadTrigger.textContent = origTriggerText;
     }
   }
@@ -475,12 +571,15 @@
 
   async function recordUiEvent(payload) {
     if (!state.sessionId) return;
+    const sid = state.sessionId;
     const res = await apiJson(`/app-studio/session/${encodeURIComponent(state.sessionId)}/action`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'ui_event', ...payload }),
     });
+    if (state.sessionId !== sid) return;
     if (typeof res.macro_count === 'number') updateMacroUi(res.macro_count);
+    if (state.mode === 'apk_sandbox') await refreshDeviceFrame(sid);
   }
 
   function renderPipelineCards(result) {
@@ -667,18 +766,51 @@
   requestAnimationFrame(drawPhoneFrame);
 
   /* Event Bindings */
-  el.demoBtn.addEventListener('click', launchDemoSession);
-  el.dropDemo.addEventListener('click', launchDemoSession);
+  const demoClick = () => launchDemoSession().catch((err) => setTrialState('fail', '演示未启动', err.message));
+  el.demoBtn.addEventListener('click', demoClick);
+  el.dropDemo.addEventListener('click', demoClick);
+  el.closeDevice.addEventListener('click', () => releaseDevice().catch((err) => setTrialState('fail', '释放失败', err.message)));
+  el.refreshFrame.addEventListener('click', () => refreshDeviceFrame(state.sessionId));
+  window.addEventListener('pagehide', () => {
+    if (state.mode === 'apk_sandbox' && state.sessionId) fetch(`/app-studio/session/${encodeURIComponent(state.sessionId)}/close`, {method:'POST',headers:{'X-QD-Studio':'1'},keepalive:true}).catch(() => {});
+  });
   el.uploadTrigger.addEventListener('click', () => el.apkInput.click());
   el.dropPick.addEventListener('click', () => el.apkInput.click());
-  el.apkInput.addEventListener('change', (ev) => uploadArtifactFile(ev.target.files?.[0]).catch((err) => setTrialState('fail', '上传校验失败', err.message)));
+  el.apkInput.addEventListener('change', (ev) => uploadArtifactFile(ev.target.files?.[0]));
 
   el.chassis.addEventListener('dragover', (ev) => { ev.preventDefault(); el.chassis.classList.add('is-dragover'); });
   el.chassis.addEventListener('dragleave', () => el.chassis.classList.remove('is-dragover'));
   el.chassis.addEventListener('drop', (ev) => {
     ev.preventDefault();
     el.chassis.classList.remove('is-dragover');
-    uploadArtifactFile(ev.dataTransfer?.files?.[0]).catch((err) => setTrialState('fail', '上传校验失败', err.message));
+    uploadArtifactFile(ev.dataTransfer?.files?.[0]);
+  });
+
+  // Map only the displayed PNG, excluding letterboxing, to Android coordinates.
+  function imagePoint(event) {
+    if (!el.frame.naturalWidth || !el.frame.naturalHeight || !el.frame.hasAttribute('src')) return null;
+    const rect = el.frame.getBoundingClientRect();
+    const scale = Math.min(rect.width / el.frame.naturalWidth, rect.height / el.frame.naturalHeight);
+    const w = el.frame.naturalWidth * scale, h = el.frame.naturalHeight * scale;
+    const nx = (event.clientX - rect.left - (rect.width - w) / 2) / w;
+    const ny = (event.clientY - rect.top - (rect.height - h) / 2) / h;
+    return nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1 ? {nx, ny} : null;
+  }
+  let devicePress = null;
+  el.frame.addEventListener('pointerdown', (ev) => {
+    const p = imagePoint(ev);
+    if (!p || !ev.isPrimary || ev.button !== 0) return;
+    el.frame.setPointerCapture(ev.pointerId);
+    devicePress = {...p, x:ev.clientX, y:ev.clientY, id:ev.pointerId, at:performance.now(), sid:state.sessionId};
+  });
+  el.frame.addEventListener('pointercancel', () => { devicePress = null; });
+  el.frame.addEventListener('pointerup', (ev) => {
+    const a = devicePress, b = imagePoint(ev);
+    devicePress = null;
+    if (!a || !b || a.sid !== state.sessionId || a.id !== ev.pointerId) return;
+    const step = Math.hypot(ev.clientX-a.x, ev.clientY-a.y) < 16 ? {event_type:'tap'} :
+      {event_type:'swipe', nx2:b.nx, ny2:b.ny, duration_ms:Math.min(5000, Math.max(80, Math.round(performance.now()-a.at)))};
+    recordUiEvent({...step, nx:a.nx, ny:a.ny}).catch((err) => setTrialState('fail', '设备动作失败', err.message));
   });
 
   el.canvas.addEventListener('pointerdown', (ev) => {
@@ -754,7 +886,7 @@
 
   el.backBtn.addEventListener('click', () => {
     state.lastAppHint = '已发送导航键: Back';
-    recordUiEvent({ event_type: 'keyevent', key: 'BACK', label: 'Back' }).catch(() => {});
+    recordUiEvent({ event_type: 'keyevent', key: 'BACK', label: 'Back' }).catch((err) => setTrialState('fail', '返回失败', err.message));
   });
   el.homeBtn.addEventListener('click', () => {
     state.lastAppHint = '已返回仿真桌面 Home';
@@ -838,7 +970,7 @@
   });
 
   el.trialBtn.addEventListener('click', () => {
-    if (state.synthesized) runProtocolTrial(state.synthesized.tpl, '纯协议试跑');
+    if (state.synthesized) runProtocolTrial(state.synthesized.task_tpl, '纯协议试跑');
   });
 
   el.selfcheckBtn.addEventListener('click', () => {
@@ -868,7 +1000,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           har: state.synthesized.har,
-          tpl: state.synthesized.tpl,
+          tpl: state.synthesized.task_tpl,
           setting: {
             sitename: el.sitename.value.trim() || state.synthesized.sitename,
             siteurl: state.synthesized.siteurl || '',
@@ -889,7 +1021,7 @@
       const res = await apiJson(`/app-studio/session/${encodeURIComponent(state.sessionId)}/save-macro`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sitename: el.sitename.value.trim() || 'App UI 兜底任务' }),
+        body: JSON.stringify({ sitename: el.sitename.value.trim() || 'App UI 兜底任务', expected_text: el.receiptText.value.trim() }),
       });
       setTrialState('pass', 'SAVED', `UI 兜底宏已加密入库 (ID: ${res.id}, 共 ${res.step_count} 步 · 按需唤醒/用完销毁)。`);
     } catch (err) {

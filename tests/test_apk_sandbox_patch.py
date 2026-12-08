@@ -66,11 +66,11 @@ def test_host_arch_probe_and_adb_install_cmd() -> None:
     assert x86_on["host_arch"] == "x86_64"
     assert x86_on["arm64_ready"] is True
 
-    assert _SANDBOX_CTL.build_adb_install_cmd(["base.apk"]) == ["adb", "install", "-r", "base.apk"]
+    assert _SANDBOX_CTL.build_adb_install_cmd(["base.apk"]) == ["adb", "install", "-R", "base.apk"]
     assert _SANDBOX_CTL.build_adb_install_cmd(["base.apk", "split_arm64.apk"]) == [
         "adb",
         "install-multiple",
-        "-r",
+        "-R",
         "base.apk",
         "split_arm64.apk",
     ]
@@ -315,7 +315,7 @@ def test_scoped_gateway_export_needs_an_upstream_response(tmp_path, monkeypatch)
     flow = SimpleNamespace(
         metadata={}, request=SimpleNamespace(method="POST", url=url + "?token=private-test",
                                              timestamp_start=1500, timestamp_end=1500.025, http_version="HTTP/2"),
-        response=SimpleNamespace(status_code=204, reason="", headers={}, raw_content=b"", timestamp_start=1500.1, timestamp_end=1500.125,
+        response=SimpleNamespace(status_code=204, reason="private-test", headers={}, raw_content=b"", timestamp_start=1500.1, timestamp_end=1500.125,
                                  http_version="HTTP/2"),
         server_conn=SimpleNamespace(timestamp_start=None),
     )

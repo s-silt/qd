@@ -137,12 +137,13 @@ class TaskNewHandler(BaseHandler):
                 envs[key] = self.get_body_arguments(key)
             env = {}
             for key, value in envs.items():
-                if key.startswith("_binux_"):
+                if key.startswith('_binux_') or key == '_credential_epoch':
                     continue
                 if not value:
                     continue
                 env[key] = self.get_body_argument(key)
             env["_proxy"] = proxy
+            env['_binux_allow_relogin'] = self.get_body_arguments('_binux_allow_relogin') == ['1']
             retry_count = int(retry_count) if retry_count else retry_count
             retry_interval = int(retry_interval) if retry_interval else retry_interval
             env["retry_count"] = retry_count
@@ -204,15 +205,19 @@ class TaskNewHandler(BaseHandler):
                 init_env = await self.db.user.decrypt(
                     user["id"], task["init_env"], sql_session=sql_session
                 )
+                credentials_changed = any(init_env.get(k, '') != v for k, v in env.items()
+                                          if k not in ('_binux_allow_relogin', 'retry_count', 'retry_interval', '_proxy', 'New_group')
+                                          and not k.startswith('group-select-'))
                 init_env.update(env)
+                if credentials_changed:
+                    init_env['_credential_epoch'] = str(time.time_ns())
                 init_env = await self.db.user.encrypt(
                     user["id"], init_env, sql_session=sql_session
                 )
                 await self.db.task.mod(
                     taskid,
                     init_env=init_env,
-                    env=None,
-                    session=None,
+                    **({'env': None, 'session': None} if credentials_changed else {}),
                     note=note,
                     sql_session=sql_session,
                 )
@@ -472,13 +477,16 @@ class TaskRunHandler(BaseHandler):
                     await self.db.tasklog.add(
                         task["id"], success=False, msg=str(e), sql_session=sql_session
                     )
-                    await self.db.task.mod(
+                    changed = await self.db.task.mod(
                         task["id"],
+                        expected={key: task.get(key) for key in ('init_env', 'env', 'session', 'disabled', 'next')},
                         last_failed=time.time(),
                         failed_count=task["failed_count"] + 1,
                         last_failed_count=task["last_failed_count"] + 1,
                         sql_session=sql_session,
                     )
+                    if changed == 0:
+                        raise HTTPError(409, '任务已变更，本次旧凭据的失败结果未写入')
                 response_html = (
                     '<h1 class="alert alert-danger text-center">运行失败</h1><div class="showbut well autowrap" id="errmsg">%s<button class="btn hljs-button" data-clipboard-target="#errmsg" >复制</button></div>'
                     % logtmp.replace("\\r\\n", "<br>")
@@ -501,8 +509,9 @@ class TaskRunHandler(BaseHandler):
 
                 session_updates = {}
                 try:
+                    new_env['_credential_site'] = tpl.get('siteurl')
                     merged_vars, merged_cookies = commit_task_runtime_session(
-                        task["userid"], prior_vars, prior_cookies, new_env
+                        prior_vars, prior_cookies, new_env
                     )
                     session_updates["env"] = await self.db.user.encrypt(
                         task["userid"], merged_vars
@@ -525,8 +534,9 @@ class TaskRunHandler(BaseHandler):
                         msg=new_env["variables"].get("__log__"),
                         sql_session=sql_session,
                     )
-                    await self.db.task.mod(
+                    changed = await self.db.task.mod(
                         task["id"],
+                        expected={key: task.get(key) for key in ('init_env', 'env', 'session', 'disabled', 'next')},
                         disabled=False,
                         last_success=time.time(),
                         last_failed_count=0,
@@ -536,6 +546,8 @@ class TaskRunHandler(BaseHandler):
                         **session_updates,
                         sql_session=sql_session,
                     )
+                    if changed == 0:
+                        raise HTTPError(409, '任务已变更，本次运行结果未覆盖新凭据')
                     await self.db.tpl.incr_success(tpl["id"], sql_session=sql_session)
                     log_day = int(
                         (

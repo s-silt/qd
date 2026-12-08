@@ -12,4 +12,5 @@ COPY --chmod=0755 entrypoint.sh egress_firewall.sh ./
 ENTRYPOINT ["/opt/qd/entrypoint.sh"]
 
 FROM mitmproxy/mitmproxy:10.4.2 AS gateway
+RUN mkdir -p /home/mitmproxy/qd-capture && chown mitmproxy:mitmproxy /home/mitmproxy/qd-capture
 COPY mitm_addon.py /app/mitm_addon.py

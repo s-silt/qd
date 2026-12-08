@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import re
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ import pytest
 from tornado.httpclient import HTTPResponse
 from tornado.httputil import HTTPHeaders
 
+from db import DB
 from libs.fetcher import Fetcher
 from worker import BaseWorker
 
@@ -61,6 +63,7 @@ def selected_steps(har):
         if req.get("postData"):
             request.update(data=req["postData"]["text"], mimeType=req["postData"].get("mimeType"))
         rule = {key: entry.get(key) or [] for key in ("success_asserts", "failed_asserts", "extract_variables")}
+        rule.update({key: True for key in ("signin_receipt", "allow_already_signed") if entry.get(key) is True})
         result.append({"request": request, "rule": rule})
     return result
 
@@ -78,14 +81,18 @@ def assert_roundtrip(steps):
         if src["request"].get("data"):
             assert dst["request"]["data"] == src["request"]["data"]
             assert dst["request"]["mimeType"] == src["request"].get("mimeType")
-        for key, value in dst["rule"].items():
-            assert value == (src["rule"].get(key) or [])
+        for key in ("success_asserts", "failed_asserts", "extract_variables"):
+            assert dst["rule"][key] == (src["rule"].get(key) or [])
+        for key in ("signin_receipt", "allow_already_signed"):
+            assert (dst["rule"].get(key) is True) == (src["rule"].get(key) is True)
 
 
 def test_shipped_template_manifest():
     readme = bundled("README.md").read_text(encoding="utf-8")
-    for name in SHIPPED:
-        assert f"(./{name})" in readme
+    links = re.findall(r'\]\((\.\.?/[^)#]+)(?:#[^)]*)?\)', readme)
+    assert {link[2:] for link in links if link.startswith("./") and link.endswith(".json")} == set(SHIPPED)
+    for link in links:
+        assert (TEMPLATES / link).is_file(), link
 
 
 @pytest.mark.parametrize("name", SHIPPED)
@@ -94,10 +101,11 @@ def test_template_har_roundtrip(name):
 
 
 @pytest.mark.parametrize("name", RESPONSES)
-async def test_worker_executes_official_template_offline(name):
+async def test_worker_executes_official_template_offline(monkeypatch, name):
     steps = read_steps(name)
     decrypt = AsyncMock(return_value=steps)
-    worker = BaseWorker(SimpleNamespace(user=SimpleNamespace(decrypt=decrypt)))
+    monkeypatch.setattr(DB, 'user', SimpleNamespace(decrypt=decrypt))
+    worker = BaseWorker(DB())
     seen = []
     bodies = RESPONSES[name]
 
@@ -109,8 +117,16 @@ async def test_worker_executes_official_template_offline(name):
             buffer=BytesIO(body), request_time=0.001,
         )
 
-    worker.fetcher.client = SimpleNamespace(fetch=respond)
+    monkeypatch.setattr(worker.fetcher, 'client', SimpleNamespace(fetch=respond))
     env = {"variables": {"cookie": "sample=value", "username": "sample", "password": "local only"}, "session": []}
+    if name == 'linkai-signin.json':
+        # Ordinary template variables do not authorize its explicit password login.
+        with pytest.raises(ValueError, match='未授权'):
+            await worker._execute_har_signin(
+                {'userid': 3}, {'id': 11, 'userid': 3, 'tpl': b'offline-fixture'}, env, sql_session=None,
+            )
+        assert not seen
+        env['allow_relogin'] = True  # Task owner's runtime setting, outside variables.
     result = await worker._execute_har_signin(
         {"userid": 3}, {"id": 11, "userid": 3, "tpl": b"offline-fixture"}, env, sql_session=None,
     )

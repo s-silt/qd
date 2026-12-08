@@ -23,6 +23,7 @@ FROM python:3.12-slim-bookworm AS runtime
 LABEL maintainer="sxl"
 
 ARG INSTALL_PLAYWRIGHT=0
+ARG INSTALL_APK_DEVICE=0
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -43,6 +44,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgomp1 \
     tzdata \
     && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone \
+    && if [ "$INSTALL_APK_DEVICE" = "1" ]; then apt-get install -y --no-install-recommends adb aapt; fi \
     && if [ "$INSTALL_PLAYWRIGHT" = "1" ]; then \
         playwright install --with-deps chromium \
         && python -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); b = p.chromium.launch(); b.close(); p.stop()"; \

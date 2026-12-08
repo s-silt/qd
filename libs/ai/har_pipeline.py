@@ -861,10 +861,23 @@ _RELOGIN_PATH_RE = re.compile(
     re.I,
 )
 _REFRESH_FLOW_RE = re.compile(
-    r"(?:refresh[-_]?token|oauth2?/token|/token/refresh|grant_type\s*=\s*refresh_token|\"grant_type\"\s*:\s*\"refresh_token\")",
+    r"(?:^|/)(?:refresh(?:[-_]?token)?|token/refresh)/?$|(?:^|[?&])grant_type=refresh_token(?:&|$)|\"grant_type\"\s*:\s*\"refresh_token\"",
     re.I,
 )
-_CREDENTIAL_BODY_RE = re.compile(r"(?:\"(?:password|passwd|pwd|totp|otp_code)\"|(?:password|passwd|totp)=)", re.I)
+_CREDENTIAL_BODY_RE = re.compile(r'(?:"(?:password|passwd|pwd|totp|otp_code)"|(?:^|[?&])(?:password|passwd|pwd|totp|otp_code)=)', re.I)
+
+
+def _captured_auth_stage(req):
+    url = urlparse(str(req.get('url') or ''))
+    body = str(req.get('data') or req.get('body') or (req.get('postData') or {}).get('text') or '')
+    if _CREDENTIAL_BODY_RE.search(body) or _CREDENTIAL_BODY_RE.search(url.query) or _RELOGIN_PATH_RE.search(url.path):
+        return 'relogin'
+    if _REFRESH_FLOW_RE.search(url.path) or _REFRESH_FLOW_RE.search(body) or _REFRESH_FLOW_RE.search(url.query):
+        return 'refresh'
+    # A generic token endpoint may issue a new session; its path alone does not prove refresh.
+    if re.search(r'/oauth2?/token/?$', url.path, re.I):
+        return 'relogin'
+    return 'signin'
 
 
 def _inject_totp_placeholder(raw_body: str) -> str:
@@ -894,12 +907,10 @@ def split_auth_lifecycle_flows(steps: Any) -> Dict[str, List[Dict[str, Any]]]:
         if not isinstance(step, dict):
             continue
         req = step.get("request") if isinstance(step.get("request"), dict) else step
-        url = str(req.get("url") or "")
-        path = urlparse(url).path or ""
-        body = str(req.get("data") or req.get("body") or (req.get("postData") or {}).get("text") or "")
-        if _REFRESH_FLOW_RE.search(path) or _REFRESH_FLOW_RE.search(body):
+        stage = _captured_auth_stage(req)
+        if stage == 'refresh':
             refresh_flow.append(step)
-        elif _RELOGIN_PATH_RE.search(path) or _CREDENTIAL_BODY_RE.search(body):
+        elif stage == 'relogin':
             cloned = json.loads(json.dumps(step, ensure_ascii=False))
             creq = cloned.get("request") if isinstance(cloned.get("request"), dict) else cloned
             if isinstance(creq.get("data"), str):

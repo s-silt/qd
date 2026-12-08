@@ -1,0 +1,108 @@
+[
+ {
+  "comment": "边界 AI 签到。变量：username、password。通过 HTTPS 登录，取得非空 token 后再提交签到。",
+  "request": {
+   "method": "POST",
+   "url": "https://ai1foo.com/api/v1/user/login",
+   "headers": [
+    {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+    {"name": "Accept", "value": "application/json, text/plain, */*"},
+    {"name": "Content-Type", "value": "application/json"},
+    {"name": "Origin", "value": "https://ai1foo.com"},
+    {"name": "Referer", "value": "https://ai1foo.com/login"}
+   ],
+   "cookies": [],
+   "data": "{\"user\":{{ username|tojson }},\"pass\":{{ password|tojson }}}",
+   "mimeType": "application/json"
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"re": "\"token\"\\s*:\\s*\"[^\"\\s\\\\]+\"", "from": "content"}
+   ],
+   "failed_asserts": [
+    {"re": "密码错误|账号错误|登录信息已过期|失败", "from": "content"}
+   ],
+   "extract_variables": [
+    {"name": "token", "re": "\"token\"\\s*:\\s*\"([^\"\\s\\\\]+)\"", "from": "content"},
+    {"name": "yhm", "re": "\"user\"\\s*:\\s*\"(.*?)\"", "from": "content"}
+   ]
+  }
+ },
+ {
+  "comment": "第2步：签到，返回连续签到天数 cont_day。",
+  "request": {
+   "method": "POST",
+   "url": "https://api.ai1foo.com/api/v2/user/signin/do",
+   "headers": [
+    {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+    {"name": "Content-Type", "value": "application/json"},
+    {"name": "token", "value": "{{token}}"},
+    {"name": "Origin", "value": "https://ai1foo.com"},
+    {"name": "Referer", "value": "https://ai1foo.com/"}
+   ],
+   "cookies": [],
+   "data": "{}"
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"re": "(?s)^\\s*\\{(?!.*?\"success\"\\s*:\\s*false\\b).*?\"cont_day\"\\s*:\\s*[1-9]\\d*\\s*[,}]", "from": "content"},
+    {"re": "\"(?:msg|message)\"\\s*:\\s*\"(?:今天|今日)?已(?:经)?签到(?:过)?了?[。！!]?\"", "from": "content"}
+   ],
+   "failed_asserts": [
+    {"re": "登录信息已过期|请重新登录|签到失败|\"(?:code|status)\"\\s*:\\s*\"?401\"?\\s*[,}]", "from": "content"}
+   ],
+   "extract_variables": [
+    {"name": "lxqd", "re": "\"cont_day\"\\s*:\\s*(\\d+)", "from": "content"},
+    {"name": "message", "re": "\"(?:msg|message)\"\\s*:\\s*\"([^\"]*)\"", "from": "content"}
+   ]
+  }
+ },
+ {
+  "comment": "第3步：查询积分总额。",
+  "request": {
+   "method": "POST",
+   "url": "https://api.ai1foo.com/api/v1/user/points",
+   "headers": [
+    {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+    {"name": "Content-Type", "value": "application/json"},
+    {"name": "token", "value": "{{token}}"},
+    {"name": "Referer", "value": "https://ai1foo.com/"}
+   ],
+   "cookies": []
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"re": "\"points\"\\s*:\\s*\\d+\\s*[,}]", "from": "content"}
+   ],
+   "failed_asserts": [{"re": "\"success\"\\s*:\\s*false\\b|登录信息已过期|请重新登录", "from": "content"}],
+   "extract_variables": [
+    {"name": "jf", "re": "\"points\"\\s*:\\s*(\\d+)", "from": "content"}
+   ]
+  }
+ },
+ {
+  "comment": "第4步：生成中文日志。",
+  "request": {
+   "method": "POST",
+   "url": "api://util/unicode",
+   "headers": [
+    {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+   ],
+   "cookies": [],
+   "data": "html_unescape=false&content=边界AI：用户 {{ yhm|default('-', true)|urlencode }}，{{ message|default('站点已返回签到天数', true)|urlencode }}，连续签到天数：{{ lxqd|default('未返回', true) }}，累计积分 {{ jf }}"
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"re": "\"状态\"\\s*:\\s*\"200\"", "from": "content"}
+   ],
+   "failed_asserts": [],
+   "extract_variables": [
+    {"name": "__log__", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]", "from": "content"}
+   ]
+  }
+ }
+]

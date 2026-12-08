@@ -117,6 +117,7 @@
   function toSteps() {
     return entries().filter(enabled).map((entry) => ({
       comment: entry.comment,
+      ...(entry.auth_stage !== undefined ? { auth_stage: entry.auth_stage } : {}),
       request: {
         method: entry.request.method,
         url: entry.request.url,
@@ -130,6 +131,7 @@
         failed_asserts: getRows(entry, 'failed_asserts'),
         extract_variables: getRows(entry, 'extract_variables'),
         ...(entry.signin_receipt === true ? { signin_receipt: true } : {}),
+        ...(entry.allow_already_signed === true ? { allow_already_signed: true } : {}),
       },
     }));
   }
@@ -142,6 +144,7 @@
         entries: steps.map((step) => ({
           ...emptyStep(),
           comment: step.comment || '',
+          ...(step.auth_stage !== undefined ? { auth_stage: step.auth_stage } : {}),
           request: {
             ...emptyStep().request,
             method: step.request.method,
@@ -157,6 +160,7 @@
               .map((key) => [key, step.rule?.[key] || []]),
           ),
           ...(step.rule?.signin_receipt === true ? { signin_receipt: true } : {}),
+          ...(step.rule?.allow_already_signed === true ? { allow_already_signed: true } : {}),
         })),
       },
     };

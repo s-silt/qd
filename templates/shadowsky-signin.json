@@ -1,0 +1,55 @@
+[
+ {
+  "comment": "shadowsky 每日签到。只填写本人已授权会话的 cookie。只接受 msg 字段里的明确成功、已签或已获流量回执；不把通用提示写成成功。",
+  "request": {
+   "method": "POST",
+   "url": "https://www.shadowsky.xyz/user/checkin",
+   "headers": [
+    {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+    {"name": "Accept", "value": "application/json, text/plain, */*"},
+    {"name": "X-Requested-With", "value": "XMLHttpRequest"},
+    {"name": "Origin", "value": "https://www.shadowsky.xyz"},
+    {"name": "Referer", "value": "https://www.shadowsky.xyz/user"},
+    {"name": "Cookie", "value": "{{cookie}}"}
+   ],
+   "cookies": []
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"from":"json:msg","re":"(?i)^\"(?:签到成功(?:[，,。！! ](?:[^\"\\r\\n]{0,80}))?|(?:您)?(?:今天|今日)?已(?:经)?签到(?:过)?了?[。！!]?|(?:您)?(?:本次签到)?获得(?:了)?\\s*[0-9]+(?:\\.[0-9]+)?\\s*[KMGT]i?B\\s*流量[。.!！]?)\"$"}
+   ],
+   "failed_asserts": [
+    {"re": "auth/login", "from": "header-location"},
+    {"re": "^false$", "from": "json:success"},
+    {"re": "未登录|请先登录|签到失败|验证失败", "from": "json:msg"}
+   ],
+   "extract_variables": [
+    {"name":"log_value","from":"json:msg","re":"(?i)^\"((?:签到成功|(?:您)?(?:今天|今日)?已(?:经)?签到(?:过)?|(?:您)?(?:本次签到)?获得(?:了)?\\s*[0-9]+(?:\\.[0-9]+)?\\s*[KMGT]i?B\\s*流量))"},
+    {"name":"traffic","from":"json:traffic","re":"(?i)^\"([0-9]+(?:\\.[0-9]+)?\\s*[KMGT]i?B)\"$"}
+   ]
+  }
+ },
+ {
+  "comment": "第2步：生成中文日志。",
+  "request": {
+   "method": "POST",
+   "url": "api://util/unicode",
+   "headers": [
+    {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+   ],
+   "cookies": [],
+   "data": "html_unescape=false&content=Shadowsky 签到：{{ log_value|urlencode }}{{ '　流量：' ~ traffic if traffic else '' }}"
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"re": "\"状态\"\\s*:\\s*\"200\"", "from": "content"}
+   ],
+   "failed_asserts": [],
+   "extract_variables": [
+    {"name": "__log__", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]", "from": "content"}
+   ]
+  }
+ }
+]

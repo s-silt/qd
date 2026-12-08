@@ -12,7 +12,9 @@ import hmac
 import inspect
 import ipaddress
 import json
+import re
 import time
+from html.parser import HTMLParser
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 from urllib.parse import urlsplit
 
@@ -52,6 +54,11 @@ _AUTH_EXPIRED_MARKERS = (
     "未登录",
     "invalid_grant",
     "unauthorized",
+    "auth_expired", "session revoked", "session has been revoked", "session expired",
+    "logged in on another device", "signed in on another device", "会话已撤销", "会话已失效",
+    "登录状态已失效", "登录状态已过期", "异地顶号", "请重新登录", "api key 无效", "invalid api key",
+    "密钥无效", "api key is invalid", "登录态已失效", "会话被撤销", "session_revoked",
+    "session was revoked", "logged in elsewhere", "会话已被撤销", "登录凭证已失效",
 )
 _CHALLENGE_MARKERS = (
     "captcha",
@@ -353,6 +360,24 @@ class RollingSessionJar:
         return base_vars, merged_cookies
 
 
+def reconcile_cookie_variable(variables, jar, changes):
+    """Apply trusted root-cookie rotations only to names already in the task's raw header."""
+    header = variables.get('cookie')
+    if not isinstance(header, str) or not header or not changes:
+        return jar
+    fields = dict(part.strip().split('=', 1) for part in header.split(';') if '=' in part)
+    changed = set()
+    for cookie in changes:
+        name = cookie['name']
+        if cookie.get('path') == '/' and name in fields:
+            fields[name] = None if cookie.get('delete') else cookie['value']
+            changed.add(name)
+    if not changed:
+        return jar
+    variables['cookie'] = '; '.join(f'{k}={v}' for k, v in fields.items() if v is not None)
+    return [c for c in jar if c.get('domain') or c['name'] not in changed]
+
+
 class SingleflightAuthCoordinator:
     """Per-task / account_group singleflight lock preventing single-use refresh_token replay."""
 
@@ -416,6 +441,10 @@ class SingleflightAuthCoordinator:
             caller_rt = vars_in.get("refresh_token") if isinstance(vars_in.get("refresh_token"), str) else ""
 
             snap = self._snapshots.get(scope_key)
+            shared_origin = current_env.get('auth_share_origin')
+            cookie_origin = current_env.get('auth_cookie_origin') or shared_origin
+            if shared_origin and snap and hashlib.sha256(caller_rt.encode()).digest() not in snap['lineage']:
+                snap = None
             if snap and int(snap.get("gen") or 0) > caller_gen:
                 snap_vars = snap["vars"]
                 snap_cookies = snap["cookies"]
@@ -430,6 +459,8 @@ class SingleflightAuthCoordinator:
                         now=now_ts,
                     )
                     merged_vars["_auth_gen"] = int(snap["gen"])
+                    if cookie_origin:
+                        merged_cookies = reconcile_cookie_variable(merged_vars, merged_cookies, snap_cookies)
                     out = dict(current_env)
                     out["variables"] = merged_vars
                     out["session"] = merged_cookies
@@ -440,17 +471,39 @@ class SingleflightAuthCoordinator:
                 if isinstance(rtok, str) and rtok:
                     retired_set.add(rtok)
 
-            def _commit_snapshot(next_vars: Dict[str, Any], next_cookies: List[Dict[str, Any]], consumed_rt: str) -> Dict[str, Any]:
+            def _commit_snapshot(next_vars, next_cookies, consumed_rt, response_headers=()):
                 new_rt = next_vars.get("refresh_token") if isinstance(next_vars.get("refresh_token"), str) else ""
                 if consumed_rt and new_rt != consumed_rt:
                     retired_set.add(consumed_rt)
                 next_gen = max(caller_gen, int((self._snapshots.get(scope_key) or {}).get("gen") or 0)) + 1
                 next_vars["_auth_gen"] = next_gen
-                self._snapshots[scope_key] = {
-                    "gen": next_gen,
-                    "vars": copy.deepcopy(next_vars),
-                    "cookies": copy.deepcopy(next_cookies),
-                }
+                cookies = []
+                if cookie_origin:
+                    for item in response_headers:
+                        if not isinstance(item, (tuple, list)) or len(item) != 2:
+                            continue
+                        header, source = item
+                        url = urlsplit(source)
+                        if (url.scheme, url.hostname, url.port) != cookie_origin:
+                            continue
+                        cookie = parse_set_cookie_header(header, source, now_ts)
+                        if cookie and cookie['domain'].lstrip('.') == url.hostname:
+                            cookies.append(cookie)
+                    next_cookies = reconcile_cookie_variable(next_vars, next_cookies, cookies)
+                else:
+                    cookies = copy.deepcopy(next_cookies)
+                if shared_origin and not consumed_rt:
+                    # A relogin used this task's login inputs, not the shared refresh token.
+                    next_vars['_credential_epoch'] = str(time.time_ns())
+                else:
+                    lineage = ()
+                    if shared_origin:
+                        digests = (hashlib.sha256(token.encode()).digest() for token in (consumed_rt, new_rt) if token)
+                        lineage = (snap or {}).get('lineage', ())[-14:] + tuple(digests)
+                    self._snapshots[scope_key] = {
+                        'gen': next_gen, 'lineage': lineage, 'cookies': cookies,
+                        'vars': {key: copy.deepcopy(next_vars[key]) for key in RollingSessionJar.ROLLING_KEYS | {'_expires_at'} if key in next_vars},
+                    }
                 merged = dict(current_env)
                 merged["variables"] = next_vars
                 merged["session"] = next_cookies
@@ -459,6 +512,7 @@ class SingleflightAuthCoordinator:
             last_exc: Optional[Exception] = None
             if run_refresh is not None and not (caller_rt and caller_rt in retired_set):
                 candidate = copy.deepcopy(current_env)
+                candidate.pop('_last_set_cookies', None)
                 try:
                     res = run_refresh(candidate)
                     res_env = await res if inspect.isawaitable(res) else res
@@ -478,7 +532,7 @@ class SingleflightAuthCoordinator:
                     )
                     if caller_rt and not m_vars.get("refresh_token"):
                         retired_set.add(caller_rt)
-                    return _commit_snapshot(m_vars, m_cookies, caller_rt), "refreshed"
+                    return _commit_snapshot(m_vars, m_cookies, caller_rt, res_env.get('_last_set_cookies') or ()), 'refreshed'
                 except Exception as exc:
                     if caller_rt:
                         retired_set.add(caller_rt)
@@ -490,6 +544,7 @@ class SingleflightAuthCoordinator:
 
             if run_relogin is not None:
                 candidate = copy.deepcopy(current_env)
+                candidate.pop('_last_set_cookies', None)
                 res = run_relogin(candidate)
                 res_env = await res if inspect.isawaitable(res) else res
                 raw_sess = (
@@ -506,7 +561,7 @@ class SingleflightAuthCoordinator:
                     set_cookie_headers=res_env.get("_last_set_cookies") or (),
                     now=now_ts,
                 )
-                return _commit_snapshot(m_vars, m_cookies, ""), "relogged_in"
+                return _commit_snapshot(m_vars, m_cookies, '', res_env.get('_last_set_cookies') or ()), 'relogged_in'
 
             if last_exc is not None:
                 raise last_exc
@@ -569,25 +624,138 @@ def verify_signed_session_token(
         return None
 
 
+_LOGIN_PATH = re.compile(r"(?:^|/)(?:log[-_]?in|sign[-_]?in)(?:\.(?:php|html?|aspx?))?/?$", re.I)
+_LOGIN_TITLE = re.compile(r"(?:^|\s[-|–—]\s)(?:用户登录|账号登录|帐号登录|登录|log\s?in|sign\s?in)(?:$|\s[-|–—]\s)", re.I)
+_DEVICE_REPLACED = re.compile(r"(?:账号|帐号|账户|当前用户|您|你)(?:已经|已|正|正在)?(?:被|于|在)?(?:异地|别处|其他|其它|另一).{0,7}(?:登[录陆]|上线)|"
+                              r"^(?:已在|已被|在)?(?:异地|其他设备|其它设备|另一台设备)(?:上|已)?登[录陆](?:$|[，,。！!])")
+
+
+def _login_route(url):
+    try:
+        parts = urlsplit(url)
+        return bool(_LOGIN_PATH.search(parts.path) or _LOGIN_PATH.search(parts.fragment.split('?', 1)[0]))
+    except ValueError:
+        return False
+
+
+class _LoginPage(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.title = ''
+        self.in_title = self.login_form = self.password = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == 'title':
+            self.in_title = True
+        elif tag == 'form':
+            self.login_form = (_login_route(attrs.get('action') or '') or
+                               'login' in (attrs.get('id') or attrs.get('name') or '').lower())
+        elif tag == 'input' and self.login_form and (attrs.get('type') or '').lower() == 'password':
+            self.password = True
+
+    def handle_endtag(self, tag):
+        if tag == 'title':
+            self.in_title = False
+        elif tag == 'form':
+            self.login_form = False
+
+    def handle_data(self, data):
+        if self.in_title:
+            self.title += data
+
+
+_CHALLENGE_REPLY = re.compile(r'challenge_blocked|verify (?:that )?you are (?:a )?human|cloudflare (?:turnstile|verification failed)|'
+                              r'captcha (?:required|failed)|^(?:turnstile|人机验证|安全验证)$|'
+                              r'(?:需要|请完成).{0,4}人机验证|人机验证(?:未通过|失败)', re.I)
+
+
+def _response_notices(text, graphql):
+    if text.startswith('{'):
+        try:
+            obj = json.loads(text)
+        except (ValueError, RecursionError):
+            return {}, ()
+        data = obj.get('data')
+        parts = [obj, data, obj.get('error')]
+        if graphql:
+            # Only mutation outcome fields, never profile, article, history, or arbitrary nested strings.
+            if isinstance(data, dict):
+                parts.extend(data.get(k) for k in ('claim', 'dailyClaim', 'checkin', 'checkIn', 'dailyCheckin'))
+            errors = obj.get('errors')
+            if isinstance(errors, list):
+                for error in errors:
+                    if isinstance(error, dict):
+                        parts.append(error)
+                        ext = error.get('extensions')
+                        if isinstance(ext, dict):
+                            parts.append({'code': ext.get('code')})
+        notices = tuple(value for part in parts if isinstance(part, dict)
+                        for key in ('message', 'msg', 'error', 'detail', 'reason', 'status_text', 'error_description', 'errorMessage', 'code')
+                        if isinstance(value := part.get(key), str) and len(value) <= 512)
+        return obj, notices
+    return {}, (text,) if len(text) <= 512 and not text.startswith('<') else ()
+
+
+def _auth_response(status, text, notices, obj, location, request_url, effective_url):
+    if status == 401:
+        return True
+    login_step = _login_route(request_url)
+    if not login_step and ((status is not None and 300 <= status < 400 and _login_route(location))
+                           or (effective_url != request_url and _login_route(effective_url))):
+        return True
+    if request_url == 'https://glados.rocks/api/user/checkin' and obj.get('code') == -2:
+        return True
+    if text.startswith('<'):
+        if login_step:
+            return False
+        page = _LoginPage()
+        try:
+            page.feed(text[:65536])
+        except (ValueError, AssertionError):
+            return False
+        return bool(_LOGIN_TITLE.search(page.title.strip()) or (not page.title.strip() and page.password))
+    return any(len(v) <= 256 and (_DEVICE_REPLACED.search(v) or any(m in v.lower() for m in _AUTH_EXPIRED_MARKERS))
+               for v in notices)
+
+
 def classify_signin_outcome(
     success: bool,
     status_code: Optional[int],
     message: str = "",
     body_text: str = "",
     receipt: Optional[Dict[str, Any]] = None,
+    *, location: str = '', request_url: str = '', effective_url: str = '',
 ) -> str:
     """Normalize signin execution into SUCCESS / ALREADY_SIGNED / AUTH_EXPIRED / CHALLENGE_BLOCKED / FAILED."""
+    text = (body_text or '').lstrip('\ufeff \t\r\n')
+    diagnostic = '' if (message or '').startswith('Fail assert:') else message or ''
+    graphql = request_url.partition('?')[0].rstrip('/').lower().endswith('/graphql')
+    obj, notices = _response_notices(text or diagnostic, graphql)
+    challenge_html = text.startswith('<') and re.search(
+        r'<(?:title|body|html|h[12]|p)[^>]*>\s*(?:verify (?:that )?you are (?:a )?human|cloudflare turnstile|just a moment\.{0,3})\s*[.!]?\s*<|'
+        r'/cdn-cgi/challenge-platform/[^\s\"\']*/orchestrate/', text[:65536], re.I)
+    if challenge_html or any(_CHALLENGE_REPLY.search(v) for v in notices):
+        return SigninStatus.CHALLENGE_BLOCKED
+    if graphql and any(v.upper() == 'UNAUTHENTICATED' for v in notices):
+        return SigninStatus.AUTH_EXPIRED
+    if _auth_response(status_code, text, notices, obj, location, request_url, effective_url):
+        return SigninStatus.AUTH_EXPIRED
+    if graphql and obj.get('errors'):
+        return SigninStatus.FAILED
+    if receipt and receipt.get('outcome') == 'failed':
+        return SigninStatus.FAILED
     if receipt and receipt.get("outcome") == "already_signed":
         return SigninStatus.ALREADY_SIGNED
-    combined = f"{message or ''}\n{body_text or ''}".lower()
-    if any(m in combined for m in _ALREADY_SIGNED_MARKERS) and (success or (status_code is not None and 200 <= status_code < 300)):
+    if receipt and receipt.get('outcome') == 'signed_in' and success:
+        return SigninStatus.SUCCESS
+    if not success and request_url in ('https://glados.rocks/api/user/checkin', 'https://api.v2.rainyun.com/user/reward/tasks'):
+        return SigninStatus.FAILED
+    combined = (text or diagnostic).lower()
+    if any(m in v.lower() for v in notices for m in _ALREADY_SIGNED_MARKERS) and (success or (status_code is not None and 200 <= status_code < 300)):
         return SigninStatus.ALREADY_SIGNED
     if success:
         return SigninStatus.SUCCESS
-    if status_code == 401 or any(m in combined for m in _AUTH_EXPIRED_MARKERS):
-        return SigninStatus.AUTH_EXPIRED
-    if status_code in (403, 429, 503) and any(m in combined for m in _CHALLENGE_MARKERS):
-        return SigninStatus.CHALLENGE_BLOCKED
     if any(m in combined for m in _CHALLENGE_MARKERS):
         return SigninStatus.CHALLENGE_BLOCKED
     return SigninStatus.FAILED

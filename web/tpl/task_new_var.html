@@ -1,7 +1,7 @@
 {% if tpl and tpl.note %}
 <div class="qd-alert qd-alert-info text-xs">
   <span class="font-semibold block mb-1">模板说明</span>
-  {% autoescape false %}{{ tpl.note | replace("\r\n", "<br>") | replace("\n", "<br>") }}{% endautoescape %}
+  <span class="whitespace-pre-line">{{ tpl.note | e }}</span>
 </div>
 {% endif %}
 
@@ -19,7 +19,7 @@
 <div data-tpl-siteurl="{{ asurl(tpl.siteurl) if tpl and tpl.siteurl else '' }}">
 {% if task and task.init_env %}
   {% for env in init_env %}
-  {% if env.name != '_proxy' %}
+  {% if env.name != '_proxy' and not env.name.startswith('_binux_') %}
   <div class="qd-field">
     <label class="qd-label" for="input-{{ env.name }}">{{ varname_format(env.name) }}</label>
     <input type="text" class="qd-input" name="{{ env.name }}" id="input-{{ env.name }}" value="{{ env.value }}">
@@ -34,7 +34,7 @@
   {% endfor %}
 {% else %}
   {% for var in variables %}
-  {% if var != '_proxy' %}
+  {% if var != '_proxy' and not var.startswith('_binux_') %}
   <div class="qd-field">
     <label class="qd-label" for="input-{{ var }}">{{ varname_format(var) }}</label>
     {% if init_env.get(var, '') %}

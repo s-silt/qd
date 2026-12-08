@@ -380,6 +380,7 @@ class HARTest(BaseHandler):
             }
         else:
             # 从环境变量中获取代理设置
+            data['env'].pop('allow_relogin', None)
             _proxy = parse_url(data["env"]["variables"].get("_proxy", ""))
             if _proxy:
                 proxy = {

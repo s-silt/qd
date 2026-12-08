@@ -70,8 +70,8 @@ def build_adb_install_cmd(apk_paths: Sequence[str]) -> List[str]:
     if not clean:
         raise ValueError("至少需要一个 .apk 安装路径")
     if len(clean) == 1:
-        return ["adb", "install", "-r", clean[0]]
-    return ["adb", "install-multiple", "-r", *clean]
+        return ["adb", "install", "-R", clean[0]]
+    return ["adb", "install-multiple", "-R", *clean]
 
 
 def _probe(*command: str) -> str:

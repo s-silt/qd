@@ -1,4 +1,5 @@
 services/apk-sandbox/*.sh text eol=lf
+tests/fixtures/*.sh text eol=lf
 
 # Preserve the measured bytes of the offline C2 sources, records and weights.
 libs/ml_artifacts/*.py text eol=lf

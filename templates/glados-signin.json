@@ -1,0 +1,81 @@
+[
+ {
+  "comment": "GLaDOS 传统 Cookie 签到接口；若站点要求人机验证，请改在站点手动完成。",
+  "request": {
+   "method": "POST",
+   "url": "https://glados.rocks/api/user/checkin",
+   "headers": [
+    {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+    {"name": "Accept", "value": "application/json, text/plain, */*"},
+    {"name": "Content-Type", "value": "application/json;charset=utf-8"},
+    {"name": "Origin", "value": "https://glados.rocks"},
+    {"name": "Referer", "value": "https://glados.rocks/console/checkin"},
+    {"name": "Cookie", "value": "{{cookie}}"}
+   ],
+   "cookies": [],
+   "data": "{\"token\":\"glados.one\"}"
+  },
+  "rule": {
+   "signin_receipt": true,
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"re": "\"code\"\\s*:\\s*(?:0|1)\\s*[,}]", "from": "content"}
+   ],
+   "failed_asserts": [
+    {"re": "\"code\"\\s*:\\s*-2|没有权限|Unauthorized", "from": "content"}
+   ],
+   "extract_variables": [
+    {"name": "leftDays", "re": "\"leftDays\"\\s*:\\s*\"?([0-9.]+)", "from": "content"},
+    {"name": "vipLevel", "re": "\"vip\"\\s*:\\s*(\\d+)", "from": "content"}
+   ]
+  }
+ },
+ {
+  "comment": "第2步：查询剩余天数与积分。",
+  "request": {
+   "method": "GET",
+   "url": "https://glados.rocks/api/user/points",
+   "headers": [
+    {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+    {"name": "Accept", "value": "application/json, text/plain, */*"},
+    {"name": "Referer", "value": "https://glados.rocks/console/checkin"},
+    {"name": "Cookie", "value": "{{cookie}}"}
+   ],
+   "cookies": []
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"re": "\"code\"\\s*:\\s*0\\s*[,}]", "from": "content"}
+   ],
+   "failed_asserts": [
+    {"re": "\"code\"\\s*:\\s*-2|没有权限", "from": "content"}
+   ],
+   "extract_variables": [
+    {"name": "points", "re": "\"points\"\\s*:\\s*\"?(\\d+)", "from": "content"}
+   ]
+  }
+ },
+ {
+  "comment": "第3步：生成中文日志。",
+  "request": {
+   "method": "POST",
+   "url": "api://util/unicode",
+   "headers": [
+    {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+   ],
+   "cookies": [],
+   "data": "html_unescape=false&content={{ __log__ }}\\r\\n剩余天数：{{ leftDays|default('-', true) }}　VIP 等级：{{ vipLevel|default('-', true) }}　积分：{{ points|default('-', true) }}"
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"re": "\"状态\"\\s*:\\s*\"200\"", "from": "content"}
+   ],
+   "failed_asserts": [],
+   "extract_variables": [
+    {"name": "__log__", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]", "from": "content"}
+   ]
+  }
+ }
+]

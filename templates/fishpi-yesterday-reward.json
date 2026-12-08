@@ -1,0 +1,66 @@
+[
+  {
+    "comment": "摸鱼派昨日活跃度奖励，不是签到。access_token 需有 activity.read 和 activity.write 权限；只查本人昨日奖励，已领不再提交，未达资格时停止。",
+    "request": {
+      "method": "GET", "url": "https://fishpi.cn/api/v3/me/activity/yesterday-reward",
+      "headers": [
+        {"name": "Authorization", "value": "Bearer {{ access_token }}"},
+        {"name": "Accept", "value": "application/json"}
+      ], "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.claimed", "re": "^true$"},
+        {"from": "json:data.claimable", "re": "^true$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!0$)"},
+        {"from": "json:data.claimed", "re": "^(?!(?:true|false)$)"},
+        {"from": "json:data.claimable", "re": "^(?!(?:true|false)$)"},
+        {"from": "json:data", "re": "^(?=.*\"claimed\":true\\b)(?=.*\"claimable\":true\\b)"},
+        {"from": "json:data.amount", "re": "^(?![1-9][0-9]*$)"},
+        {"from": "json:data.date", "re": "^(?!(?:\"[0-9]{8}\"|[0-9]{8})$)"}
+      ],
+      "extract_variables": [
+        {"name": "reward_claimable", "from": "json:data.claimable", "re": "^(true|false)$"},
+        {"name": "reward_date", "from": "json:data.date", "re": "[0-9]{8}"},
+        {"name": "__log__", "from": "json:data", "re": "\"claimed\":true\\b"}
+      ]
+    }
+  },
+  {
+    "comment": "只在刚刚的查询确认可领时提交。",
+    "request": {"method": "GET", "url": "{% if reward_claimable == 'true' %}", "headers": [], "cookies": []},
+    "rule": {"success_asserts": [], "failed_asserts": [], "extract_variables": []}
+  },
+  {
+    "comment": "使用查询得到的日期作跨日保护，同一日期使用同一幂等键。只认同一日期的领取回执，409 冲突不能直接算已领。",
+    "request": {
+      "method": "POST", "url": "https://fishpi.cn/api/v3/me/activity/yesterday-reward",
+      "headers": [
+        {"name": "Authorization", "value": "Bearer {{ access_token }}"},
+        {"name": "Accept", "value": "application/json"},
+        {"name": "Content-Type", "value": "application/json"},
+        {"name": "Idempotency-Key", "value": "qd-yesterday-reward-{{ reward_date }}"}
+      ],
+      "cookies": [], "mimeType": "application/json", "data": "{\"expectedDate\":\"{{ reward_date }}\"}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.claimed", "re": "^true$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!0$)"},
+        {"from": "json:data.date", "re": "^(?!(?:\"{{ reward_date }}\"|{{ reward_date }})$)"},
+        {"from": "json:data.amount", "re": "^(?![1-9][0-9]*$)"}
+      ],
+      "extract_variables": [{"name": "__log__", "from": "json:data.amount", "re": "^[1-9][0-9]*$"}]
+    }
+  },
+  {
+    "request": {"method": "GET", "url": "{% endif %}", "headers": [], "cookies": []},
+    "rule": {"success_asserts": [], "failed_asserts": [], "extract_variables": []}
+  }
+]

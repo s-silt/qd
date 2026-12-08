@@ -1,0 +1,132 @@
+[
+ {
+  "comment": "雨云传统 API Key 签到。业务码 200 为成功；30011 还须有明确的已签到或任务已完成文案，不表示本次新获积分。若站点要求验证，请在官方控制台完成。",
+  "request": {
+   "method": "POST",
+   "url": "https://api.v2.rainyun.com/user/reward/tasks",
+   "headers": [
+    {
+     "name": "User-Agent",
+     "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+    },
+    {
+     "name": "Accept",
+     "value": "application/json, text/plain, */*"
+    },
+    {
+     "name": "Content-Type",
+     "value": "application/json"
+    },
+    {
+     "name": "X-Api-Key",
+     "value": "{{apikey}}"
+    },
+    {
+     "name": "Origin",
+     "value": "https://console.rainyun.com"
+    },
+    {
+     "name": "Referer",
+     "value": "https://console.rainyun.com/"
+    }
+   ],
+   "cookies": [],
+   "data": "{\"task_name\":\"每日签到\"}"
+  },
+  "rule": {
+   "signin_receipt": true,
+   "success_asserts": [
+    {
+     "re": "^200$",
+     "from": "status"
+    },
+    {
+     "re": "\"code\"\\s*:\\s*(?:200|30011)\\s*[,}]",
+     "from": "content"
+    }
+   ],
+   "failed_asserts": [
+    {
+     "re": "(?i)invalid api key|unauthorized|未登录|密钥无效|登录已过期",
+     "from": "content"
+    }
+   ],
+   "extract_variables": []
+  }
+ },
+ {
+  "comment": "第2步：查询积分余额。",
+  "request": {
+   "method": "GET",
+   "url": "https://api.v2.rainyun.com/user/",
+   "headers": [
+    {
+     "name": "User-Agent",
+     "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+    },
+    {
+     "name": "Accept",
+     "value": "application/json, text/plain, */*"
+    },
+    {
+     "name": "X-Api-Key",
+     "value": "{{apikey}}"
+    },
+    {
+     "name": "Referer",
+     "value": "https://console.rainyun.com/"
+    }
+   ],
+   "cookies": []
+  },
+  "rule": {
+   "success_asserts": [
+    {
+     "re": "^200$",
+     "from": "status"
+    },
+    {"re": "\"code\"\\s*:\\s*200\\s*[,}]", "from": "content"}
+   ],
+   "failed_asserts": [],
+   "extract_variables": [
+    {
+     "name": "points",
+     "re": "\"Points\"\\s*:\\s*(\\d+)",
+     "from": "content"
+    }
+   ]
+  }
+ },
+ {
+  "comment": "第3步：输出已核验的业务回执与查询到的积分。",
+  "request": {
+   "method": "POST",
+   "url": "api://util/unicode",
+   "headers": [
+    {
+     "name": "Content-Type",
+     "value": "application/x-www-form-urlencoded"
+    }
+   ],
+   "cookies": [],
+   "data": "html_unescape=false&content={{ __log__ }}　当前积分：{{ points|default('-', true) }}"
+  },
+  "rule": {
+   "success_asserts": [
+    {
+     "re": "^200$",
+     "from": "status"
+    },
+    {"re": "\"状态\"\\s*:\\s*\"200\"", "from": "content"}
+   ],
+   "failed_asserts": [],
+   "extract_variables": [
+    {
+     "name": "__log__",
+     "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]",
+     "from": "content"
+    }
+   ]
+  }
+ }
+]

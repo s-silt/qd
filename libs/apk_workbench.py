@@ -13,6 +13,8 @@ from pathlib import Path
 import os
 import re
 import secrets
+import shutil
+import tempfile
 import time
 import zipfile
 from dataclasses import dataclass, field
@@ -30,9 +32,9 @@ from libs.security import (
     resolve_url_blocked_reason,
 )
 
-APK_MAX_BYTES = 64 * 1024 * 1024
+APK_MAX_BYTES = 512 * 1024 * 1024
 APK_MAX_ENTRIES = 20000
-APK_MAX_UNCOMPRESSED = 512 * 1024 * 1024
+APK_MAX_UNCOMPRESSED = 1536 * 1024 * 1024
 SESSION_TTL_SECONDS = 900
 
 _STATIC_EXTS = (
@@ -135,42 +137,50 @@ def _infer_split_abis(name: str, abis: Set[str]) -> None:
             abis.add(abi)
 
 
-def validate_apk_upload(data: bytes, filename: str = "app.apk", max_bytes: int = APK_MAX_BYTES) -> Dict[str, Any]:
-    """Inspect .apk / Split .apks / .xapk central directory safely without disk extraction."""
+def validate_apk_upload(data: bytes | Path, filename: str = "app.apk", max_bytes: int = APK_MAX_BYTES) -> Dict[str, Any]:
+    """Validate a bounded archive, including split APKs, without expanding it into RAM."""
     clean_name = (filename or "").strip()
     low_name = clean_name.lower()
     ext = next((e for e in _SUPPORTED_BUNDLE_EXTS if low_name.endswith(e)), "")
     if not ext:
         raise ValueError("仅支持 .apk / .apks / .xapk 安装包文件")
-    if not data or len(data) < 30:
+    size = data.stat().st_size if isinstance(data, Path) else len(data)
+    if size < 30:
         raise ValueError("APK 文件为空或已损坏")
-    if len(data) > max_bytes:
-        raise ValueError(f"APK 文件超出大小限制 ({max_bytes // (1024 * 1024)} MB)")
-    if not data.startswith(b"PK\x03\x04"):
-        raise ValueError("APK 文件魔数校验失败（非有效 ZIP/APK 结构）")
+    if size > max_bytes:
+        raise ValueError(f"APK 文件超出大小限制 ({max_bytes // (1024 * 1024)} MiB)")
 
     abis: Set[str] = set()
     split_count = 1
     try:
-        with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
-            total_uncompressed, has_manifest, found_abis, entry_count = _scan_zip_entries(zf, 0)
-            abis.update(found_abis)
-            if ext in (".apks", ".xapk"):
-                nested_infos = [i for i in zf.infolist() if i.filename.lower().endswith(".apk")]
-                if not nested_infos:
-                    raise ValueError("Split APK 归档中未包含有效 .apk 分包")
-                split_count = len(nested_infos)
-                for ninfo in nested_infos:
-                    _infer_split_abis(ninfo.filename, abis)
-                    nested_bytes = zf.read(ninfo.filename)
-                    if not nested_bytes.startswith(b"PK\x03\x04"):
-                        raise ValueError("嵌套分包非有效 APK 结构")
-                    with zipfile.ZipFile(io.BytesIO(nested_bytes), "r") as nzf:
-                        total_uncompressed, n_manifest, n_abis, n_count = _scan_zip_entries(nzf, total_uncompressed)
-                        has_manifest = has_manifest or n_manifest
-                        abis.update(n_abis)
-                        entry_count += n_count
-    except zipfile.BadZipFile as exc:
+        with (data.open("rb") if isinstance(data, Path) else io.BytesIO(data)) as source:
+            if source.read(4) != b"PK\x03\x04":
+                raise ValueError("APK 文件魔数校验失败（非有效 ZIP/APK 结构）")
+            source.seek(0)
+            digest = hashlib.sha256()
+            for block in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(block)
+            source.seek(0)
+            with zipfile.ZipFile(source) as zf:
+                total, has_manifest, abis, entry_count = _scan_zip_entries(zf, 0)
+                if ext in (".apks", ".xapk"):
+                    nested = [info for info in zf.infolist() if info.filename.lower().endswith(".apk")]
+                    if not nested:
+                        raise ValueError("Split APK 归档中未包含有效 .apk 分包")
+                    split_count = len(nested)
+                    for info in nested:
+                        _infer_split_abis(info.filename, abis)
+                        with zf.open(info) as src, tempfile.TemporaryFile() as part:
+                            shutil.copyfileobj(src, part, 1024 * 1024)
+                            part.seek(0)
+                            with zipfile.ZipFile(part) as nzf:
+                                total, manifest, found, count = _scan_zip_entries(nzf, total)
+                            has_manifest |= manifest
+                            abis.update(found)
+                            entry_count += count
+                            if entry_count > APK_MAX_ENTRIES:
+                                raise ValueError("APK 内含条目过多，已拦截")
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as exc:
         raise ValueError("APK ZIP 结构解析失败") from exc
 
     if not has_manifest:
@@ -181,8 +191,9 @@ def validate_apk_upload(data: bytes, filename: str = "app.apk", max_bytes: int =
         "bundle_kind": ext.lstrip("."),
         "split_count": split_count,
         "abis": sorted(abis) or ["universal"],
-        "size_bytes": len(data),
-        "sha256_short": hashlib.sha256(data).hexdigest()[:12],
+        "size_bytes": size,
+        "sha256": digest.hexdigest(),
+        "sha256_short": digest.hexdigest()[:12],
         "entry_count": entry_count,
     }
 
@@ -428,9 +439,11 @@ def synthesize_qd_template(entries: Sequence[Dict[str, Any]], site_name: str = "
             val = h.get("value", "")
             if hl == "authorization" and has_auth and item.get("ai_tag") != "auth":
                 val = "Bearer {{access_token}}"
+            elif hl in ('authorization', 'x-auth-token', 'cookie'):
+                val = '{{' + hl.replace('-', '_') + '}}'
             clean_headers.append({"name": hn, "value": val, "checked": True})
 
-        body_tpl = _parameterize_body(item.get("body") or "", has_auth and item.get("ai_tag") != "auth")
+        body_tpl = _parameterize_body(redact_text(item.get('body') or ''), has_auth and item.get('ai_tag') != 'auth')
         extract_vars: List[Dict[str, str]] = []
         if item.get("ai_tag") == "auth":
             extract_vars.append({"name": "access_token", "re": '"access_token"\\s*:\\s*"([^"]+)"', "from": "content"})
@@ -484,20 +497,31 @@ def synthesize_qd_template(entries: Sequence[Dict[str, Any]], site_name: str = "
             "extracts": [v["name"] for v in extract_vars],
         })
 
-    lifecycle = split_auth_lifecycle_flows(tpl_rules)
-    stage_by_idx = {}
-    for stage_name in ("relogin_flow", "refresh_flow", "signin_flow"):
-        for st in lifecycle[stage_name]:
-            stage_by_idx[id(st)] = stage_name
-    for idx, st in enumerate(tpl_rules):
-        if idx < len(steps_ui):
-            steps_ui[idx]["stage"] = stage_by_idx.get(id(st), "signin_flow")
-
-    effective_signin = lifecycle["signin_flow"] or tpl_rules
+    lifecycle = {name: [] for name in ('signin_flow', 'refresh_flow', 'relogin_flow')}
+    task_tpl = []
+    for step, har, ui in zip(tpl_rules, har_entries, steps_ui):
+        split = split_auth_lifecycle_flows([step])
+        stage_flow, (compiled,) = next((k, v) for k, v in split.items() if v)
+        if stage_flow == 'signin_flow' and ui['tag'] == 'auth':
+            # An ambiguous captured auth exchange is not proof of a safe refresh.
+            stage_flow = 'relogin_flow'
+        stage = stage_flow.removesuffix('_flow')
+        compiled['auth_stage'] = har['auth_stage'] = stage
+        ui['stage'] = stage_flow
+        if stage != 'signin':
+            for key in ('signin_receipt', 'allow_already_signed'):
+                compiled['rule'].pop(key, None)
+                har.pop(key, None)
+        if har['request'].get('postData'):
+            har['request']['postData']['text'] = compiled['request']['data']
+        lifecycle[stage_flow].append(compiled)
+        task_tpl.append(compiled)
+    effective_signin = lifecycle['signin_flow']
     return {
         "sitename": site_name,
         "siteurl": site_url,
         "tpl": effective_signin,
+        'task_tpl': task_tpl,
         "signin_flow": effective_signin,
         "refresh_flow": lifecycle["refresh_flow"],
         "relogin_flow": lifecycle["relogin_flow"],
@@ -940,6 +964,9 @@ async def replay_apk_ui_macro(
     """
     if not isinstance(macro, dict) or macro.get("kind") != "apk_ui_macro":
         raise ValueError("无效的 apk_ui_macro 文档")
+    if 'device_apk' in macro:
+        from libs.apk_artifacts import replay_approved_package
+        return await replay_approved_package(macro, env)
     raw_steps = macro.get("steps") or []
     if not isinstance(raw_steps, list) or not raw_steps or len(raw_steps) > APK_MACRO_MAX_STEPS:
         raise ValueError("apk_ui_macro 缺少合法动作序列")

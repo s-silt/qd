@@ -25,10 +25,12 @@ services:
       target: guard
     cap_add: [NET_ADMIN]
     restart: unless-stopped
+    # No published TCP port. Only the trusted QD worker mounts this client socket.
     environment:
-      APP_UID: ${APP_UID:-10000-2147483647}
+      ADB_SERVER_SOCKET: localfilesystem:/run/qd-adb/server.sock
     volumes:
       - ./config/apk-sandbox:/status
+      - apk-adb:/run/qd-adb
     healthcheck:
       test: ["CMD", "/opt/qd/egress_firewall.sh", "--check"]
       interval: 10s
@@ -45,6 +47,9 @@ services:
               "--set", "connection_strategy=lazy", "--set", "flow_detail=0", "-s", "/app/mitm_addon.py"]
     environment:
       QD_CAPTURE_URLS: ${QD_CAPTURE_URLS:-}
+      QD_CAPTURE_HAR_PATH: /home/mitmproxy/qd-capture/qd-session.har
+    volumes:
+      - apk-capture:/home/mitmproxy/qd-capture
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('172.28.0.10', 8080), 2).close()"]
       interval: 10s
@@ -62,3 +67,9 @@ networks:
       config:
         - subnet: 172.28.0.0/24
   upstream: {}
+
+volumes:
+  apk-adb:
+    name: qd-apk-adb
+  apk-capture:
+    name: qd-apk-capture

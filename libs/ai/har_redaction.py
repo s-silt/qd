@@ -5,7 +5,7 @@ import json
 import re
 from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit, urlunsplit
 
-FIELD = r"(?:[\w.-]*?(?:password|passwd|passcode|secret|token|csrf|cookie|session|captcha|authorization|api[_-]?key|username|email|phone|mobile|credential|otp|sms[_-]?code)[\w.-]*|pwd|auth|sid|code|pin)"
+FIELD = r"(?:[\w.-]*?(?:password|passwd|passcode|secret|token|csrf|cookie|session|captcha|authorization|api[_-]?key|username|email|phone|mobile|credential|otp|sms[_-]?code)[\w.-]*|user|account|login[_-]?name|account[_-]?name|pwd|auth|sid|code|pin)"
 SENSITIVE = re.compile(rf"^{FIELD}$", re.I)
 AUTH_ROUTE = re.compile(
     r"(?i)(?:^|[/_.-])(?:oauth\w*|sso|passport|login|log[-_]?in|captcha|challenge|sms|otp|qrconnect)(?:$|[/_.-])"

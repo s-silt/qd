@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from libs.signin_receipt import SigninTrial
+from libs.signin_receipt import SigninTrial, site_signin_receipt
 
 
 def observe(trial, body, *, code=200, path="/api/checkin", mime="application/json",
@@ -35,6 +35,18 @@ def test_trial_separates_rules_from_allowlisted_site_receipt():
     ]
     assert result["template_log"] == [{"label": "当前积分", "value": "130"}]
     assert "private-fixture" not in json.dumps(result)
+
+
+@pytest.mark.parametrize('base,path,reply', [
+    ('glados.rocks', '/api/user/checkin', {'code': 0, 'points': 2}),
+    ('api.v2.rainyun.com', '/user/reward/tasks', {'code': 200}),
+])
+def test_provider_receipt_is_bound_to_its_https_authority(base, path, reply):
+    url = f'https://{base}{path}'
+    response = SimpleNamespace(code=200, headers={'Content-Type': 'application/json'}, body=json.dumps(reply).encode())
+    for authority, expected in [(base, 'signed_in'), (base + ':443', 'signed_in'), (base + ':8443', 'failed')]:
+        response.effective_url = f'https://{authority}{path}'
+        assert site_signin_receipt(response, url)['outcome'] == expected
 
 
 @pytest.mark.parametrize("body,code,path,mime", [

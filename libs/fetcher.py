@@ -29,10 +29,12 @@ from tornado.httputil import HTTPHeaders
 
 import config
 from libs import cookie_utils, utils
+from libs.ai.har_pipeline import _captured_auth_stage
 from libs.log import Log
 from libs.parse_url import parse_url
 from libs.rolling_session import (
     _GLOBAL_AUTH_COORDINATOR,
+    SingleflightAuthCoordinator,
     SigninStatus,
     classify_signin_outcome,
     compute_session_expires_at,
@@ -58,6 +60,14 @@ from libs.fetcher_templates import (
 )
 from libs.http_transport import HttpTransport, _SHARED_AIO_SESSIONS, _aiohttp
 from libs import http_transport
+
+
+class _AuthPolicyError(ValueError):
+    """Safe to surface without a request URL or response body."""
+
+
+class _ExpiredSession(_AuthPolicyError):
+    """The remote service explicitly rejected the current credential."""
 
 
 def __getattr__(name):
@@ -145,6 +155,10 @@ class Fetcher(HttpTransport, RequestTemplates):
         env = obj["env"]
         rule = obj["rule"]
         request = self.render(obj["request"], env["variables"], env["session"])
+        if _captured_auth_stage(request) == 'relogin' and (
+            env.get('allow_relogin') is not True or (env.get('_staged_auth') and not env.get('_running_relogin'))
+        ):
+            raise _AuthPolicyError('AUTH_EXPIRED: 此任务或当前阶段未授权重新登录，请更新会话。')
 
         # [D #7] 解析证书校验开关: 显式入参 > 模板 request 级 > 全局默认。
         if validate_cert is None:
@@ -157,10 +171,11 @@ class Fetcher(HttpTransport, RequestTemplates):
 
         method = request["method"]
         url = request["url"]
-        if str(url).startswith("api://"):
+        local_api = str(url).startswith('api://')
+        if local_api:
             url = str(url).replace("api:/", local_host, 1)
 
-        headers = dict((e["name"], e["value"]) for e in request["headers"])
+        headers = {('Cookie' if e['name'].lower() == 'cookie' else e['name']): e['value'] for e in request['headers']}
         cookies = dict((e["name"], e["value"]) for e in request["cookies"])
         data = request.get("data")
         if method == "GET" and not str(url).startswith(("ws://", "wss://")):
@@ -226,29 +241,43 @@ class Fetcher(HttpTransport, RequestTemplates):
             request_timeout=request_timeout,
         )
 
-        if req.headers.get("cookie"):
-            req.headers["Cookie"] = req.headers.pop("cookie")
-        has_header_cookie = bool(req.headers.get("Cookie"))
-        has_env_session = bool(env["session"])
-        if not has_header_cookie and not has_env_session and not cookies:
+        raw_cookie = req.headers.pop('Cookie', '')
+        explicit = dict(x.strip().split('=', 1) for x in raw_cookie.split(';') if '=' in x)
+        explicit.update(cookies)
+        if local_api:
+            # The utility is not a continuation of any remote site's session.
+            if explicit:
+                req.headers['Cookie'] = '; '.join(f'{k}={v}' for k, v in explicit.items())
+            if not isinstance(env['session'], cookie_utils.CookieSession):
+                session = cookie_utils.CookieSession()
+                session.from_json(env['session'])
+                env['session'] = session
+        elif not explicit and not env['session']:
             env["session"] = _EMPTY_COOKIES
         else:
             session = cookie_utils.CookieSession()
-            if has_header_cookie:
-                session.update(
-                    dict(
-                        x.strip().split("=", 1)
-                        for x in req.headers["Cookie"].split(";")
-                        if "=" in x
-                    )
-                )
-            if isinstance(env["session"], cookie_utils.CookieSession):
-                session.from_json(env["session"].to_json())
-            elif has_env_session:
-                session.from_json(env["session"])
-            if cookies:
-                session.update(cookies)
-            cookie_header = session.get_cookie_header(req)
+            if isinstance(env['session'], cookie_utils.CookieSession):
+                session.update(env['session'])
+            else:
+                session.from_json(env['session'])
+            dest = urlparse.urlsplit(url)
+            port = dest.port if dest.port is not None else {'https': 443, 'http': 80}.get(dest.scheme)
+            origin = repr((dest.scheme, dest.hostname, port))
+            outgoing = cookie_utils.CookieSession()
+            for cookie in session:
+                # Domainless legacy records have no trustworthy destination. Raw
+                # request cookies have an exact origin; server cookies keep RFC scope.
+                if cookie.domain and cookie.get_nonstandard_attr('QD-Request-Origin', origin) == origin:
+                    outgoing.set_cookie(cookie)
+            for name, value in explicit.items():
+                # Preserve a previously rotated root cookie on the same site.
+                if not dest.hostname or outgoing.get(name, domain=dest.hostname, path='/') is not None:
+                    continue
+                attrs = dict(domain=dest.hostname, path='/', secure=dest.scheme in ('https', 'wss'),
+                             rest={'QD-Request-Origin': origin})
+                session.set(name, value, **attrs)
+                outgoing.set(name, value, **attrs)
+            cookie_header = outgoing.get_cookie_header(httpclient.HTTPRequest(url=url))
             if cookie_header:
                 req.headers["Cookie"] = cookie_header
             env["session"] = session
@@ -314,10 +343,15 @@ class Fetcher(HttpTransport, RequestTemplates):
             obj, proxy, curl_encoding, curl_content_length, empty_retry
         )
 
-        if env["session"] is _EMPTY_COOKIES and (
-            "Set-Cookie" in response.headers or "Set-Cookie2" in response.headers
-        ):
-            env["session"] = cookie_utils.CookieSession()
+        # Rules may extract credentials even from a rejected response. Publish their
+        # changes only after the authentication verdict, before recovery or replay.
+        prior_env = env
+        env = dict(env, variables=dict(env['variables']))
+        has_cookie_headers = 'Set-Cookie' in response.headers or 'Set-Cookie2' in response.headers
+        if has_cookie_headers:
+            env['session'] = cookie_utils.CookieSession()
+            if prior_env['session'] is not _EMPTY_COOKIES:
+                env['session'].update(prior_env['session'])
         raw_set_cookies = (
             list(response.headers.get_list("Set-Cookie"))
             if hasattr(response.headers, "get_list")
@@ -342,7 +376,7 @@ class Fetcher(HttpTransport, RequestTemplates):
                 deduped.pop(ck_key, None)
                 deduped[ck_key] = item
             env["_last_set_cookies"] = list(deduped.values())[-256:]
-        if env["session"] is not _EMPTY_COOKIES:
+        if has_cookie_headers:
             env["session"].extract_cookies_to_jar(response.request, response)
             if raw_set_cookies:
                 cleaned = merge_rfc6265_cookies(
@@ -368,22 +402,33 @@ class Fetcher(HttpTransport, RequestTemplates):
             elif receipt["outcome"] in ("signed_in", "already_signed") or not env["variables"].get("__log__"):
                 env["variables"]["__log__"] = receipt_log(receipt)
 
-        body_preview = ""
-        try:
-            body_preview = (response.body or b"")[:8192].decode("utf-8", "ignore")
-        except Exception:
-            pass
+        body_text = utils.decode(response.body, response.headers) if response.body else ''
         signin_status = classify_signin_outcome(
             success,
             getattr(response, "code", None),
             msg or "",
-            body_preview,
+            body_text,
             receipt=receipt,
+            location=response.headers.get('Location', ''),
+            request_url=str(response.request.url),
+            effective_url=effective_url,
         )
+        if signin_status in (SigninStatus.AUTH_EXPIRED, SigninStatus.CHALLENGE_BLOCKED):
+            success = False
+            msg = ('CHALLENGE_BLOCKED: 需要手动完成人机验证。' if signin_status == SigninStatus.CHALLENGE_BLOCKED
+                   else 'AUTH_EXPIRED: 登录状态失效，请更新会话。')
+            env = prior_env
+        elif success and signin_status == SigninStatus.FAILED:
+            success, msg = False, '服务端返回失败结果。'
+            env = prior_env
         if not success and signin_status == SigninStatus.ALREADY_SIGNED and rule.get("allow_already_signed", False):
             success = True
             msg = "今日已签到（幂等通过）"
             env["variables"].setdefault("__log__", msg)
+
+        if success:
+            prior_env.update(env)
+            env = prior_env
 
         return {
             "success": success,
@@ -416,40 +461,50 @@ class Fetcher(HttpTransport, RequestTemplates):
         # 会带着非 0 的 tpl_length 进来, 不参与该判定。空模板 tpl=[] 也应被判空跑(Codex#6),
         # 故不再要求 len(tpl)>0。
         top_level = tpl_length == 0
-        start_limit = request_limit
 
-        def _scope_key(cur_env: Dict) -> str:
-            v = cur_env.get("variables") if isinstance(cur_env, dict) else {}
-            if not isinstance(v, dict):
-                return f"anon:{id(cur_env)}"
-            uid = v.get("_userid") or "0"
-            if v.get("_account_group"):
-                return f"{uid}:{v['_account_group']}"
-            if v.get("_task_id"):
-                return f"{uid}:task:{v['_task_id']}"
-            return f"anon:{id(cur_env)}"
+        if top_level and not _refresh_attempted and any('auth_stage' in step for step in tpl):
+            stages = {'signin': [], 'refresh': [], 'relogin': []}
+            for step in tpl:
+                stage = step.get('auth_stage', 'signin')
+                if stage not in stages:
+                    raise ValueError('不支持的认证阶段，请检查模板。')
+                stages[stage].append(step)
+            tpl = stages['signin']
+            if not tpl:
+                raise ValueError('缺少签到步骤，未发起认证请求。')
+            env = dict(env, refresh_flow=stages['refresh'], relogin_flow=stages['relogin'], _staged_auth=True)
 
-        async def _run_lifecycle_recovery(cur_env: Dict, *, force: bool = False) -> Tuple[Dict, int]:
+        can_relogin = env.get('allow_relogin') is True and bool(env.get('relogin_flow'))
+        can_recover = bool(env.get('refresh_flow')) or can_relogin
+
+        async def _run_lifecycle_recovery(cur_env: Dict, *, confirmed_expiry: bool = False) -> Tuple[Dict, int]:
             nonlocal request_limit
             p_list = [proxy] if proxy else proxies
+            refresh_rejected = not cur_env.get('refresh_flow')
+
+            def count_auth_step(*_):
+                nonlocal request_limit
+                request_limit -= 1
 
             async def _do_refresh(cand_env: Dict) -> Dict:
-                nonlocal request_limit
-                ref_env, request_limit = await self.do_fetch(
-                    cand_env["refresh_flow"],
-                    cand_env,
-                    proxies=p_list,
-                    request_limit=request_limit,
-                    tpl_length=0,
-                    _refresh_attempted=True,
-                )
+                nonlocal refresh_rejected
+                try:
+                    ref_env, _ = await self.do_fetch(
+                        cand_env['refresh_flow'], cand_env, proxies=p_list,
+                        request_limit=request_limit, observe_step=count_auth_step, _refresh_attempted=True,
+                    )
+                except _ExpiredSession:
+                    refresh_rejected = True
+                    raise
                 return ref_env
 
             async def _do_relogin(cand_env: Dict) -> Dict:
                 nonlocal request_limit
+                if not refresh_rejected:
+                    raise _AuthPolicyError('无法确认刷新凭据失效，请手动更新会话。')
                 rel_env, request_limit = await self.do_fetch(
                     cand_env["relogin_flow"],
-                    cand_env,
+                    dict(cand_env, _running_relogin=True),
                     proxies=p_list,
                     request_limit=request_limit,
                     tpl_length=0,
@@ -457,21 +512,29 @@ class Fetcher(HttpTransport, RequestTemplates):
                 )
                 return rel_env
 
-            updated_env, _ = await _GLOBAL_AUTH_COORDINATOR.refresh_or_relogin(
-                _scope_key(cur_env),
-                cur_env,
-                run_refresh=_do_refresh if cur_env.get("refresh_flow") else None,
-                run_relogin=_do_relogin if cur_env.get("relogin_flow") else None,
-                skew_window=float((cur_env.get("variables") or {}).get("_skew_window", 300)),
-                force=force,
-            )
+            scope = cur_env.get('auth_scope')
+            coordinator = _GLOBAL_AUTH_COORDINATOR if scope else SingleflightAuthCoordinator()
+            try:
+                updated_env, _ = await coordinator.refresh_or_relogin(
+                    scope or 'ephemeral', cur_env,
+                    run_refresh=_do_refresh if cur_env.get('refresh_flow') else None,
+                    run_relogin=_do_relogin if can_relogin and confirmed_expiry else None,
+                    skew_window=float((cur_env.get('variables') or {}).get('_skew_window', 300)),
+                    force=True,
+                )
+            except Exception as exc:
+                if classify_signin_outcome(False, None, str(exc)) == SigninStatus.CHALLENGE_BLOCKED:
+                    raise _AuthPolicyError('CHALLENGE_BLOCKED: 需要手动完成人机验证。') from None
+                if isinstance(exc, _ExpiredSession):
+                    raise
+                raise _AuthPolicyError('AUTH_EXPIRED: 会话恢复失败，请手动更新会话。') from None
             return updated_env, request_limit
 
         if (
             top_level
             and not _refresh_attempted
             and isinstance(env, dict)
-            and (env.get("refresh_flow") or env.get("relogin_flow"))
+            and env.get('refresh_flow')  # Imminent expiry alone must not initiate a login.
         ):
             vmap = env.get("variables") or {}
             sess_list = (
@@ -482,8 +545,17 @@ class Fetcher(HttpTransport, RequestTemplates):
             exp_ts = compute_session_expires_at(vmap, sess_list)
             skew = float(vmap.get("_skew_window", 300))
             if exp_ts is not None and time.time() >= exp_ts - skew:
-                env, request_limit = await _run_lifecycle_recovery(env, force=True)
+                try:
+                    env, request_limit = await _run_lifecycle_recovery(env)
+                    _refresh_attempted = True
+                except _ExpiredSession:
+                    # Refresh was rejected, but the current access session may still work.
+                    # Only a subsequent rejection of the signin itself can authorize login.
+                    env = dict(env, refresh_flow=[])
+                    can_recover = can_relogin
 
+        # Recovery traffic alone is not evidence that the signin branch ran.
+        start_limit = request_limit
         if tpl_length == 0 and len(tpl) > 0:
             tpl_length = len(tpl)
             for i, entry in enumerate(tpl):
@@ -539,6 +611,7 @@ class Fetcher(HttpTransport, RequestTemplates):
                             request_limit=request_limit,
                             tpl_length=tpl_length,
                             observe_step=observe_step,
+                            _refresh_attempted=_refresh_attempted,
                         )
                     env["variables"]["loop_depth"] = str(
                         int(env["variables"].get("loop_depth", "0")) - 1
@@ -556,6 +629,7 @@ class Fetcher(HttpTransport, RequestTemplates):
                             request_limit=request_limit,
                             tpl_length=tpl_length,
                             observe_step=observe_step,
+                            _refresh_attempted=_refresh_attempted,
                         )
             elif block["type"] == "while":
                 start_time = time.perf_counter()
@@ -595,6 +669,7 @@ class Fetcher(HttpTransport, RequestTemplates):
                             request_limit=request_limit,
                             tpl_length=tpl_length,
                             observe_step=observe_step,
+                            _refresh_attempted=_refresh_attempted,
                         )
                     else:
                         if config.debug:
@@ -632,22 +707,24 @@ class Fetcher(HttpTransport, RequestTemplates):
                         f"Failed at {block['idx']}/{tpl_length} if condition, \\r\\nError: {e}, \\r\\nBlock condition: {block['condition']}"
                     ) from e
                 if condition:
-                    _, request_limit = await self.do_fetch(
+                    env, request_limit = await self.do_fetch(
                         block["true"],
                         env,
                         proxies=[proxy],
                         request_limit=request_limit,
                         tpl_length=tpl_length,
                         observe_step=observe_step,
+                        _refresh_attempted=_refresh_attempted,
                     )
                 else:
-                    _, request_limit = await self.do_fetch(
+                    env, request_limit = await self.do_fetch(
                         block["false"],
                         env,
                         proxies=[proxy],
                         request_limit=request_limit,
                         tpl_length=tpl_length,
                         observe_step=observe_step,
+                        _refresh_attempted=_refresh_attempted,
                     )
             elif block["type"] == "request":
                 entry = block["entry"]
@@ -706,6 +783,8 @@ class Fetcher(HttpTransport, RequestTemplates):
                         **observation,
                     )
                     env = result["env"]
+                except _AuthPolicyError:
+                    raise
                 except Exception as e:
                     if observe_step:
                         known_vals = collect_trial_known_values(env.get("variables"))
@@ -724,18 +803,20 @@ class Fetcher(HttpTransport, RequestTemplates):
                         status == SigninStatus.AUTH_EXPIRED
                         and not _refresh_attempted
                         and isinstance(env, dict)
-                        and (env.get("refresh_flow") or env.get("relogin_flow"))
+                        and can_recover
                     ):
-                        ref_env, request_limit = await _run_lifecycle_recovery(env, force=True)
-                        return await self.do_fetch(
-                            tpl,
-                            ref_env,
-                            proxies=[proxy] if proxy else proxies,
-                            request_limit=request_limit,
-                            tpl_length=0,
-                            observe_step=observe_step,
-                            _refresh_attempted=True,
+                        ref_env, request_limit = await _run_lifecycle_recovery(env, confirmed_expiry=True)
+                        _refresh_attempted = True
+                        env, request_limit = await self.do_fetch(
+                            [entry], ref_env, proxies=[proxy] if proxy else proxies,
+                            request_limit=request_limit, tpl_length=tpl_length,
+                            observe_step=observe_step, _refresh_attempted=True,
                         )
+                        continue
+                    if status == SigninStatus.AUTH_EXPIRED:
+                        raise _ExpiredSession(result['msg'])
+                    if status == SigninStatus.CHALLENGE_BLOCKED:
+                        raise _AuthPolicyError(result['msg'])
                     raise Exception(
                         f"Failed at {entry['idx']}/{tpl_length} request, \\r\\n{result['msg']}, \\r\\nRequest URL: {entry['request']['url']}"
                     )

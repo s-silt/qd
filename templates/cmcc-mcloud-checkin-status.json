@@ -1,0 +1,20 @@
+[
+  {
+    "comment": "中国移动云盘 · 只读签到核验。仅查询北京时间当天的签到日历，不签到、不领奖、不续登。只填写本人已授权会话的单个 jwtToken 值，不填写完整 Cookie、密码或设备标识。登录失效或尚未签到时请自行打开官方 App。",
+    "request": {
+      "method": "GET",
+      "url": "https://m.mcloud.139.com/ycloud/signin/page/infoV3?client=out",
+      "headers": [
+        {"name": "jwtToken", "value": "{{jwtToken}}"},
+        {"name": "Accept", "value": "application/json"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "signin_receipt": true,
+      "success_asserts": [{"from": "content", "re": "^\\s*\\{(?=[\\s\\S]*?\"code\"\\s*:\\s*(?:0|\"0\")\\s*[,}])[\\s\\S]*?\"cal\"\\s*:\\s*\\[\\s*(?:\\{[^{}\\[\\]]*\\}\\s*,\\s*)*\\{(?=[^{}]*\"t\"\\s*:\\s*(?:true|1|\"1\")\\s*[,}])(?=[^{}]*\"s\"\\s*:\\s*(?:true|1|\"1\")\\s*[,}])(?=[^{}]*\"currentMonth\"\\s*:\\s*(?:true|1|\"1\")\\s*[,}])"}],
+      "failed_asserts": [{"from": "status", "re": "^(?!200$)"}],
+      "extract_variables": []
+    }
+  }
+]

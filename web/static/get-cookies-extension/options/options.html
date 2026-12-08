@@ -103,8 +103,8 @@ button {
 <p><label><input type="checkbox" id="autoSyncEnabled"> 启用指定域名的后台 Cookie 变更静默同步</label></p>
 <p>QD 同步 Bearer Token（在 QD 控制台 <code>/api/session/token</code> 生成）：</p>
 <textarea id="syncToken" placeholder="粘贴 ext_sync Bearer Token..."></textarea>
-<p>同步域名白名单（一行一个）：</p>
-<textarea id="syncDomains" placeholder="example.com&#10;api.example.org"></textarea>
+<p>每行填写「任务网站完整主机名 任务 ID」，仅同步该主机自己的 Cookie。不填 ID 时仅在本站恰有一个任务时更新。同站点多个账号请使用独立浏览器个人资料，并在每个资料中绑定对应任务。切换登录账号前请关闭同步。</p>
+<textarea id="syncDomains" placeholder="example.com 123&#10;api.example.org"></textarea>
 <div class="btn-row">
     <button id="saveSync">保存静默同步配置</button>
     <span id="syncStatus"></span>
