@@ -14,19 +14,19 @@
     "rule": {
       "success_asserts": [
         {"from":"status","re":"^200$"},
-        {"from":"content","re":"<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])(?=[^<>]*\\bvalue=[\"'][1-9][0-9]*[\"'])[^<>]*>\\s*<div\\b[^<>]*\\bclass=[\"']font[\"'][^<>]*>\\s*您的签到排名"},
-        {"from":"content","re":"(?s)\\A(?=.*?<a\\b(?=[^<>]*\\bid=[\"']JD_sign[\"'])[^<>]*?\\bhref=[\"'](?:\\./|/|https://fishc\\.com\\.cn/)?plugin\\.php\\?id=k_misign:sign(?=[^'\"<>\\s]*?&(?:amp;)?operation=qiandao(?:&|[\"']))[^'\"<>\\s]*?&(?:amp;)?formhash=([0-9A-Fa-f]{8})(?=&|[\"'])).*?<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])(?=[^<>]*\\bvalue=[\"']0?[\"'])[^<>]*>\\s*<div\\b[^<>]*\\bclass=[\"']font[\"'][^<>]*>\\s*您今天还没有签到"}
+        {"from":"content","re":"<input\\b(?=[^<>]*\\sid\\s*=\\s*[\"']qiandaobtnnum[\"'])(?=[^<>]*\\svalue\\s*=\\s*[\"'][1-9][0-9]*[\"'])[^<>]*>\\s*<div\\b[^<>]*\\sclass\\s*=\\s*[\"']font[\"'][^<>]*>\\s*您的签到排名"},
+        {"from":"content","re":"(?s)\\A(?=.*?<a\\b(?=[^<>]*\\sid\\s*=\\s*[\"']JD_sign[\"'])[^<>]*?\\shref\\s*=\\s*[\"'](?:\\./|/|https://fishc\\.com\\.cn/)?plugin\\.php\\?id=k_misign:sign(?=&)(?=[^'\"<>\\s]*?&(?:amp;)?operation=qiandao(?:&|[\"']))[^'\"<>\\s]*?&(?:amp;)?formhash=([0-9A-Fa-f]{8})(?=&|[\"'])).*?<input\\b(?=[^<>]*\\sid\\s*=\\s*[\"']qiandaobtnnum[\"'])(?=[^<>]*\\svalue\\s*=\\s*[\"']0?[\"'])[^<>]*>\\s*<div\\b[^<>]*\\sclass\\s*=\\s*[\"']font[\"'][^<>]*>\\s*您今天还没有签到"}
       ],
       "failed_asserts": [
         {"from":"content","re":"(?s)\\A(?!.*?\\bdiscuz_uid\\s*=\\s*[\"'][1-9][0-9]*[\"'])"},
-        {"from":"content","re":"(?i)\\bdiscuz_uid\\s*=\\s*[\"']0[\"']|<form\\b[^<>]*\\bid=[\"']lsform[\"']|您需要先登录|请先登录|来路不正确|非法请求|表单验证不符|签到失败|请完成人机验证|<title>\\s*(?:安全验证|验证码|just a moment)"},
-        {"from":"content","re":"(?s)<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])[^<>]*>.*?<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])"}
+        {"from":"content","re":"(?i)\\bdiscuz_uid\\s*=\\s*[\"']0[\"']|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|您需要先登录|请先登录|来路不正确|非法请求|表单验证不符|签到失败|请完成人机验证|<title>\\s*(?:安全验证|验证码|just a moment)"},
+        {"from":"content","re":"(?s)<input\\b(?=[^<>]*\\sid\\s*=\\s*[\"']qiandaobtnnum[\"'])[^<>]*>.*?<input\\b(?=[^<>]*\\sid\\s*=\\s*[\"']qiandaobtnnum[\"'])"}
       ],
       "extract_variables": [
         {"name":"fishc_uid","from":"content","re":"\\bdiscuz_uid\\s*=\\s*[\"']([1-9][0-9]*)[\"']"},
-        {"name":"fishc_state","from":"content","re":"<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])[^<>]*>\\s*<div\\b[^<>]*\\bclass=[\"']font[\"'][^<>]*>\\s*(您今天还没有签到|您的签到排名)"},
-        {"name":"fishc_formhash","from":"content","re":"<a\\b(?=[^<>]*\\bid=[\"']JD_sign[\"'])[^<>]*?\\bhref=[\"'](?:\\./|/|https://fishc\\.com\\.cn/)?plugin\\.php\\?id=k_misign:sign(?=[^'\"<>\\s]*?&(?:amp;)?operation=qiandao(?:&|[\"']))[^'\"<>\\s]*?&(?:amp;)?formhash=([0-9A-Fa-f]{8})(?=&|[\"'])"},
-        {"name":"__log__","from":"content","re":"<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])[^<>]*?\\bvalue=[\"']([1-9][0-9]*)[\"']"}
+        {"name":"fishc_state","from":"content","re":"<input\\b(?=[^<>]*\\sid\\s*=\\s*[\"']qiandaobtnnum[\"'])[^<>]*>\\s*<div\\b[^<>]*\\sclass\\s*=\\s*[\"']font[\"'][^<>]*>\\s*(您今天还没有签到|您的签到排名)"},
+        {"name":"fishc_formhash","from":"content","re":"<a\\b(?=[^<>]*\\sid\\s*=\\s*[\"']JD_sign[\"'])[^<>]*?\\shref\\s*=\\s*[\"'](?:\\./|/|https://fishc\\.com\\.cn/)?plugin\\.php\\?id=k_misign:sign(?=&)(?=[^'\"<>\\s]*?&(?:amp;)?operation=qiandao(?:&|[\"']))[^'\"<>\\s]*?&(?:amp;)?formhash=([0-9A-Fa-f]{8})(?=&|[\"'])"},
+        {"name":"__log__","from":"content","re":"<input\\b(?=[^<>]*\\sid\\s*=\\s*[\"']qiandaobtnnum[\"'])[^<>]*?\\svalue\\s*=\\s*[\"']([1-9][0-9]*)[\"']"}
       ]
     }
   },
@@ -62,7 +62,7 @@
         {"from":"header-content-type","re":"(?i)^(?:text/(?:plain|html|xml)|application/(?:xml|xhtml\\+xml))\\b"}
       ],
       "failed_asserts": [
-        {"from":"content","re":"(?i)\\bdiscuz_uid\\s*=\\s*[\"']0[\"']|<form\\b[^<>]*\\bid=[\"']lsform[\"']|您需要先登录|请先登录|来路不正确|非法请求|表单验证不符|签到失败|请完成人机验证|<title>\\s*(?:安全验证|验证码|just a moment)"}
+        {"from":"content","re":"(?i)\\bdiscuz_uid\\s*=\\s*[\"']0[\"']|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|您需要先登录|请先登录|来路不正确|非法请求|表单验证不符|签到失败|请完成人机验证|<title>\\s*(?:安全验证|验证码|just a moment)"}
       ],
       "extract_variables": []
     }
@@ -82,15 +82,15 @@
     "rule": {
       "success_asserts": [
         {"from":"status","re":"^200$"},
-        {"from":"content","re":"<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])(?=[^<>]*\\bvalue=[\"'][1-9][0-9]*[\"'])[^<>]*>\\s*<div\\b[^<>]*\\bclass=[\"']font[\"'][^<>]*>\\s*您的签到排名"}
+        {"from":"content","re":"<input\\b(?=[^<>]*\\sid\\s*=\\s*[\"']qiandaobtnnum[\"'])(?=[^<>]*\\svalue\\s*=\\s*[\"'][1-9][0-9]*[\"'])[^<>]*>\\s*<div\\b[^<>]*\\sclass\\s*=\\s*[\"']font[\"'][^<>]*>\\s*您的签到排名"}
       ],
       "failed_asserts": [
         {"from":"content","re":"(?s)\\A(?!.*?\\bdiscuz_uid\\s*=\\s*[\"']{{ fishc_uid }}[\"'])"},
-        {"from":"content","re":"(?i)\\bdiscuz_uid\\s*=\\s*[\"']0[\"']|<form\\b[^<>]*\\bid=[\"']lsform[\"']|您需要先登录|请先登录|来路不正确|非法请求|表单验证不符|签到失败|请完成人机验证|<title>\\s*(?:安全验证|验证码|just a moment)"},
-        {"from":"content","re":"(?s)<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])[^<>]*>.*?<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])"}
+        {"from":"content","re":"(?i)\\bdiscuz_uid\\s*=\\s*[\"']0[\"']|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|您需要先登录|请先登录|来路不正确|非法请求|表单验证不符|签到失败|请完成人机验证|<title>\\s*(?:安全验证|验证码|just a moment)"},
+        {"from":"content","re":"(?s)<input\\b(?=[^<>]*\\sid\\s*=\\s*[\"']qiandaobtnnum[\"'])[^<>]*>.*?<input\\b(?=[^<>]*\\sid\\s*=\\s*[\"']qiandaobtnnum[\"'])"}
       ],
       "extract_variables": [
-        {"name":"__log__","from":"content","re":"<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])[^<>]*?\\bvalue=[\"']([1-9][0-9]*)[\"']"}
+        {"name":"__log__","from":"content","re":"<input\\b(?=[^<>]*\\sid\\s*=\\s*[\"']qiandaobtnnum[\"'])[^<>]*?\\svalue\\s*=\\s*[\"']([1-9][0-9]*)[\"']"}
       ]
     }
   },

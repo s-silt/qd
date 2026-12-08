@@ -19,6 +19,7 @@
         {"from":"json:data.is_sign","re":"^(?:true|false)$"}
       ],
       "failed_asserts": [
+        {"from":"json:message","re":"(?i)captcha|verify (?:that )?you are (?:a )?human|human verification|verification required|not logged in|login expired|人机验证|请先登录"},
         {"from":"json:retcode","re":"^(?!0$)"},
         {"from":"json:data","re":"(?#请在官方页面完成人机验证)\"(?:is_risk\":(?!false[,}])|risk_code\":(?!0[,}])|(?:challenge|gt)\":(?!\"\"[,}]))"}
       ],
@@ -64,6 +65,7 @@
         {"from":"json:retcode","re":"^(?:0|-5003)$"}
       ],
       "failed_asserts": [
+        {"from":"json:message","re":"(?i)captcha|verify (?:that )?you are (?:a )?human|human verification|verification required|not logged in|login expired|人机验证|请先登录"},
         {"from":"json:data","re":"(?#请在官方页面完成人机验证)\"(?:is_risk\":(?!false[,}])|risk_code\":(?!0[,}])|(?:challenge|gt)\":(?!\"\"[,}]))"},
         {"from":"json:data","re":"^(?!null$|\\{)"},
         {"from":"json:data.error","re":"^(?!(?:null|false|0|\"\")$).+"},
@@ -92,6 +94,7 @@
         {"from":"json:data.is_sign","re":"^true$"}
       ],
       "failed_asserts": [
+        {"from":"json:message","re":"(?i)captcha|verify (?:that )?you are (?:a )?human|human verification|verification required|not logged in|login expired|人机验证|请先登录"},
         {"from":"json:retcode","re":"^(?!0$)"},
         {"from":"json:data","re":"(?#请在官方页面完成人机验证)\"(?:is_risk\":(?!false[,}])|risk_code\":(?!0[,}])|(?:challenge|gt)\":(?!\"\"[,}]))"}
       ],
