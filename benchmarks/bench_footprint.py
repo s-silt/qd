@@ -98,7 +98,6 @@ async def _verify_bounds_and_reaper() -> Dict[str, Any]:
     from libs.apk_workbench import AppStudioManager
     from libs.fetcher import Fetcher
     from libs.rolling_session import SingleflightAuthCoordinator
-    import worker as worker_mod
 
     f = Fetcher()
     for i in range(650):
@@ -106,9 +105,6 @@ async def _verify_bounds_and_reaper() -> Dict[str, Any]:
     coord = SingleflightAuthCoordinator(max_scopes=512)
     for i in range(650):
         coord._lock_for(f"scope:{i}")
-    worker_mod._SHARED_GROUP_SESSIONS.clear()
-    for i in range(650):
-        worker_mod._put_shared_group_session((1, f"grp:{i}"), ({}, []))
 
     torn = {"closed": False, "stopped": False}
     class _FakeBrowser:
@@ -128,7 +124,6 @@ async def _verify_bounds_and_reaper() -> Dict[str, Any]:
     return {
         "tpl_cache_len": len(f._tpl_cache),
         "auth_locks_len": len(coord._locks),
-        "group_sessions_len": len(worker_mod._SHARED_GROUP_SESSIONS),
         "reaper_closed_browser": torn["closed"] and torn["stopped"] and bool(res["reaped_browser"]),
         "reaper_pruned_app": res["pruned_app_studio_sessions"],
     }
@@ -177,7 +172,6 @@ def main() -> int:
         and not clean["loaded_heavy"]
         and reaper["tpl_cache_len"] <= 512
         and reaper["auth_locks_len"] <= 512
-        and reaper["group_sessions_len"] <= 512
         and reaper["reaper_closed_browser"]
     )
     return 0 if ok else 1

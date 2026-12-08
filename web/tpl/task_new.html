@@ -41,6 +41,10 @@
     </div>
     {% endif %}
   </div>
+  <label class="flex items-start gap-2 text-sm">
+    <input type="checkbox" class="qd-checkbox" name="_binux_allow_relogin" value="1" {% if task and task.init_env.get('_binux_allow_relogin') is sameas true %}checked{% endif %}>
+    <span>允许此任务在登录失效时重新登录。默认只刷新现有会话；重新登录可能让其他设备下线。遇到验证请手动处理。</span>
+  </label>
 
   <div class="qd-field">
     <label class="qd-label" for="proxy">代理</label>

@@ -5,6 +5,7 @@ import json
 import logging
 import urllib.parse as urlparse
 from datetime import datetime
+from typing import Any
 
 from tornado.httputil import HTTPHeaders
 
@@ -112,7 +113,7 @@ def response2har(response):
     return entry
 
 
-def tpl2har(tpl):
+def tpl2har(tpl) -> dict[str, Any]:
     def build_request(en):
         url = urlparse.urlparse(en["request"]["url"])
         request = dict(
@@ -177,6 +178,10 @@ def tpl2har(tpl):
             failed_asserts=en.get("rule", {}).get("failed_asserts", []),
             extract_variables=en.get("rule", {}).get("extract_variables", []),
         )
+        if 'auth_stage' in en:
+            entry['auth_stage'] = en['auth_stage']
+        if en.get('rule', {}).get('allow_already_signed') is True:
+            entry['allow_already_signed'] = True
         if en.get("rule", {}).get("signin_receipt") is True:
             entry["signin_receipt"] = True
         entries.append(entry)

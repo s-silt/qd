@@ -174,13 +174,18 @@ class WorkerSchedule:
                 interval = tpl['interval'] if tpl else None
                 next_ts = time.time() + max(interval if interval else 24 * 60 * 60, self.MIN_BACKOFF)
             async with self.db.transaction() as sql_session:
-                await self.db.task.mod(
+                changed = await self.db.task.mod(
                     task['id'],
                     next=next_ts,
                     mtime=time.time(),
-                    **({'expected': {key: task[key] for key in ('browser_state', 'browser_session', 'disabled', 'newontime', 'next')}} if task.get('browser_state') else {}),
+                    expected={key: task.get(key) for key in (
+                        ('browser_state', 'browser_session', 'disabled', 'newontime', 'next') if task.get('browser_state')
+                        else ('init_env', 'env', 'session', 'disabled', 'next'))},
                     sql_session=sql_session,
                 )
+            if changed == 0:
+                logger_worker.warning('taskid:%s changed during run; discarded fallback schedule', task['id'])
+                return
             logger_worker.warning('taskid:%s next advanced by fallback after bookkeeping failure',
                                   task.get('id'))
         except Exception as e:

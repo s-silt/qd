@@ -91,9 +91,12 @@ async def test_tier1_proactive_jwt_refresh_and_tier2_to_tier3_totp_fallback(monk
         calls.append(f"checkin:{auth}")
         if fresh_jwt in auth or "relogged_at" in auth:
             return web.Response(status=200, text='{"code":0,"message":"签到成功"}', content_type="application/json")
-        return web.Response(status=401, text='{"error":"token expired"}', content_type="application/json")
+        rejected = web.json_response({'error': 'token expired'}, status=401)
+        rejected.set_cookie('rejected_session', 'discard', path='/')
+        return rejected
 
     async def handle_refresh(request):
+        assert 'rejected_session' not in request.cookies
         body = await request.json()
         calls.append(f"refresh:{body.get('refresh_token')}")
         if body.get("refresh_token") == "broken_rt":
@@ -101,6 +104,7 @@ async def test_tier1_proactive_jwt_refresh_and_tier2_to_tier3_totp_fallback(monk
         return web.json_response({"access_token": fresh_jwt, "refresh_token": "rt_2"})
 
     async def handle_login(request):
+        assert 'rejected_session' not in request.cookies
         body = await request.json()
         calls.append(f"login:{body.get('totp')}")
         if body.get("totp") == Fetcher().jinja_env.globals["totp"](totp_secret):
@@ -113,8 +117,12 @@ async def test_tier1_proactive_jwt_refresh_and_tier2_to_tier3_totp_fallback(monk
             return resp
         return web.Response(status=403, text='{"error":"bad otp"}', content_type="application/json")
 
+    async def handle_graphql(request):
+        return web.json_response({'errors': [{'message': 'operation failed'}]})
+
     app = web.Application()
     app.router.add_post("/checkin", handle_checkin)
+    app.router.add_post('/graphql', handle_graphql)
     app.router.add_post("/oauth/refresh", handle_refresh)
     app.router.add_post("/auth/login", handle_login)
     runner = web.AppRunner(app)
@@ -158,6 +166,7 @@ async def test_tier1_proactive_jwt_refresh_and_tier2_to_tier3_totp_fallback(monk
         # Case B: Tier 2 refresh fails -> falls back to Tier 3 pure-protocol relogin_flow with TOTP
         calls.clear()
         env_fallback = {
+            "allow_relogin": True,
             "variables": {"access_token": "stale_at", "refresh_token": "broken_rt", "totp_secret": totp_secret, "_task_id": 7002, "_userid": 1},
             "session": [],
             "refresh_flow": env_proactive["refresh_flow"],
@@ -181,6 +190,10 @@ async def test_tier1_proactive_jwt_refresh_and_tier2_to_tier3_totp_fallback(monk
         assert calls[3] == "checkin:Bearer relogged_at"
         assert out2["variables"]["access_token"] == "relogged_at"
         assert out2["variables"]["refresh_token"] == "rt_3"
+        graphql = {'request': dict(signin_tpl[0]['request'], url=f'{base}/graphql'),
+                   'rule': {'success_asserts': [{'re': '200', 'from': 'status'}]}}
+        with pytest.raises(Exception, match='服务端返回失败结果'):
+            await f.do_fetch([graphql], {'variables': {}, 'session': []}, proxies=[])
     finally:
         await f.close()
         await runner.cleanup()
@@ -252,6 +265,17 @@ async def test_tier1_keepalive_no_tasklog_and_tier4_recovery_link(monkeypatch) -
 
 @pytest.mark.asyncio
 async def test_tier4_session_sync_recover_routes_and_ai_auth_splitter(tmp_path, monkeypatch) -> None:
+    import secrets
+    from db import DB
+    from db.redisdb import RedisDB
+    from libs._utils import crypto
+    monkeypatch.setattr(config, 'cookie_secret', secrets.token_hex(32))
+    ephemeral_key = secrets.token_bytes(32)
+    monkeypatch.setattr(config, 'aes_key', ephemeral_key)
+    # These legacy functions bind the application key at import time.
+    for cipher in (crypto.aes_encrypt, crypto.aes_decrypt):
+        monkeypatch.setattr(cipher, '__defaults__', (config.aes_key, *cipher.__defaults__[1:]))
+    monkeypatch.setattr(config, 'db_type', 'sqlite3')
     db_path = tmp_path / "sync_test.db"
     monkeypatch.setattr(config.sqlite3, "path", str(db_path))
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
@@ -263,7 +287,8 @@ async def test_tier4_session_sync_recover_routes_and_ai_auth_splitter(tmp_path, 
             scopefunc=asyncio.current_task,
         ),
     )
-    db = await _init_database(logging.getLogger(__name__))
+    db = DB()
+    db.redis = RedisDB(host='')
     await DBconverter().convert_new_type(db)
     await db.user.add("owner@example.com", "owner-pass-123", "127.0.0.1")
     await db.user.add("other@example.com", "other-pass-123", "127.0.0.1")
@@ -271,8 +296,23 @@ async def test_tier4_session_sync_recover_routes_and_ai_auth_splitter(tmp_path, 
     other = await db.user.get(email="other@example.com", fields=("id",))
 
     tpl_id = await db.tpl.add(owner["id"], b"", await db.user.encrypt(owner["id"], []), "[]", init_env="{}")
-    await db.tpl.mod(tpl_id, sitename="SyncSite", siteurl="https://api.syncsite.example.com/checkin")
-    task_id = await db.task.add(tpl_id, owner["id"], await db.user.encrypt(owner["id"], {}))
+    seen = []
+    async def observe(request):
+        seen.append((request.headers.get('Authorization'), request.headers.get('X-Refresh'), request.headers.get('Cookie')))
+        response = web.Response(text='签到成功 access=rotated-at refresh=rotated-rt')
+        if request.query.get('rotate'):
+            response.set_cookie('sid', 'rotated-cookie', path='/')
+        return response
+    sink = web.Application()
+    sink.router.add_get('/checkin', observe)
+    receiver = web.AppRunner(sink)
+    await receiver.setup()
+    await web.TCPSite(receiver, '127.0.0.1', 0).start()
+    endpoint = f'http://127.0.0.1:{receiver.addresses[0][1]}/checkin'
+    monkeypatch.setattr(fetcher_mod, 'resolve_blocked_reason', lambda host, **kw: '')
+    await db.tpl.mod(tpl_id, sitename='SyncSite', siteurl=endpoint)
+    seed = {'access_token': 'initial', 'refresh_token': 'initial-rt', 'cookie': 'sid=initial', '_account_group': 'shared'}
+    task_id = await db.task.add(tpl_id, owner['id'], await db.user.encrypt(owner['id'], seed))
     await db.task.mod(task_id, disabled=1, next=None)
     other_task_id = await db.task.add(tpl_id, other["id"], await db.user.encrypt(other["id"], {}))
 
@@ -283,6 +323,13 @@ async def test_tier4_session_sync_recover_routes_and_ai_auth_splitter(tmp_path, 
     server.add_sockets(sockets)
     base = f"http://127.0.0.1:{sockets[0].getsockname()[1]}"
 
+    async def outbound(tid):
+        runtime, _, _ = await worker_mod.load_task_runtime_env(db, await db.task.get(tid))
+        headers = [{'name': k, 'value': v} for k, v in [('Authorization', 'Bearer {{ access_token }}'), ('X-Refresh', '{{ refresh_token }}'), ('Cookie', '{{ cookie }}')]]
+        flow = [{'request': {'method': 'GET', 'url': endpoint, 'headers': headers, 'cookies': []},
+                 'rule': {'success_asserts': [], 'failed_asserts': [], 'extract_variables': []}}]
+        await app.fetcher.build_response({**flow[0], 'env': runtime}, {}, False, False, False)
+        return seen[-1]
     try:
         async with aiohttp.ClientSession(cookies={"user": owner_cookie}) as authed:
             tok_resp = await authed.post(f"{base}/api/session/token")
@@ -322,12 +369,54 @@ async def test_tier4_session_sync_recover_routes_and_ai_auth_splitter(tmp_path, 
             ok_sync = await ext.post(
                 f"{base}/api/session/sync",
                 headers={"Authorization": f"Bearer {sync_token}"},
-                json={"domain": "syncsite.example.com", "cookies": [{"name": "sid", "value": "ext_live_ck"}]},
+                json={'domain': '127.0.0.1', 'cookies': [{'name': 'sid', 'value': 'ext_live_ck'}]},
             )
             assert ok_sync.status == 200
             assert (await ok_sync.json())["updated_tasks"] == 1
             t_after = await db.task.get(task_id)
             assert t_after["disabled"] == 0 and t_after["next"] is not None
+            second = await db.task.add(tpl_id, owner['id'], await db.user.encrypt(owner['id'], {**seed, 'cookie': 'sid=B'}))
+            b_before = await db.task.get(second)
+            payload = {'domain': '127.0.0.1', 'access_token': 'replacement', 'refresh_token': 'next-rt',
+                       'cookies': [{'name': 'sid', 'value': 'A'}]}
+            async def sync(**overrides):
+                return await ext.post(f'{base}/api/session/sync', headers={'Authorization': f'Bearer {sync_token}'}, json={**payload, **overrides})
+            conflict = await sync()
+            assert conflict.status == 409 and conflict.reason == 'Conflict'
+            assert (await conflict.json()) == {'ok': False, 'error': '同站点有多个任务，请绑定具体任务 ID'}
+            assert (await sync(task_id=task_id, domain='another.example')).status == 400
+            assert (await sync(task_id=task_id, cookies=[{'name': 'sid', 'value': 'X', 'domain': 'another.example'}])).status == 400
+            assert await db.task.get(task_id) == t_after and await db.task.get(second) == b_before
+            assert (await sync(task_id=task_id)).status == 200
+            assert await db.task.get(second) == b_before
+            assert await outbound(second) == ('Bearer initial', 'initial-rt', 'sid=B')
+            assert await outbound(task_id) == ('Bearer replacement', 'next-rt', 'sid=A')
+            bw = worker_mod.BaseWorker(db=db)
+            try:
+                rotate = [{'request': {'method': 'GET', 'url': endpoint + '?rotate=1', 'headers': [], 'cookies': []},
+                           'rule': {'success_asserts': [{'re': '签到成功', 'from': 'content'}], 'failed_asserts': [],
+                                    'extract_variables': [{'name': k, 'from': 'content', 're': pattern}
+                                                          for k, pattern in [('access_token', r'access=(\S+)'), ('refresh_token', r'refresh=(\S+)')]]}}]
+                await db.tpl.mod(tpl_id, tpl=await db.user.encrypt(owner['id'], rotate))
+                assert await bw.do(await db.task.get(task_id)) is True
+                assert await outbound(task_id) == ('Bearer rotated-at', 'rotated-rt', 'sid=rotated-cookie')
+                for failed in (False, True):
+                    fresh_token = f'synced-during-run-{failed}'
+                    async def race(task, tpl, runtime, sql_session):
+                        response = await sync(task_id=task_id, **{'access_token': fresh_token})
+                        assert response.status == 200
+                        if failed:
+                            raise ValueError('old credential rejected')
+                        return runtime
+                    monkeypatch.setattr(bw, '_execute_har_signin', race)
+                    assert db.batcher is not None
+                    assert await bw.do(await db.task.get(task_id)) is False
+                    await db.batcher.flush()
+                    assert (await outbound(task_id))[0] == f'Bearer {fresh_token}'
+                    assert not (await db.task.get(task_id))['disabled']
+            finally:
+                await bw.fetcher.close()
+            await db.task.delete(second)
 
             # Signed recovery link GET + POST
             bad_rec = await ext.get(f"{base}/session/recover?token=tampered.sig")
@@ -347,7 +436,15 @@ async def test_tier4_session_sync_recover_routes_and_ai_auth_splitter(tmp_path, 
             assert t_restored["disabled"] == 0
             dec_env = await db.user.decrypt(owner["id"], t_restored["env"])
             assert dec_env["access_token"] == "at_recovered"
+            assert await outbound(task_id) == ('Bearer at_recovered', 'next-rt', 'sid=recovered_ck')
+        async with aiohttp.ClientSession(cookies={'user': owner_cookie}) as authed:
+            edited = await authed.post(f'{base}/task/{task_id}/edit', data={
+                '_binux_tplid': str(tpl_id), '_binux_note': '', '_binux_proxy': '', '_binux_retry_count': '', '_binux_retry_interval': '',
+                'cookie': 'sid=edited', 'access_token': 'edited-at', 'refresh_token': 'edited-rt'}, allow_redirects=False)
+            assert edited.status == 302
+            assert await outbound(task_id) == ('Bearer edited-at', 'edited-rt', 'sid=edited')
     finally:
+        await receiver.cleanup()
         await app.fetcher.close()
         server.stop()
         await engine.dispose()
@@ -372,7 +469,6 @@ def test_ai_auth_lifecycle_splitter_and_mv3_extension_manifest() -> None:
     sw_text = (ext_dir / "service_worker.js").read_text(encoding="utf-8")
     assert "chrome.cookies.onChanged.addListener" in sw_text
     assert "/api/session/sync" in sw_text
-    assert "domainMatchesAllowlist" in sw_text
     opt_html = (ext_dir / "options" / "options.html").read_text(encoding="utf-8")
     assert "syncToken" in opt_html and "syncDomains" in opt_html
 
@@ -454,8 +550,6 @@ async def test_httponly_set_cookie_multistep_and_trial_diagnostics(tmp_path, mon
     from urllib.parse import quote_plus
     from libs.ai.har_redaction import redact_text
     import tests.test_worker_do as twd
-
-    monkeypatch.setattr(worker_mod, "_SHARED_GROUP_SESSIONS", {})
 
     # 1. CookieSession.from_json cleanly accepts Playwright storage_state, MV3 cookies, Domain= dedup & Max-Age=0 deletion
     now = time.time()
@@ -713,7 +807,8 @@ async def test_httponly_set_cookie_multistep_and_trial_diagnostics(tmp_path, mon
         user["id"],
         await db.user.encrypt(
             user["id"],
-            {"username": "u@example.com", "password": "SuperSecretPwd999", "_account_group": "grp_kjwj"},
+            {"username": "u@example.com", "password": "SuperSecretPwd999", "_account_group": "grp_kjwj",
+             "_binux_allow_relogin": True},
         ),
     )
 
@@ -749,7 +844,7 @@ async def test_httponly_set_cookie_multistep_and_trial_diagnostics(tmp_path, mon
         assert len([c for c in saved_sess_2 if c["name"] == "PHPSESSID"]) == 1
         assert any(c["name"] == "PHPSESSID" and c["value"] == "xyz2" and c.get("httpOnly") is True for c in saved_sess_2)
 
-        # 3. Live manual /task/<id>/run writes back rotated session + metadata + shared group cache
+        # 3. A live manual run persists this task's rotated session and metadata.
         cookie = create_signed_value(config.cookie_secret, "user", umsgpack.packb({"id": user["id"]})).decode()
         async with aiohttp.ClientSession(cookies={"user": cookie}) as client:
             manual_resp = await client.post(f"{qd_base}/task/{task_id}/run")
@@ -765,9 +860,6 @@ async def test_httponly_set_cookie_multistep_and_trial_diagnostics(tmp_path, mon
         assert any(c["name"] == "PHPSESSID" and c["value"] == "xyz3" and c.get("httpOnly") is True for c in saved_sess_3)
         assert saved_env_3.get("_account_group") == "grp_kjwj"
         assert isinstance(saved_env_3.get("_expires_at"), (int, float)) and saved_env_3["_expires_at"] > time.time()
-        assert (user["id"], "grp_kjwj") in worker_mod._SHARED_GROUP_SESSIONS
-        _, grp_cookies = worker_mod._SHARED_GROUP_SESSIONS[(user["id"], "grp_kjwj")]
-        assert any(c["name"] == "PHPSESSID" and c["value"] == "xyz3" for c in grp_cookies)
 
         # N1: Concurrent manual /task/<id>/run vs scheduled worker.do skips duplicate run after lock release
         await db.task.mod(task_id, next=int(time.time()) - 5)

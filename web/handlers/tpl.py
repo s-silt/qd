@@ -169,6 +169,8 @@ class TPLRunHandler(BaseHandler):
                     logger_web_handler.debug("parse json error: %s", e, exc_info=config.traceback_print)
                     raise HTTPError(400) from e
 
+            # Trial inputs are not task-owner policy or a persisted session identity.
+            env = {'variables': env['variables'], 'session': env.get('session', [])}
             try:
                 url = parse_url(env['variables'].get('_binux_proxy'))
                 if url:
