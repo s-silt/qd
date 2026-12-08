@@ -84,7 +84,7 @@ class DeviceUploadHandler(BaseHandler):
             raise tornado.web.HTTPError(503, '传输层不支持受限流式上传')
         self.application.settings['_device_uploading'] = self.owns_slot = True
         conn.set_max_body_size(limit)
-        self.file = tempfile.NamedTemporaryFile(prefix='qd-studio-', suffix=Path(self.filename).suffix.lower(), delete=False)
+        self.file = tempfile.NamedTemporaryFile(prefix='qd-studio-', delete=False)
         self.path = Path(self.file.name)
 
     def data_received(self, chunk):
