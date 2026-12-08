@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import re
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -88,8 +89,10 @@ def assert_roundtrip(steps):
 
 def test_shipped_template_manifest():
     readme = bundled("README.md").read_text(encoding="utf-8")
-    for name in SHIPPED:
-        assert f"(./{name})" in readme
+    links = re.findall(r'\]\((\.\.?/[^)#]+)(?:#[^)]*)?\)', readme)
+    assert {link[2:] for link in links if link.startswith("./") and link.endswith(".json")} == set(SHIPPED)
+    for link in links:
+        assert (TEMPLATES / link).is_file(), link
 
 
 @pytest.mark.parametrize("name", SHIPPED)

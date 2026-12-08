@@ -5,11 +5,12 @@ import math
 import re
 import time
 from collections import deque
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote, quote_plus, unquote, urlsplit
 
 from libs.ai.har_redaction import redact_text
 from libs.ai.redact import redact_secrets
+from libs.rolling_session import SigninStatus, classify_signin_outcome
 from libs.signin_validation import is_public_signin_query, json_object, response_objects, unique_object as _unique_object
 
 _MAX_BODY = 64 * 1024
@@ -118,31 +119,100 @@ def _no_receipt(message="站点响应里没有可确认的签到回执。"):
     return {"outcome": "unconfirmed", "message": message, "details": []}
 
 
+def _task_site(url):
+    if url.scheme != 'https':
+        return None
+    if url.netloc == 'm.mcloud.139.com' and url.path == '/ycloud/signin/page/infoV3' and url.query == 'client=out' and not url.fragment:
+        return 'cmcc_mcloud_status'
+    if url.netloc.lower() in ('glados.rocks', 'glados.rocks:443') and url.path == '/api/user/checkin':
+        return 'glados'
+    if url.netloc.lower() in ('api.v2.rainyun.com', 'api.v2.rainyun.com:443') and url.path == '/user/reward/tasks':
+        return 'rainyun'
+    return None
+
+
+def _mcloud_status(obj):
+    def flag(value):
+        return value is True or type(value) is int and value == 1 or value == '1'
+
+    code = obj.get('code')
+    if code in (90001, '90001'):
+        return {'outcome': 'failed', 'message': '云盘登录状态失效，请在官网重新登录。', 'details': []}
+    result = obj.get('result')
+    cal = result.get('cal') if isinstance(result, dict) else None
+    if (type(code) is int and code == 0 or code == '0') and isinstance(cal, list) and all(isinstance(row, dict) for row in cal):
+        today = [row for row in cal if flag(row.get('t'))]
+        day = datetime.now(timezone(timedelta(hours=8))).day
+        if len(today) == 1 and flag(today[0].get('currentMonth')):
+            row = today[0]
+            d = row.get('d')
+            if (type(d) is int and d == day or isinstance(d, str) and d in (str(day), f'{day:02d}')):
+                if flag(row.get('s')):
+                    return {'outcome': 'already_signed', 'message': '云盘日历确认今日已签到；本任务未执行签到或领奖。', 'details': []}
+                if row.get('s') is False or type(row.get('s')) is int and row['s'] == 0 or row.get('s') == '0':
+                    return {'outcome': 'failed', 'message': '云盘日历显示今日尚未签到，请在官方 App 手工签到。', 'details': []}
+    return {'outcome': 'failed', 'message': '未取得可确认今日签到状态的云盘日历回执。', 'details': []}
+
+
+def _task_receipt(site, obj):
+    if site == 'cmcc_mcloud_status':
+        return _mcloud_status(obj)
+    code = obj.get('code')
+    message = obj.get('message')
+    text = message.strip().lower() if isinstance(message, str) else ''
+    if type(code) is int and obj.get('success') is not False:
+        if site == 'rainyun':
+            if code == 200:
+                return {'outcome': 'signed_in', 'message': '雨云已确认签到请求成功。', 'details': []}
+            if code == 30011 and re.fullmatch(r'(?:今天|今日|该任务今日)?(?:已(?:经)?签到(?:过)?|已(?:经)?完成(?:该任务)?)了?[。！!]?', text):
+                return {'outcome': 'already_signed', 'message': '雨云返回今日已完成。', 'details': []}
+        else:
+            if code == 1 and (obj.get('repeated') is True or text.startswith(('already checked in', 'checkin repeats', "today's observation logged"))):
+                return {'outcome': 'already_signed', 'message': 'GLaDOS 返回今日已签到。', 'details': []}
+            points = obj.get('points')
+            awarded = re.fullmatch(r'checkin! got \d+(?:\.\d+)? points?(?: \([^()]*\))?[.!]?', text)
+            if code == 0 and obj.get('repeated') is not True and (awarded or
+                    type(points) in (int, float) and 0 < points <= 10**9 and not re.search('fail|error|cloudflare', text)):
+                return {'outcome': 'signed_in', 'message': 'GLaDOS 已确认签到成功。', 'details': []}
+    return {'outcome': 'failed', 'message': '站点没有返回可确认的签到结果。', 'details': []}
+
+
 def site_signin_receipt(response, url):
     raw_status = getattr(response, "code", None)
     status = raw_status if type(raw_status) is int and 100 <= raw_status < 599 else None
-    if status is None or not response.body or len(response.body) > _MAX_BODY:
-        return _no_receipt()
     actual_url = getattr(response, "effective_url", "") or url
     try:
         parsed = urlsplit(actual_url)
         declared = urlsplit(url)
     except ValueError:
         return _no_receipt()
+    site = _task_site(declared)
+    missing = _task_receipt(site, {}) if site else _no_receipt()
+    if status is None or not response.body or len(response.body) > _MAX_BODY:
+        return missing
     if (
         declared.scheme not in ("http", "https")
         or parsed.scheme not in ("http", "https")
         or parsed.hostname != declared.hostname
-        or not (
+        or not (site and _task_site(parsed) == site or
             _SIGNIN_PATH.search(unquote(parsed.path))
             or is_public_signin_query(parsed.path, parsed.query)
         )
     ):
-        return _no_receipt()
+        return missing
     mime = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
     if mime != "application/json" and not mime.endswith("+json") and mime != "text/plain":
-        return _no_receipt()
+        return missing
     text = response.body.decode("utf-8-sig", "replace").strip()
+    auth = classify_signin_outcome(True, status, body_text=text, location=response.headers.get('Location', ''),
+                                   request_url=url, effective_url=actual_url)
+    if auth == SigninStatus.AUTH_EXPIRED:
+        return {'outcome': 'failed', 'message': '站点要求重新登录。', 'details': []}
+    if auth == SigninStatus.CHALLENGE_BLOCKED:
+        return {'outcome': 'failed', 'message': '站点要求完成人机验证。', 'details': []}
+    if site:
+        obj = json_object(text) if status == 200 and _task_site(parsed) == site and mime != 'text/plain' else None
+        return _task_receipt(site, obj or {})
     if mime == "text/plain":
         if not (_PLAIN_REPLY.fullmatch(text) or _REWARD_REPLY.fullmatch(text)):
             return _no_receipt()

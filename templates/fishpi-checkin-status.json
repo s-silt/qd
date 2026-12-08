@@ -1,0 +1,22 @@
+[
+  {
+    "comment": "摸鱼派今日签到核验（只读）。access_token 需有 activity.read 权限；不要填密码、Cookie 或旧版 apiKey。未签请到官方社区查看活跃度，不会发起签到或领取请求。",
+    "request": {
+      "method": "GET",
+      "url": "https://fishpi.cn/api/v3/me/checkin",
+      "headers": [
+        {"name": "Authorization", "value": "Bearer {{ access_token }}"},
+        {"name": "Accept", "value": "application/json"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.checkedIn", "re": "(?#今日签到须由社区确认)^true$"}
+      ],
+      "failed_asserts": [{"from": "json:code", "re": "^(?!0$)"}],
+      "extract_variables": [{"name": "__log__", "from": "json:data", "re": "\"checkedIn\":true\\b"}]
+    }
+  }
+]

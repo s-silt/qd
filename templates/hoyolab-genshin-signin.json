@@ -1,0 +1,175 @@
+[
+  {
+    "comment": "HoYoLAB 原神国际服每日签到。变量：cookie（本人账号）。先查今日状态；只在未签时提交一次。需人工验证时，请在 HoYoLAB 官方原神签到页面手动处理。",
+    "request": {
+      "method": "GET",
+      "url": "https://sg-hk4e-api.hoyolab.com/event/sol/info?act_id=e202102251931481&lang=en-us",
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "Referer",
+          "value": "https://act.hoyolab.com/"
+        },
+        {
+          "name": "x-rpc-signgame",
+          "value": "hk4e"
+        },
+        {
+          "name": "Cookie",
+          "value": "{{ cookie }}"
+        }
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.is_sign", "re": "^(?:true|false)$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:retcode", "re": "^(?!0$)"},
+        {"from": "json:message", "re": "^(?!\"OK\"$)"},
+        {
+          "re": "(?#需在 HoYoLAB 官方原神签到页面手动验证)\"(?:is_risk\"\\s*:\\s*true|risk_code\"\\s*:\\s*[1-9]|(?:challenge|gt)\"\\s*:\\s*\"[^\"\\s])",
+          "from": "content"
+        }
+      ],
+      "extract_variables": [
+        {
+          "name": "hoyo_signed",
+          "re": "^(true|false)$",
+          "from": "json:data.is_sign"
+        },
+        {
+          "name": "__log__",
+          "re": "\"is_sign\"\\s*:\\s*true",
+          "from": "content"
+        }
+      ]
+    }
+  },
+  {
+    "comment": "仅在本次查询明确未签到时执行。",
+    "request": {
+      "method": "GET",
+      "url": "{% if hoyo_signed == 'false' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "提交一次。未知回执或验证均停止，不重试。需人工验证时，请在 HoYoLAB 官方原神签到页面手动处理。",
+    "request": {
+      "method": "POST",
+      "url": "https://sg-hk4e-api.hoyolab.com/event/sol/sign?act_id=e202102251931481&lang=en-us",
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "Referer",
+          "value": "https://act.hoyolab.com/"
+        },
+        {
+          "name": "x-rpc-signgame",
+          "value": "hk4e"
+        },
+        {
+          "name": "Cookie",
+          "value": "{{ cookie }}"
+        }
+      ],
+      "cookies": [],
+      "data": ""
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data", "re": "^\\{\\}$"},
+        {"from": "json:data.gt_result.is_risk", "re": "^false$"},
+        {"from": "json:data.code", "re": "^\"ok\"$"},
+        {"from": "json:data.first_bind", "re": "^(?:true|false)$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:retcode", "re": "^(?!0$)"},
+        {"from": "json:message", "re": "^(?!\"OK\"$)"},
+        {"from": "json:data.gt_result", "re": "^(?!.*\"is_risk\":false(?:,|\\})).+"},
+        {
+          "re": "(?#需在 HoYoLAB 官方原神签到页面手动验证)\"(?:is_risk\"\\s*:\\s*true|risk_code\"\\s*:\\s*[1-9]|(?:challenge|gt)\"\\s*:\\s*\"[^\"\\s])",
+          "from": "content"
+        }
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "同一活动回查今日状态；仍未签到即失败。",
+    "request": {
+      "method": "GET",
+      "url": "https://sg-hk4e-api.hoyolab.com/event/sol/info?act_id=e202102251931481&lang=en-us",
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "Referer",
+          "value": "https://act.hoyolab.com/"
+        },
+        {
+          "name": "x-rpc-signgame",
+          "value": "hk4e"
+        },
+        {
+          "name": "Cookie",
+          "value": "{{ cookie }}"
+        }
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.is_sign", "re": "^true$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:retcode", "re": "^(?!0$)"},
+        {"from": "json:message", "re": "^(?!\"OK\"$)"},
+        {
+          "re": "(?#需在 HoYoLAB 官方原神签到页面手动验证)\"(?:is_risk\"\\s*:\\s*true|risk_code\"\\s*:\\s*[1-9]|(?:challenge|gt)\"\\s*:\\s*\"[^\"\\s])",
+          "from": "content"
+        }
+      ],
+      "extract_variables": [
+        {
+          "name": "__log__",
+          "re": "\"is_sign\"\\s*:\\s*true",
+          "from": "content"
+        }
+      ]
+    }
+  },
+  {
+    "comment": "结束待签到分支。",
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  }
+]

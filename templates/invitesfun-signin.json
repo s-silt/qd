@@ -1,0 +1,61 @@
+[
+  {
+    "comment": "invites.fun 每日签到。只填本人的 cookie；从首页本次会话取得用户 ID 和 CSRF token。",
+    "request": {
+      "method": "GET", "url": "https://invites.fun/",
+      "headers": [{"name":"Accept","value":"text/html"},{"name":"Cookie","value":"{{ cookie }}"}], "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from":"status","re":"^200$"},
+        {"from":"content","re":"\"session\"\\s*:\\s*\\{(?=[^{}]*\"userId\"\\s*:\\s*[1-9][0-9]*\\s*[,}])[^{}]*\"csrfToken\"\\s*:\\s*\"[^\"\\s\\\\]+\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name":"uid","from":"content","re":"\"session\"\\s*:\\s*\\{[^{}]*\"userId\"\\s*:\\s*([1-9][0-9]*)\\s*[,}]"},
+        {"name":"csrf","from":"content","re":"\"session\"\\s*:\\s*\\{[^{}]*\"csrfToken\"\\s*:\\s*\"([^\"\\s\\\\]+)\""}
+      ]
+    }
+  },
+  {
+    "comment": "普通 POST 签到。只接受插件返回的本人用户资源；不补签、不使用签到卡，也不把 HTTP 200、历史记录或其他用户的统计当作成功。",
+    "request": {
+      "method": "POST", "url": "https://invites.fun/api/checkin",
+      "headers": [
+        {"name":"Accept","value":"application/vnd.api+json, application/json"},
+        {"name":"X-CSRF-Token","value":"{{ csrf }}"},
+        {"name":"X-Requested-With","value":"XMLHttpRequest"},
+        {"name":"Origin","value":"https://invites.fun"},
+        {"name":"Referer","value":"https://invites.fun/"},
+        {"name":"Cookie","value":"{{ cookie }}"}
+      ], "cookies": []
+    },
+    "rule": {
+      "success_asserts": [{"from":"status","re":"^200$"},{"from":"json:data.attributes.canCheckin","re":"^false$"}],
+      "failed_asserts": [
+        {"from":"json:errors","re":".+"},
+        {"from":"json:data.type","re":"^(?!\"users\"$)"},
+        {"from":"json:data.id","re":"^(?!\"{{ uid }}\"$)"},
+        {"from":"json:data.attributes.totalCheckinCount","re":"^(?![1-9][0-9]*$)"}
+      ],
+      "extract_variables": [
+        {"name":"total","from":"json:data.attributes.totalCheckinCount","re":"^[1-9][0-9]*$"},
+        {"name":"days","from":"json:data.attributes.totalContinuousCheckIn","re":"^[0-9]+$"},
+        {"name":"money","from":"json:data.attributes.money","re":"^-?[0-9]+(?:\\.[0-9]+)?$"}
+      ]
+    }
+  },
+  {
+    "comment": "仅输出已核对的账号统计，不把站点的原始响应写入任务日志。",
+    "request": {
+      "method":"POST", "url":"api://util/unicode", "cookies":[],
+      "headers":[{"name":"Content-Type","value":"application/x-www-form-urlencoded"}],
+      "data":"html_unescape=false&content=invites.fun 签到已确认　累计 {{ total }} 天　连续 {{ days|default('-', true) }} 天　金钱 {{ money|default('-', true) }}"
+    },
+    "rule": {
+      "success_asserts":[{"from":"status","re":"^200$"},{"from":"content","re":"\"状态\"\\s*:\\s*\"200\""}],
+      "failed_asserts":[],
+      "extract_variables":[{"name":"__log__","from":"content","re":"\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}]
+    }
+  }
+]

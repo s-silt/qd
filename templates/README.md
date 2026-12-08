@@ -10,35 +10,68 @@
 3. 在编辑器右侧变量面板填入所需变量（通常是 `cookie`），测试通过后保存。
 4. 到 `我的任务` 新建定时任务，选择该模板，填入变量与 Crontab 执行时间。
 
+试跑会执行请求，不是预览。先确认变量和目标域名，再用自己的账号试跑；只读模板不会提交签到。仓库文件更新不会自动替换已保存的模板。更新时请修改原模板，或先停用旧任务，再用新模板建任务，避免同一账号重复执行。
+
 ## 模板列表
 
-| 文件 | 站点 | 说明 | 文档 |
-| --- | --- | --- | --- |
-| [`nodeseek-signin.json`](./nodeseek-signin.json) | [NodeSeek](https://www.nodeseek.com) | 每日签到领鸡腿（`random=true` 随机 / `false` 固定 5 个） | [NodeSeek 每日自动签到](../web/docs/zh_CN/guide/nodeseek-checkin.md) |
-| [`right-enshan-signin.json`](./right-enshan-signin.json) | [恩山无线论坛](https://www.right.com.cn/forum/) | 每日签到领恩山币（Discuz 两步签到：取 formhash → 签到） | [恩山论坛每日自动签到](../web/docs/zh_CN/guide/right-enshan-checkin.md) |
-| [`fishc-signin.json`](./fishc-signin.json) | [鱼C论坛](https://fishc.com.cn/plugin.php?id=k_misign:sign) | 仅本人待签且签到按钮带本页 `formhash` 时提交 `qiandao`，回查同一用户当日签到排名 | [插件写入动作](https://github.com/Wenmoux/checkbox/blob/master/scripts/fishc.js) |
-| [`linkai-signin.json`](./linkai-signin.json) | [LinkAI](https://link-ai.tech) | 每日签到领积分（两步：账号密码登录取 token → 签到） | [LinkAI 每日自动签到](../web/docs/zh_CN/guide/linkai-checkin.md) |
-| [`hoyolab-starrail-signin.json`](./hoyolab-starrail-signin.json) | [崩坏：星穹铁道 · 国际服](https://act.hoyolab.com/bbs/event/signin/hkrpg/index.html?act_id=e202303301540311) | 未签时提交本游戏的 `POST /event/luna/hkrpg/os/sign`，再回查本人今日状态 | [官方活动前端](https://act.hoyolab.com/bbs/event/signin/hkrpg/9d6a25b9f1.js) |
-| [`hoyolab-zzz-signin.json`](./hoyolab-zzz-signin.json) | [绝区零 · 国际服](https://act.hoyolab.com/bbs/event/signin/zzz/e202406031448091.html?act_id=e202406031448091) | 未签时提交本游戏的 `POST /event/luna/zzz/os/sign`，再回查本人今日状态 | [官方活动前端](https://act.hoyolab.com/bbs/event/signin/zzz/9d6a25b9f1.js) |
+| 文件 | 站点 | 说明 | 变量 | 文档 |
+| --- | --- | --- | --- | --- |
+| [`nodeseek-signin.json`](./nodeseek-signin.json) | [NodeSeek](https://www.nodeseek.com) | 每日签到领鸡腿（`random=true` 随机；`false` 固定 5 个） | `cookie` | [获取 Cookie](../web/docs/zh_CN/guide/how-to-use.md#获取-cookie) |
+| [`right-enshan-signin.json`](./right-enshan-signin.json) | [恩山无线论坛](https://www.right.com.cn/forum/) | 先打开签到页取 `formhash`，再提交签到；无需手填 `formhash` | `cookie` | [获取 Cookie](../web/docs/zh_CN/guide/how-to-use.md#获取-cookie) |
+| [`fishc-signin.json`](./fishc-signin.json) | [鱼C论坛](https://fishc.com.cn/plugin.php?id=k_misign:sign) | 仅本人未签到且按钮含本页 `formhash` 时执行 `qiandao`。回查同一用户的个人签到排名；访客页和排行榜不算回执 | `cookie` | [插件写入动作](https://github.com/Wenmoux/checkbox/blob/master/scripts/fishc.js) |
+| [`linkai-signin.json`](./linkai-signin.json) | [LinkAI](https://link-ai.tech) | 登录取 token 后签到；密码只填在自己的任务变量里 | `username` `password` | [凭据安全说明](#凭据安全说明重要) |
+| [`gemai-hajimi-signin.json`](./gemai-hajimi-signin.json) | [哈基米 API](https://api.gemai.cc) | 登录 → 签到 → 回查今日状态 → 查余额；区分本次奖励与历史累计额度 | `username` `password` | [New API 签到接口实现](https://github.com/QuantumNous/new-api/blob/main/controller/checkin.go) |
+| [`bianjieai-signin.json`](./bianjieai-signin.json) | [边界 AI](https://ai1foo.com) | 登录须取得 token；签到须返回连续签到天数或明确已签文案；随后查询积分 | `username` `password` | [上游模板](https://github.com/qd-today/templates/blob/master/边界AI.har) |
+| [`glados-signin.json`](./glados-signin.json) | [GLaDOS](https://glados.rocks) | 传统 Cookie 接口；校验业务回执后再查询积分，无法处理站点新增的验证 | `cookie` | [公开实现及响应样例](https://github.com/Devilstore/Glados-Railgun-checkin/blob/0cde8d0feaac65ebbcd9fdc285037ee10ef3dbe3/extension/test-classify.js) |
+| [`rainyun-signin.json`](./rainyun-signin.json) | [雨云](https://www.rainyun.com) | 传统 API Key 模板；提交每日签到后查询积分。裸 `30011`、`40112` 和未知 `300xx` 不放行 | `apikey` | [公开签到实现](https://github.com/yesesdk/rainyun-auto-checkin/blob/ae93742dead220c5584aa12e9443765f82e345ed/rainyun_auto.py) |
+| [`shadowsky-signin.json`](./shadowsky-signin.json) | [shadowsky](https://www.shadowsky.xyz) | 只接受 JSON `msg` 的明确签到或流量回执；登录跳转和未知消息失败 | `cookie` | — |
+| [`linuxsb-signin.json`](./linuxsb-signin.json) | [linux.sb](https://linux.sb) | 已签只读一次；待签须有本页 CSRF，提交一次后回查同一页。仍显示待签不算成功 | `cookie` | [上游页面标记与 POST 回执](https://github.com/qd-today/templates/blob/master/Linux_SB.har) |
+| [`invitesfun-signin.json`](./invitesfun-signin.json) | [invites.fun](https://invites.fun) | 首页取得当前用户 ID 和 CSRF，普通 `POST /api/checkin` 后校验返回的本人用户资源。仅记录统计，不记录原始正文 | `cookie` | [站点插件接口](https://github.com/invites-fun/flarum-ext-checkin-with-history#api-routes) |
+| [`cmcc-mcloud-checkin-status.json`](./cmcc-mcloud-checkin-status.json) | [中国移动云盘 · 云朵中心](https://m.mcloud.139.com/portal/mobilecloud/index.html?path=newsignin&sourceid=1097)（不是中国移动营业厅） | **只读核验**：查询本人北京时间当天的签到日历；不签到、不领豆、不续登 | 本人该站的单个 `jwtToken` | [官方 H5 页面逻辑](https://img.mcloud.139.com/portal/mobilecloud/public/js/newsignin.8a785397.js) |
+| [`hoyolab-genshin-signin.json`](./hoyolab-genshin-signin.json) | [HoYoLAB 原神国际服](https://act.hoyolab.com/ys/event/signin-sea-v3/index.html?act_id=e202102251931481) | 查今日状态；仅待签时提交，再回查。遇验证请到官方活动页手动处理。不涉及国服云原神的免费时长 | 本人 HoYoLAB 的 `cookie` | [活动前端](https://act.hoyolab.com/ys/event/signin-sea-v3/index.2921f9d330.js) |
+| [`hoyolab-starrail-signin.json`](./hoyolab-starrail-signin.json) | [崩坏：星穹铁道 · HoYoLAB 国际服](https://act.hoyolab.com/bbs/event/signin/hkrpg/index.html?act_id=e202303301540311) | 未签时提交本游戏的 `POST /event/luna/hkrpg/os/sign`，再回查本人今天已签 | 本人 HoYoLAB 的 `cookie` | [官方活动前端](https://act.hoyolab.com/bbs/event/signin/hkrpg/9d6a25b9f1.js) |
+| [`hoyolab-zzz-signin.json`](./hoyolab-zzz-signin.json) | [绝区零 · HoYoLAB 国际服](https://act.hoyolab.com/bbs/event/signin/zzz/e202406031448091.html?act_id=e202406031448091) | 未签时提交本游戏的 `POST /event/luna/zzz/os/sign`，再回查本人今天已签 | 本人 HoYoLAB 的 `cookie` | [官方活动前端](https://act.hoyolab.com/bbs/event/signin/zzz/9d6a25b9f1.js) |
+| [`fishpi-checkin-status.json`](./fishpi-checkin-status.json) | [摸鱼派](https://fishpi.cn/) | **只读**：核验本人今日已签到。日常签到由社区按活跃度触发；模板不刷活跃、不用卡、不补签 | `access_token`（`activity.read`） | [官方 API：读取签到状态](https://github.com/FishPiOffical/rhythm/blob/master/API.md#读取签到状态) |
+| [`fishpi-yesterday-reward.json`](./fishpi-yesterday-reward.json) | [摸鱼派](https://fishpi.cn/) | **每日奖励，不是签到**：已领不再提交；只领取服务器明确可领的昨日活跃积分。不会改变今日签到状态 | `access_token`（`activity.read`、`activity.write`） | [官方 API：昨日活跃度奖励](https://github.com/FishPiOffical/rhythm/blob/master/API.md#查询昨日活跃度奖励) |
 
-> 需要的变量、Cloudflare 处理、定时设置等细节，请看每个模板对应的文档。
+> [编辑模板和创建定时任务](../web/docs/zh_CN/guide/how-to-use.md)。遇到人机验证，请在站点手动完成。站点未返回可识别的本人回执时不算成功；累计积分、天数和流量不能单独证明本次奖励到账。
 
-鱼C、星穹铁道和绝区零这三个模板只需填写本人对应站点的 `cookie`。已签到不再提交；鱼C的访客页或公共榜单不算成功。两个 HoYoLAB 活动各建一个任务，需要本仓支持 `json:` 匹配范围的版本。例如 `json:data.is_sign` 只读取该字段，区分布尔值 `true` 和字符串 `"true"`。试跑会执行普通签到，不补签、不抽奖、不调用独立领奖接口。遇验证或结果不明，请到官方页面确认，不要连续试跑。
+**如何读回执。** HTTP 200 只表示请求收到响应。GLaDOS 需要 `code=0` 配合领取积分的回执；`code=1` 配合明确的重复标志或文案只算已签，`-2` 表示无权限。雨云签到接口的成功业务码是 `200`，不同于 HTTP 状态；[历史 API Key 实现](https://github.com/Silverteal/rainyun-checkin/blob/97cdd55b5455f4c74681ec368cd4dc8c40c3ed98/main.py) 把 `30011` 归入重复而非新增积分。本模板还要求明确的已签到或任务已完成文案；回环测试里的 `30011` 不证明真实账户已签到。积分资料来自[官方文档](https://api.rainyun.com/openapi.json)列出的 `GET /user/`。若站点改为验证码或交互登录，请在官方页面完成，不要把验证失败当作重复签到。
+
+同一执行器也会检查其他模板的外部响应：即使模板断言命中，401、签到请求被导向登录页、明确的顶号或会话撤销提示仍算凭据失效。这不替代各站点的业务成功断言。
+
+使用 `json:` 匹配范围的模板需要本仓支持该功能的版本。它读取指定 JSON 字段，不会把历史记录里的 `true` 或字符串 `"true"` 当作今天已签。星穹铁道、绝区零是两个独立活动，各建一个任务；两者都不补签、不抽奖、不调用领奖接口。提交结果不明时先到对应活动页确认，不要连续试跑。
+
+摸鱼派填本人授权的 V3 访问令牌原值，不带 `Bearer ` 前缀，也不要填老版 `apiKey`。领取请求使用服务端返回的奖励日期；无资格、日期已变或需要验证时停止，不换键重试。
+
+## 运营商与汽车 App：哪些能导入
+
+**移动云盘只读模板**需搭配本仓包含云朵日历回执解析的 QD 版本。导入后，只在自己的 QD 实例里填写该站点已授权会话的 `jwtToken` 值，不填完整 Cookie、手机号或设备标识。它只发一次 `GET /ycloud/signin/page/infoV3?client=out`；业务码成功、日历中唯一标为“今天”的记录确属本月及北京时间当日、且已签时才通过。未签请在官方 App 手动签到；失效请手动登录更新。**通过只代表日历显示已签，不能证明本任务签到或奖励到账。** [官方 H5 请求处理](https://img.mcloud.139.com/portal/mobilecloud/public/js/139newsignin~National_zero2025~newsignin~promotion~test.ef22aeb8.js)对实际签到另作设备检查，模板不调用该操作。
+
+原联通营业厅和移动云盘的两份自动领取草稿已撤下：旧 H5 返回页面或 HTTP 200 不能证明签到。仓库升级**不会删除已经导入数据库的旧任务**；若先前建过，请停用相应旧任务。天翼云盘与中国电信营业厅是不同产品；[天翼云盘服务协议](https://cloud.189.cn/web/static/licence/service_agreement.html)第 2.6 条限制未经授权的第三方工具，不把历史容量签到脚本改作当前营业厅金豆模板。
+
+中国移动营业厅“签到有礼”的[官方入口](https://wx.10086.cn/qwhdhub/qwhdmark/1021122301)本次未登录访问转到 App 唤起页；中国电信的[商店介绍](https://sj.qq.com/appdetail/com.ct.client)提到“签到赢金豆”，并非账户回执。联通[官方签到页的状态逻辑](https://img.client.10010.com/SigininApp/js/chunk-835e4394.c7a592a0.js)在业务码 `0000` 下区分 `todayIsSignIn` 的 `y` / `n`，请求携带客户端设备参数，错误分支也会修改页面展示状态。不要用旧模板的 `todaySigned`、页面文字或 HTTP 200 替代当日业务回执。
+
+对于没有可靠业务回执的 App，不提供“点击即成功”的宏。若活动允许自动化，可在自己的测试环境保留一次成功、一次同日已签及一次登录失效的**脱敏**样例（版本、活动名、方法、域名和路径、状态、业务码及回执字段）；不要提供 Cookie、Token、手机号、验证码、车架号、设备标识或完整 HAR。专机宏每次重新安装，不会继承个人手机上的登录态。见[设备使用条件](../services/apk-sandbox/README.md)。
+
+**账号续期与隔离：**App Studio 新保存的模板保留签到、刷新、重登阶段。只有任务所有者在任务设置中显式允许才会自动重登；对只允许一台设备在线的网站，保留默认关闭。明确包含登录请求的旧账号密码模板也可能需要该授权。旧模板若已经丢失认证阶段，请用保留的原始 HAR 重新合成并保存。同一站点有多个账号时，将浏览器同步绑定到对应任务，不要把不同账号放入同一账户组。
 
 ## 凭据安全说明（重要）
 
 - **模板内不得写死真实凭据。** 仓库里的模板只包含 `{{username}}` / `{{password}}` / `{{cookie}}` 等占位符（变量），真实账号、密码、Cookie、token 都由你在 QD 变量面板填入，QD 会按账号加密存储。请勿把填好凭据的模板/任务导出分享。
-- **`password` 属敏感信息。** 账号密码型模板（如 `linkai-signin.json`）每次运行都会向站点**明文回传账号密码**。请确保你的 QD 实例只有自己能访问。
-- **优先 token 方案。** 若站点提供长期有效的 token / API Key，建议改用「token 直填」：删掉账号密码登录步骤，直接把抓到的 `Bearer` token 作为变量填到签到步骤，避免反复回传密码（注意 token 可能过期，需定期更新）。
+- **账号密码型模板**通过 HTTPS 向对应站点提交原始密码：传输有 TLS 加密，但接收站点能读取密码。边界 AI 和哈基米 API 的账号、密码直接填原值，包含引号或反斜杠时也不要自行转义。
+- **优先使用站点支持的凭据。** 网页会话 token 和开放 API Key 不一定通用；只在签到接口明确接受该凭据时才改用直填方案。过期后在站点重新授权，再更新任务变量。
 - **Cookie 同样敏感。** Cookie 型模板（NodeSeek、恩山）填入的是登录态 Cookie，等价于账号登录凭证，请妥善保管、勿外泄。
 
 ## 与官方模板仓库的关系
 
 本目录的 `.json` 是**仓库内置的开箱示例**，与线上「公共模板订阅」是两条通路：
 
+新增前请同时查本目录和[默认订阅索引](https://github.com/qd-today/templates/blob/master/tpls_history.json)，按别名、请求域名、活动 ID 和实际操作排重。例如 **V2EX 每日登录奖励**和 **DeepFlood 签到**可直接从公共订阅获取，不再造一套内置副本。订阅里的「云原神」查询国服云游戏时长，与 HoYoLAB 原神国际服的每日活动不同。
+
 | 通路 | 来源 | 加载方式 |
 | --- | --- | --- |
-| 开箱示例 | `templates/*.json`（本目录） | 手动上传到 HAR 编辑器；无 `log` 时走 `utils.tpl2har` |
+| 开箱示例 | `templates/*.json`（本目录） | 手动上传到模板编辑器，按顺序编辑和试跑各步请求 |
 | 公共订阅 | [qd-today/templates](https://github.com/qd-today/templates) 的 `tpls_history.json` + `.har` | 管理端订阅仓库 → `pubtpl` 表 → `/har/edit?reponame=&name=` 把 `content`(base64 QD 数组) 注入 `HARDATA` → 同样走 `tpl2har` |
 
 官方 `.har` 文件多数已是 **QD 步骤数组**（`[{request, rule}, ...]`），不是浏览器 HAR 的 `log.entries`。运行时**不需要**把官方仓做成 git submodule，也不必拷进本目录；默认订阅 URL 已是 `https://github.com/qd-today/templates`（见 `db/db_converter.py`）。

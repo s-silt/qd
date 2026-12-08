@@ -1,0 +1,144 @@
+[
+ {
+  "comment": "哈基米 API（New API 系）签到。变量：username、password。登录后使用会话 Cookie 和用户 ID；签到后回查站点当月状态。美元数值仅按 500000 额度/USD 估算。",
+  "request": {
+   "method": "POST",
+   "url": "https://api.gemai.cc/api/user/login?turnstile=",
+   "headers": [
+    {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+    {"name": "Accept", "value": "application/json, text/plain, */*"},
+    {"name": "Accept-Language", "value": "zh-CN,zh;q=0.9"},
+    {"name": "Content-Type", "value": "application/json"},
+    {"name": "New-API-User", "value": "-1"},
+    {"name": "Origin", "value": "https://api.gemai.cc"},
+    {"name": "Referer", "value": "https://api.gemai.cc/login"}
+   ],
+   "cookies": [],
+   "data": "{\"username\":{{ username|tojson }},\"password\":{{ password|tojson }}}",
+   "mimeType": "application/json"
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"re": "(?s)^\\s*\\{(?=.*?\"success\"\\s*:\\s*true\\s*[,}]).*?\"id\"\\s*:\\s*[1-9]\\d*\\s*[,}]", "from": "content"}
+   ],
+   "failed_asserts": [
+    {"re": "用户名或密码错误|用户已被封禁|\"success\"\\s*:\\s*false", "from": "content"}
+   ],
+   "extract_variables": [
+    {"name": "id", "re": "\"id\"\\s*:\\s*([1-9]\\d*)\\s*[,}]", "from": "content"}
+   ]
+  }
+ },
+ {
+  "comment": "第2步：签到，成功返回本次奖励 quota；今日已签到时站点返回失败标记，由断言放行为『已完成』。",
+  "request": {
+   "method": "POST",
+   "url": "https://api.gemai.cc/api/user/checkin",
+   "headers": [
+    {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+    {"name": "Accept", "value": "application/json, text/plain, */*"},
+    {"name": "Accept-Language", "value": "zh-CN,zh;q=0.9"},
+    {"name": "Content-Type", "value": "application/json"},
+    {"name": "New-API-User", "value": "{{id}}"},
+    {"name": "Origin", "value": "https://api.gemai.cc"},
+    {"name": "Referer", "value": "https://api.gemai.cc/console/personal"}
+   ],
+   "cookies": [],
+   "data": "{}"
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"re": "(?s)^\\s*\\{(?=.*?\"success\"\\s*:\\s*true\\s*[,}]).*?\"quota_awarded\"\\s*:\\s*\\d+\\s*[,}]", "from": "content"},
+    {"re": "(?i)\"message\"\\s*:\\s*\"(?:(?:今天|今日)?已(?:经)?签到(?:过)?了?|already checked in today)[。！!.]?\"", "from": "content"}
+   ],
+   "failed_asserts": [
+    {"re": "Unauthorized|not logged in|登录已过期|请先登录", "from": "content"}
+   ],
+   "extract_variables": [
+    {"name": "quota_awarded", "re": "\"quota_awarded\"\\s*:\\s*(\\d+)", "from": "content"},
+    {"name": "message", "re": "\"message\"\\s*:\\s*\"([^\"]*)\"", "from": "content"}
+   ]
+  }
+ },
+ {
+  "comment": "第3步：查询本月签到汇总（checked_in_today / 本月天数 / 累计奖励）。",
+  "request": {
+   "method": "GET",
+   "url": "https://api.gemai.cc/api/user/checkin",
+   "headers": [
+    {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+    {"name": "Accept", "value": "application/json, text/plain, */*"},
+    {"name": "New-API-User", "value": "{{id}}"},
+    {"name": "Referer", "value": "https://api.gemai.cc/console/personal"}
+   ],
+   "cookies": []
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"re": "\"checked_in_today\"\\s*:\\s*true\\s*[,}]", "from": "content"}
+   ],
+   "failed_asserts": [
+    {"re": "Unauthorized|not logged in|\"success\"\\s*:\\s*false\\b|\"checked_in_today\"\\s*:\\s*false\\b", "from": "content"}
+   ],
+   "extract_variables": [
+    {"name": "checked_in_today", "re": "\"checked_in_today\"\\s*:\\s*(true|false)", "from": "content"},
+    {"name": "checkin_count", "re": "\"checkin_count\"\\s*:\\s*(\\d+)", "from": "content"},
+    {"name": "total_quota", "re": "\"total_quota\"\\s*:\\s*(\\d+)", "from": "content"}
+   ]
+  }
+ },
+ {
+  "comment": "第4步：查询账户余额与用量（quota / 500000 = 美元）。",
+  "request": {
+   "method": "GET",
+   "url": "https://api.gemai.cc/api/user/self",
+   "headers": [
+    {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+    {"name": "Accept", "value": "application/json, text/plain, */*"},
+    {"name": "New-API-User", "value": "{{id}}"},
+    {"name": "Referer", "value": "https://api.gemai.cc/console/personal"}
+   ],
+   "cookies": []
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "200", "from": "status"},
+    {"re": "\"success\"\\s*:\\s*true", "from": "content"}
+   ],
+   "failed_asserts": [
+    {"re": "Unauthorized|not logged in", "from": "content"}
+   ],
+   "extract_variables": [
+    {"name": "quota", "re": "\"quota\"\\s*:\\s*(\\d+)", "from": "content"},
+    {"name": "used_quota", "re": "\"used_quota\"\\s*:\\s*(\\d+)", "from": "content"},
+    {"name": "request_count", "re": "\"request_count\"\\s*:\\s*(\\d+)", "from": "content"},
+    {"name": "group_name", "re": "\"group\"\\s*:\\s*\"([^\"]+)\"", "from": "content"}
+   ]
+  }
+ },
+ {
+  "comment": "第5步：生成中文日志。",
+  "request": {
+   "method": "POST",
+   "url": "api://util/unicode",
+   "headers": [
+    {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+   ],
+   "cookies": [],
+   "data": "html_unescape=false&content=哈基米 API：{{ message|default('当日已签', true)|urlencode }}\\r\\n本次奖励：{{ quota_awarded|default('未返回', true) }} 额度{% if quota_awarded %}（约 ${{ format(quota_awarded|float / 500000, '.2f') }}）{% endif %}\\r\\n本月签到 {{ checkin_count|default('-', true) }} 天，累计奖励 {{ total_quota|default('-', true) }} 额度\\r\\n当前余额 {{ quota|default('-', true) }} 额度{% if quota %}（约 ${{ format(quota|float / 500000, '.2f') }}）{% endif %}，已用 {{ used_quota|default('-', true) }}，分组 {{ group_name|default('-', true)|urlencode }}"
+  },
+  "rule": {
+   "success_asserts": [
+    {"re": "^200$", "from": "status"},
+    {"re": "\"状态\"\\s*:\\s*\"200\"", "from": "content"}
+   ],
+   "failed_asserts": [],
+   "extract_variables": [
+    {"name": "__log__", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]", "from": "content"}
+   ]
+  }
+ }
+]
