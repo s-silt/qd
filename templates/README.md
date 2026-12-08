@@ -16,9 +16,14 @@
 | --- | --- | --- | --- |
 | [`nodeseek-signin.json`](./nodeseek-signin.json) | [NodeSeek](https://www.nodeseek.com) | 每日签到领鸡腿（`random=true` 随机 / `false` 固定 5 个） | [NodeSeek 每日自动签到](../web/docs/zh_CN/guide/nodeseek-checkin.md) |
 | [`right-enshan-signin.json`](./right-enshan-signin.json) | [恩山无线论坛](https://www.right.com.cn/forum/) | 每日签到领恩山币（Discuz 两步签到：取 formhash → 签到） | [恩山论坛每日自动签到](../web/docs/zh_CN/guide/right-enshan-checkin.md) |
+| [`fishc-signin.json`](./fishc-signin.json) | [鱼C论坛](https://fishc.com.cn/plugin.php?id=k_misign:sign) | 仅本人待签且签到按钮带本页 `formhash` 时提交 `qiandao`，回查同一用户当日签到排名 | [插件写入动作](https://github.com/Wenmoux/checkbox/blob/master/scripts/fishc.js) |
 | [`linkai-signin.json`](./linkai-signin.json) | [LinkAI](https://link-ai.tech) | 每日签到领积分（两步：账号密码登录取 token → 签到） | [LinkAI 每日自动签到](../web/docs/zh_CN/guide/linkai-checkin.md) |
+| [`hoyolab-starrail-signin.json`](./hoyolab-starrail-signin.json) | [崩坏：星穹铁道 · 国际服](https://act.hoyolab.com/bbs/event/signin/hkrpg/index.html?act_id=e202303301540311) | 未签时提交本游戏的 `POST /event/luna/hkrpg/os/sign`，再回查本人今日状态 | [官方活动前端](https://act.hoyolab.com/bbs/event/signin/hkrpg/9d6a25b9f1.js) |
+| [`hoyolab-zzz-signin.json`](./hoyolab-zzz-signin.json) | [绝区零 · 国际服](https://act.hoyolab.com/bbs/event/signin/zzz/e202406031448091.html?act_id=e202406031448091) | 未签时提交本游戏的 `POST /event/luna/zzz/os/sign`，再回查本人今日状态 | [官方活动前端](https://act.hoyolab.com/bbs/event/signin/zzz/9d6a25b9f1.js) |
 
 > 需要的变量、Cloudflare 处理、定时设置等细节，请看每个模板对应的文档。
+
+鱼C、星穹铁道和绝区零这三个模板只需填写本人对应站点的 `cookie`。已签到不再提交；鱼C的访客页或公共榜单不算成功。两个 HoYoLAB 活动各建一个任务，需要本仓支持 `json:` 匹配范围的版本。例如 `json:data.is_sign` 只读取该字段，区分布尔值 `true` 和字符串 `"true"`。试跑会执行普通签到，不补签、不抽奖、不调用独立领奖接口。遇验证或结果不明，请到官方页面确认，不要连续试跑。
 
 ## 凭据安全说明（重要）
 

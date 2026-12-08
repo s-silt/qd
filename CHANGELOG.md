@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+
+### Added
+
+- 新增鱼C论坛、星穹铁道国际服和绝区零国际服每日签到模板：已签跳过，未签提交后回查本人当日状态。
+
 ## [20261201] - 2026-12-01 (Waves 0–5 极限重构与全量加固)
 
 ### Added
