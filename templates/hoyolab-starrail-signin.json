@@ -1,0 +1,116 @@
+[
+  {
+    "comment": "崩坏：星穹铁道国际服每日签到。只填本人 HoYoLAB 网页会话的 cookie。已签只查一次；只有明确未签才提交。",
+    "request": {
+      "method": "GET",
+      "url": "https://sg-act-public-api.hoyolab.com/event/luna/hkrpg/os/info?act_id=e202303301540311&lang=en-us",
+      "headers": [
+        {"name":"Accept","value":"application/json"},
+        {"name":"Referer","value":"https://act.hoyolab.com/"},
+        {"name":"x-rpc-signgame","value":"hkrpg"},
+        {"name":"Cookie","value":"{{ cookie }}"},
+        {"name":"Cache-Control","value":"no-cache"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from":"status","re":"^200$"},
+        {"from":"json:data.is_sign","re":"^(?:true|false)$"}
+      ],
+      "failed_asserts": [
+        {"from":"json:retcode","re":"^(?!0$)"},
+        {"from":"json:data","re":"(?#请在官方页面完成人机验证)\"(?:is_risk\":(?!false[,}])|risk_code\":(?!0[,}])|(?:challenge|gt)\":(?!\"\"[,}]))"}
+      ],
+      "extract_variables": [
+        {"name":"luna_signed","from":"json:data.is_sign","re":"^(true|false)$"},
+        {"name":"__log__","from":"json:data","re":"\"is_sign\":true\\b"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if luna_signed == 'false' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "提交普通签到，不补签、不抽奖、不调用奖励接口。业务码 -5003 只允许回查；人机验证或其他错误直接停止。",
+    "request": {
+      "method": "POST",
+      "url": "https://sg-act-public-api.hoyolab.com/event/luna/hkrpg/os/sign",
+      "headers": [
+        {"name":"Accept","value":"application/json"},
+        {"name":"Referer","value":"https://act.hoyolab.com/"},
+        {"name":"x-rpc-signgame","value":"hkrpg"},
+        {"name":"Cookie","value":"{{ cookie }}"},
+        {"name":"Origin","value":"https://act.hoyolab.com"},
+        {"name":"Content-Type","value":"application/json"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json",
+      "data": "{\"act_id\":\"e202303301540311\",\"lang\":\"en-us\"}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from":"status","re":"^200$"},
+        {"from":"json:retcode","re":"^(?:0|-5003)$"}
+      ],
+      "failed_asserts": [
+        {"from":"json:data","re":"(?#请在官方页面完成人机验证)\"(?:is_risk\":(?!false[,}])|risk_code\":(?!0[,}])|(?:challenge|gt)\":(?!\"\"[,}]))"},
+        {"from":"json:data","re":"^(?!null$|\\{)"},
+        {"from":"json:data.error","re":"^(?!(?:null|false|0|\"\")$).+"},
+        {"from":"json:data.code","re":"^(?!(?:\"(?:ok)?\"|0)$).+"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "回查同一活动的今日状态；只有 data.is_sign 为布尔值 true 才算完成。未确认不再提交。",
+    "request": {
+      "method": "GET",
+      "url": "https://sg-act-public-api.hoyolab.com/event/luna/hkrpg/os/info?act_id=e202303301540311&lang=en-us",
+      "headers": [
+        {"name":"Accept","value":"application/json"},
+        {"name":"Referer","value":"https://act.hoyolab.com/"},
+        {"name":"x-rpc-signgame","value":"hkrpg"},
+        {"name":"Cookie","value":"{{ cookie }}"},
+        {"name":"Cache-Control","value":"no-cache"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from":"status","re":"^200$"},
+        {"from":"json:data.is_sign","re":"^true$"}
+      ],
+      "failed_asserts": [
+        {"from":"json:retcode","re":"^(?!0$)"},
+        {"from":"json:data","re":"(?#请在官方页面完成人机验证)\"(?:is_risk\":(?!false[,}])|risk_code\":(?!0[,}])|(?:challenge|gt)\":(?!\"\"[,}]))"}
+      ],
+      "extract_variables": [
+        {"name":"__log__","from":"json:data","re":"\"is_sign\":true\\b"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  }
+]

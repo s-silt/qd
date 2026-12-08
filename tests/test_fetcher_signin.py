@@ -218,6 +218,21 @@ def test_extract_error_not_poisoned_into_variable():
     assert "unterminated" not in str(val)
 
 
+@pytest.mark.parametrize('body,mime,pattern,expected', [
+    (b'{"data":{"value":null}}', 'application/json', '^null$', True),
+    (b'{"data":{}}', 'application/json', '^null$', False),
+    (b'{"data":{"value":"null"}}', 'application/problem+json', '^"null"$', True),
+    (b'{"data":{"value":false,"value":true}}', 'application/json', '^true$', False),
+    (b'{"data":[{"value":true}]}', 'application/json', '^true$', False),
+    (b'{"data":{"value":true}}', 'text/html', '^true$', False),
+    pytest.param(b'{"data":{"value":true}}' + b' ' * 65536, 'application/json', '^true$', False, id='oversize-body'),
+])
+def test_json_rule_requires_typed_unambiguous_field(body, mime, pattern, expected):
+    rule = {'success_asserts': [{'from': 'json:data.value', 're': pattern}]}
+    response = make_response(body, headers={'Content-Type': mime})
+    assert Fetcher().run_rule(response, rule, base_env())[0] is expected
+
+
 def test_require_success_assert_strict_fails_status_only(monkeypatch):
     """开启 REQUIRE_SUCCESS_ASSERT 后, 仅状态断言(无内容成功断言)的"成功"判失败。"""
     f = Fetcher()

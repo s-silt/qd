@@ -11,9 +11,11 @@ from tornado.httputil import HTTPHeaders
 import config
 from libs import utils
 from libs.fetcher_templates import template_cookies
+from libs.signin_validation import json_object
 
 logger_fetcher = logging.getLogger("QD.Http.Fetcher")
 _SLASH_RE = re.compile(r"^/(.*?)/([gimsu]*)$")
+_MAX_RULE_JSON_BYTES = 64 * 1024
 
 
 @functools.lru_cache(maxsize=2048)
@@ -25,13 +27,14 @@ def evaluate_rules(response, rule, env, render_string, *, assertion_result=None)
     success = True
     msg = ""
 
-    content = [
-        -1,
-    ]
+    content = None
+    json_doc = None
+    json_checked = False
 
-    def getdata(_from):
+    def getdata(_from: str) -> str:
+        nonlocal content, json_doc, json_checked
         if _from == "content":
-            if content[0] == -1:
+            if content is None:
                 if response.headers and isinstance(response.headers, HTTPHeaders):
                     decoded = utils.decode(
                         response.body, headers=response.headers
@@ -50,11 +53,25 @@ def evaluate_rules(response, rule, env, render_string, *, assertion_result=None)
                     events = [ln[5:].lstrip() for ln in decoded.splitlines() if ln.startswith("data:")]
                     if events:
                         decoded = decoded + "\n" + "\n".join(events)
-                content[0] = decoded
-            if "content-type" in response.headers:
-                if "image" in response.headers.get("content-type"):
-                    return base64.b64encode(response.body).decode("utf8")
-            return content[0]
+                content = decoded
+            if "image" in (response.headers.get("content-type") or ""):
+                return base64.b64encode(response.body).decode("utf8")
+            return content
+        elif _from.startswith("json:"):
+            # Object members only; never search unrelated nested history or list entries.
+            if not json_checked:
+                json_checked = True
+                mime = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+                body = response.body
+                if body and len(body) <= _MAX_RULE_JSON_BYTES and (mime == "application/json" or mime.endswith("+json")):
+                    json_doc = json_object(body)
+            value = json_doc
+            for key in _from[5:].split("."):
+                if not key or not isinstance(value, dict) or key not in value:
+                    return ""
+                value = value[key]
+            # Preserve the distinction between null, an absent field, and the string "null".
+            return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         elif _from == "status":
             return f"{response.code}"
         elif _from.startswith("header-"):
@@ -82,7 +99,7 @@ def evaluate_rules(response, rule, env, render_string, *, assertion_result=None)
                     "Run rule failed: %s", str(e), exc_info=config.traceback_print
                 )
             try:
-                return json.dumps(response.headers._dict)  # pylint: disable=protected-access
+                return json.dumps(getattr(response.headers, "_dict"))
             except Exception as e:
                 logger_fetcher.error(
                     "Run rule failed: %s", str(e), exc_info=config.traceback_print
@@ -186,7 +203,7 @@ def evaluate_rules(response, rule, env, render_string, *, assertion_result=None)
             )
 
     failed_match = False
-    for r in rule.get("failed_asserts") or "":
+    for r in rule.get("failed_asserts") or ():
         if _eval_failed_assert(r):
             success = False
             failed_match = True
@@ -226,7 +243,7 @@ def evaluate_rules(response, rule, env, render_string, *, assertion_result=None)
     ):
         msg += f", \\r\\nResponse Error : {response.error or response.reason}"
 
-    for r in rule.get("extract_variables") or "":
+    for r in rule.get("extract_variables") or ():
         pattern = r["re"]
         flags = 0
         find_all = False

@@ -17,6 +17,7 @@ from worker import BaseWorker
 
 
 TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
+SHIPPED = sorted(path.name for path in TEMPLATES.glob("*.json"))
 # Responses are supplied at the HTTP transport boundary; rules, rendering and
 # variable extraction run in the same worker/Fetcher path as a scheduled task.
 RESPONSES = {
@@ -83,11 +84,11 @@ def assert_roundtrip(steps):
 
 def test_shipped_template_manifest():
     readme = bundled("README.md").read_text(encoding="utf-8")
-    for name in RESPONSES:
-        assert bundled(name).name in readme
+    for name in SHIPPED:
+        assert f"(./{name})" in readme
 
 
-@pytest.mark.parametrize("name", RESPONSES)
+@pytest.mark.parametrize("name", SHIPPED)
 def test_template_har_roundtrip(name):
     assert_roundtrip(read_steps(name))
 

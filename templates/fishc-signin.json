@@ -1,0 +1,110 @@
+[
+  {
+    "comment": "鱼C论坛每日签到。只填本人此站 cookie。访客也可能看到“今天还没有签到”：必须是已登录的用户，且本人卡片待签、签到按钮带本页 formhash，才提交。",
+    "request": {
+      "method": "GET",
+      "url": "https://fishc.com.cn/plugin.php?id=k_misign:sign",
+      "headers": [
+        {"name":"Cookie","value":"{{ cookie }}"},
+        {"name":"Cache-Control","value":"no-cache"},
+        {"name":"Accept","value":"text/html, text/plain, application/xml"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from":"status","re":"^200$"},
+        {"from":"content","re":"<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])(?=[^<>]*\\bvalue=[\"'][1-9][0-9]*[\"'])[^<>]*>\\s*<div\\b[^<>]*\\bclass=[\"']font[\"'][^<>]*>\\s*您的签到排名"},
+        {"from":"content","re":"(?s)\\A(?=.*?<a\\b(?=[^<>]*\\bid=[\"']JD_sign[\"'])[^<>]*?\\bhref=[\"'](?:\\./|/|https://fishc\\.com\\.cn/)?plugin\\.php\\?id=k_misign:sign(?=[^'\"<>\\s]*?&(?:amp;)?operation=qiandao(?:&|[\"']))[^'\"<>\\s]*?&(?:amp;)?formhash=([0-9A-Fa-f]{8})(?=&|[\"'])).*?<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])(?=[^<>]*\\bvalue=[\"']0?[\"'])[^<>]*>\\s*<div\\b[^<>]*\\bclass=[\"']font[\"'][^<>]*>\\s*您今天还没有签到"}
+      ],
+      "failed_asserts": [
+        {"from":"content","re":"(?s)\\A(?!.*?\\bdiscuz_uid\\s*=\\s*[\"'][1-9][0-9]*[\"'])"},
+        {"from":"content","re":"(?i)\\bdiscuz_uid\\s*=\\s*[\"']0[\"']|<form\\b[^<>]*\\bid=[\"']lsform[\"']|您需要先登录|请先登录|来路不正确|非法请求|表单验证不符|签到失败|请完成人机验证|<title>\\s*(?:安全验证|验证码|just a moment)"},
+        {"from":"content","re":"(?s)<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])[^<>]*>.*?<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])"}
+      ],
+      "extract_variables": [
+        {"name":"fishc_uid","from":"content","re":"\\bdiscuz_uid\\s*=\\s*[\"']([1-9][0-9]*)[\"']"},
+        {"name":"fishc_state","from":"content","re":"<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])[^<>]*>\\s*<div\\b[^<>]*\\bclass=[\"']font[\"'][^<>]*>\\s*(您今天还没有签到|您的签到排名)"},
+        {"name":"fishc_formhash","from":"content","re":"<a\\b(?=[^<>]*\\bid=[\"']JD_sign[\"'])[^<>]*?\\bhref=[\"'](?:\\./|/|https://fishc\\.com\\.cn/)?plugin\\.php\\?id=k_misign:sign(?=[^'\"<>\\s]*?&(?:amp;)?operation=qiandao(?:&|[\"']))[^'\"<>\\s]*?&(?:amp;)?formhash=([0-9A-Fa-f]{8})(?=&|[\"'])"},
+        {"name":"__log__","from":"content","re":"<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])[^<>]*?\\bvalue=[\"']([1-9][0-9]*)[\"']"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if fishc_state == '您今天还没有签到' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "按论坛签到按钮执行 qiandao。该插件的写操作使用 GET；此步的文本响应不代表签到成功，必须继续回查。",
+    "request": {
+      "method": "GET",
+      "url": "https://fishc.com.cn/plugin.php?id=k_misign:sign&operation=qiandao&format=text&formhash={{ fishc_formhash }}",
+      "headers": [
+        {"name":"Cookie","value":"{{ cookie }}"},
+        {"name":"Cache-Control","value":"no-cache"},
+        {"name":"Accept","value":"text/html, text/plain, application/xml"},
+        {"name":"Referer","value":"https://fishc.com.cn/plugin.php?id=k_misign:sign"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from":"status","re":"^200$"},
+        {"from":"header-content-type","re":"(?i)^(?:text/(?:plain|html|xml)|application/(?:xml|xhtml\\+xml))\\b"}
+      ],
+      "failed_asserts": [
+        {"from":"content","re":"(?i)\\bdiscuz_uid\\s*=\\s*[\"']0[\"']|<form\\b[^<>]*\\bid=[\"']lsform[\"']|您需要先登录|请先登录|来路不正确|非法请求|表单验证不符|签到失败|请完成人机验证|<title>\\s*(?:安全验证|验证码|just a moment)"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "回查同一登录用户的个人签到卡片。只接受本人的正整数签到排名，公共榜单、历史天数和鱼币余额不算回执。",
+    "request": {
+      "method": "GET",
+      "url": "https://fishc.com.cn/plugin.php?id=k_misign:sign",
+      "headers": [
+        {"name":"Cookie","value":"{{ cookie }}"},
+        {"name":"Cache-Control","value":"no-cache"},
+        {"name":"Accept","value":"text/html, text/plain, application/xml"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from":"status","re":"^200$"},
+        {"from":"content","re":"<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])(?=[^<>]*\\bvalue=[\"'][1-9][0-9]*[\"'])[^<>]*>\\s*<div\\b[^<>]*\\bclass=[\"']font[\"'][^<>]*>\\s*您的签到排名"}
+      ],
+      "failed_asserts": [
+        {"from":"content","re":"(?s)\\A(?!.*?\\bdiscuz_uid\\s*=\\s*[\"']{{ fishc_uid }}[\"'])"},
+        {"from":"content","re":"(?i)\\bdiscuz_uid\\s*=\\s*[\"']0[\"']|<form\\b[^<>]*\\bid=[\"']lsform[\"']|您需要先登录|请先登录|来路不正确|非法请求|表单验证不符|签到失败|请完成人机验证|<title>\\s*(?:安全验证|验证码|just a moment)"},
+        {"from":"content","re":"(?s)<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])[^<>]*>.*?<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])"}
+      ],
+      "extract_variables": [
+        {"name":"__log__","from":"content","re":"<input\\b(?=[^<>]*\\bid=[\"']qiandaobtnnum[\"'])[^<>]*?\\bvalue=[\"']([1-9][0-9]*)[\"']"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  }
+]
