@@ -260,13 +260,7 @@ class TestCancelTransport:
     def _run(coro):
         import asyncio
 
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            return loop.run_until_complete(coro)
-        finally:
-            # 留给同进程里仍用 get_event_loop() 的旧用例，避免关掉当前 loop。
-            pass
+        return asyncio.run(coro)
 
     def test_read_stream_text_cancel_raises_ai_canceled(self):
         from libs.ai.errors import AICanceled

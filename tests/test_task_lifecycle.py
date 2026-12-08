@@ -31,6 +31,7 @@ async def test_saved_stages_and_task_owner_consent(tmp_path, monkeypatch):
     db_path = tmp_path / 'lifecycle.db'
     monkeypatch.setattr(config.sqlite3, 'path', str(db_path))
     engine = create_async_engine(f'sqlite+aiosqlite:///{db_path}')
+    monkeypatch.setattr(basedb, 'engine', engine)
     monkeypatch.setattr(basedb, 'async_session', async_scoped_session(
         sessionmaker(engine, class_=AsyncSession, expire_on_commit=False),  # pyright: ignore[reportArgumentType] -- SQLAlchemy 1.4 async factory
         scopefunc=asyncio.current_task))
