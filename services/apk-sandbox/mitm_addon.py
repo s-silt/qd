@@ -164,7 +164,7 @@ class QDAppStudioAddon:
             "time": milliseconds(start, end),
             "request": {"method": flow.request.method, "url": url, "httpVersion": flow.request.http_version,
                         "headers": [], "cookies": [], "queryString": [], "headersSize": -1, "bodySize": -1},
-            "response": {"status": flow.response.status_code, "statusText": flow.response.reason or "",
+            "response": {"status": flow.response.status_code, "statusText": "",
                          "httpVersion": flow.response.http_version, "headers": [], "cookies": [],
                          "content": {"size": len(flow.response.raw_content) if flow.response.raw_content is not None else -1, "mimeType":
                                      flow.response.headers.get("content-type", "").split(";")[0]},

@@ -101,6 +101,12 @@ class BaseWorker(WorkerSchedule, WorkerNotifications):
                     self._tpl_decrypt_cache.popitem(last=False)
                 self._tpl_decrypt_cache[cache_key] = cached_tpl
         if isinstance(cached_tpl, dict) and cached_tpl.get('kind') == 'apk_ui_macro':
+            if 'device_apk' in cached_tpl:
+                if not tpl.get('userid') or tpl['userid'] != task['userid'] or tpl.get('public') != 0:
+                    raise PermissionError('专用设备任务只允许使用管理员自己的私有模板。')
+                owner = await self.db.user.get(task['userid'], fields=('role', 'status'), sql_session=sql_session)
+                if not owner or owner.get('role') != 'admin' or owner.get('status') != 'Enable':
+                    raise PermissionError('专用设备任务需要已启用的管理员账户。')
             return await replay_apk_ui_macro(cached_tpl, env)
         fetch_tpl = (
             [
@@ -232,7 +238,7 @@ class BaseWorker(WorkerSchedule, WorkerNotifications):
                     return False
                 userid = user['id']
 
-                tpl = await self.db.tpl.get(task['tplid'], fields=('id', 'userid', 'sitename', 'siteurl', 'tpl', 'browser', 'interval', 'last_success'))
+                tpl = await self.db.tpl.get(task['tplid'], fields=('id', 'userid', 'public', 'sitename', 'siteurl', 'tpl', 'browser', 'interval', 'last_success'))
                 if not tpl:
                     async with self.db.transaction() as sql_session:
                         await self.db.tasklog.add(task['id'], False, msg='tpl missing, task disabled.', sql_session=sql_session)
@@ -262,7 +268,7 @@ class BaseWorker(WorkerSchedule, WorkerNotifications):
                         return False
                     userid = user['id']
 
-                    tpl = await self.db.tpl.get(task['tplid'], fields=('id', 'userid', 'sitename', 'siteurl', 'tpl', 'browser', 'interval', 'last_success'), sql_session=sql_session)
+                    tpl = await self.db.tpl.get(task['tplid'], fields=('id', 'userid', 'public', 'sitename', 'siteurl', 'tpl', 'browser', 'interval', 'last_success'), sql_session=sql_session)
                     if not tpl:
                         await self.db.tasklog.add(task['id'], False, msg='tpl missing, task disabled.', sql_session=sql_session)
                         await self.db.task.mod(task['id'], next=None, disabled=1, sql_session=sql_session)

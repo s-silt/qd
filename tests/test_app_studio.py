@@ -410,35 +410,32 @@ async def test_app_studio_routes_csp_ws_ssrf_and_synthesize(tmp_path, monkeypatc
             assert len(synth_data["tpl"]) >= 1
             assert synth_data["har"]["log"]["entries"]
 
-            # 5. An uploaded APK never inherits the demo traffic.
+            # A valid ZIP or even a reported healthy heartbeat cannot fake an installed app.
             import time
-            status_path = tmp_path / "status.json"
-            monkeypatch.setenv("QD_APK_SANDBOX_STATUS_FILE", str(status_path))
-            apk_bytes = _make_apk_bytes({"AndroidManifest.xml": b"<manifest/>"})
-            form = aiohttp.FormData()
-            form.add_field("apk", apk_bytes, filename="debug.apk", content_type="application/vnd.android.package-archive")
-            apk_res = await authed.post(f"{base}/app-studio/session", data=form)
-            assert apk_res.status == 503
-            apk_json = await apk_res.json()
-            assert apk_json["mode"] == "apk_sandbox"
-            assert apk_json["code"] == "sandbox_offline"
-            assert apk_json["entries"] == [] and "session" not in apk_json
-
-            status_path.write_text(json.dumps({"checked_at": time.time(), "android_booted": True,
-                                              "egress_ready": True, "proxy_ready": True}), encoding="utf-8")
-            form = aiohttp.FormData()
-            form.add_field("apk", apk_bytes, filename="debug.apk", content_type="application/octet-stream")
-            online = await authed.post(f"{base}/app-studio/session", data=form)
-            data = await online.json()
-            assert online.status == 200 and data["entries"] == []
-            assert data["meta"]["capture_state"] == "awaiting_device_traffic"
-            actions = f"{base}/app-studio/session/{data['session']}/action"
-            fake = await authed.post(actions, json={"action": "tap_checkin"})
-            assert fake.status == 409
-            observed = await authed.post(actions, json={"action": "ingest_flow",
-                                         "flow": {"url": "https://93.184.216.34/path", "status": 204}})
-            assert observed.status == 200
-            assert (await observed.json())["entry"]["status"] == 204
+            import libs.apk_device as device
+            monkeypatch.delenv('QD_APK_ADB_SERIAL', raising=False)
+            monkeypatch.setattr(device, '_device', None)
+            heartbeat = tmp_path / 'status.json'
+            heartbeat.write_text(json.dumps({'checked_at': time.time(), 'android_booted': True,
+                                              'egress_ready': True, 'proxy_ready': True}), encoding='utf-8')
+            monkeypatch.setenv('QD_APK_SANDBOX_STATUS_FILE', str(heartbeat))
+            upload = f'{base}/app-studio/apk?filename=debug.apk'
+            headers = {'Content-Type': 'application/octet-stream', 'X-QD-Studio': '1'}
+            apk = _make_apk_bytes({'AndroidManifest.xml': b'<manifest/>'})
+            await db.user.mod(user['id'], role='user', status='Enable')
+            denied = await authed.post(upload, headers=headers, data=apk)
+            assert denied.status == 403
+            await db.user.mod(user['id'], role='admin', status='Enable')
+            cross = await authed.post(upload, headers={**headers, 'Origin': 'https://other.invalid'}, data=apk)
+            assert cross.status == 403
+            invalid = await authed.post(upload, headers=headers, data=b'not an android package')
+            assert invalid.status == 400
+            assert (await invalid.json())['code'] == 'apk_preflight_failed'
+            offline = await authed.post(upload, headers=headers, data=apk)
+            result = await offline.json()
+            assert offline.status == 503 and result['code'] == 'sandbox_offline'
+            assert result['entries'] == [] and 'session' not in result
+            assert not any(s.mode == 'apk_sandbox' for s in app.app_studio_manager.sessions.values())
     finally:
         await app.fetcher.close()
         server.stop()

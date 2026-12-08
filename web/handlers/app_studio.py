@@ -9,10 +9,7 @@ from urllib.parse import urlparse
 
 import tornado.web
 
-import config
 from web.handlers.base import BaseHandler, BaseWebSocketHandler, logger_web_handler
-
-APK_MAX_BYTES = 64 * 1024 * 1024
 
 
 def _apk():
@@ -55,7 +52,7 @@ class AppStudioPage(BaseHandler):
         return await self.render(
             "app_studio.html",
             owner=self.current_user["id"],
-            max_apk_mb=APK_MAX_BYTES // (1024 * 1024),
+            max_apk_mb=_apk().APK_MAX_BYTES // (1024 * 1024),
         )
 
 
@@ -66,30 +63,9 @@ class AppStudioSessionHandler(BaseHandler):
         mgr = _studio_manager(self.application)
         owner = self.current_user["id"]
 
-        if "apk" in self.request.files and self.request.files["apk"]:
-            finfo = self.request.files["apk"][0]
-            try:
-                meta = _apk().validate_apk_upload(finfo["body"], finfo.get("filename", "app.apk"))
-            except ValueError as exc:
-                self.set_status(400)
-                return await self.finish({"ok": False, "error": str(exc)})
-            status = _apk().sandbox_status()
-            if status["state"] != "ready":
-                self.set_status(503)
-                return await self.finish({"ok": False, "mode": "apk_sandbox", "code": status["code"],
-                                          "error": status["reason"], "sandbox": status, "meta": meta,
-                                          "entries": [], "ui_actions": []})
-            abis = set(meta.get("abis") or ())
-            supported = set(status["abis"])
-            if not status["arm64_ready"]:
-                supported.discard("arm64-v8a")
-            if abis and "universal" not in abis and not abis.intersection(supported):
-                self.set_status(422)
-                return await self.finish({"ok": False, "code": "unsupported_abi",
-                                          "error": "设备没有提供此 APK 所需的 ABI", "sandbox": status, "entries": []})
-            meta.update(sandbox=status, ssrf_guard="active", capture_state="awaiting_device_traffic")
-            sess = mgr.create(owner, "apk_sandbox", meta=meta)
-            return await self.finish({"ok": True, "session": sess.id, "mode": sess.mode, "meta": sess.meta, "entries": sess.entries, "ui_actions": sess.ui_actions})
+        if self.request.files:
+            self.set_status(415)
+            return await self.finish({'ok': False, 'error': 'APK 请通过 /app-studio/apk 以二进制流上传；此端点只接收 HAR 或演示请求'})
 
         try:
             body = json.loads(self.request.body or b"{}")
@@ -152,15 +128,28 @@ class AppStudioActionHandler(BaseHandler):
             body = json.loads(self.request.body or b"{}")
         except ValueError:
             raise tornado.web.HTTPError(400)
+        if not isinstance(body, dict):
+            raise tornado.web.HTTPError(400)
         action = str(body.get("action") or "")
+        live = sess.mode == 'apk_sandbox'
+        if live:
+            from web.handlers.app_device import require_device_admin
+            await require_device_admin(self)
+            if action == 'ingest_flow':
+                self.set_status(409)
+                return await self.finish({'ok': False, 'error': '真实设备会话只显示网关观测到的流量'})
 
         if action == "record_toggle":
             sess.recording = not sess.recording
+            if live:
+                sess._capture_from = time.time()
             await _broadcast_event(sess, "state", {"recording": sess.recording, "count": len(sess.entries)})
             return await self.finish({"ok": True, "recording": sess.recording})
 
         if action == "clear_flows":
             sess.entries.clear()
+            if live:
+                sess._capture_from = time.time()
             if body.get("clear_macro", True):
                 sess.ui_actions.clear()
             await _broadcast_event(sess, "cleared", {"count": 0, "macro_count": len(sess.ui_actions)})
@@ -168,6 +157,18 @@ class AppStudioActionHandler(BaseHandler):
 
         if action == "ui_event":
             try:
+                if live:
+                    from libs.apk_device import DeviceError, get_device
+                    from web.handlers.app_device import device_failure
+                    step = _apk().validate_ui_action(body)
+                    if sess.recording and len(sess.ui_actions) >= _apk().APK_MACRO_MAX_STEPS:
+                        raise ValueError('已达到录制步数上限')
+                    try:
+                        await get_device().action(sid, step)
+                    except DeviceError as exc:
+                        return await device_failure(self, exc)
+                    if not sess.recording:
+                        return await self.finish({'ok': True, 'recorded': False, 'macro_count': len(sess.ui_actions)})
                 ui_step = sess.add_ui_action(body)
             except ValueError as exc:
                 self.set_status(400)
@@ -285,10 +286,28 @@ class AppStudioSaveMacroHandler(BaseHandler):
             body = json.loads(self.request.body or b"{}")
         except ValueError:
             raise tornado.web.HTTPError(400)
+        if not isinstance(body, dict):
+            raise tornado.web.HTTPError(400)
         steps = body.get("steps") or sess.ui_actions
         sitename = str(body.get("sitename") or sess.meta.get("filename") or "App UI 兜底任务")[:80]
         try:
             macro_doc = _apk().build_apk_ui_macro(steps, site_name=sitename, meta=sess.meta)
+            if sess.mode == 'apk_sandbox':
+                from libs.apk_device import DeviceError, get_device
+                from web.handlers.app_device import device_failure, require_device_admin
+                await require_device_admin(self)
+                if 'steps' in body or not sess.meta.get('replay_available'):
+                    raise ValueError('真实设备宏仅保存已执行的动作，并需要管理员配置 QD_APK_ARTIFACT_DIR')
+                expected = body.get('expected_text')
+                if not isinstance(expected, str) or not 1 <= len(expected.strip()) <= 80:
+                    raise ValueError('请填写终态画面中应精确匹配的回执文本（最多 80 字）')
+                try:
+                    confirmed = await get_device().confirm(sid, expected.strip())
+                except DeviceError as exc:
+                    return await device_failure(self, exc)
+                if not confirmed:
+                    raise ValueError('当前设备画面没有指定回执，不保存未确认的宏')
+                macro_doc['device_apk'] = {'sha256': sess.meta['sha256'], 'bundle_kind': sess.meta['bundle_kind'], 'expected_text': expected.strip()}
         except ValueError as exc:
             self.set_status(400)
             return await self.finish({"ok": False, "error": str(exc)})
@@ -314,6 +333,15 @@ class AppStudioCloseHandler(BaseHandler):
     @tornado.web.authenticated
     async def post(self, sid: str):
         mgr = _studio_manager(self.application)
+        sess = mgr.get(sid, self.current_user['id'])
+        if sess and sess.mode == 'apk_sandbox':
+            from libs.apk_device import DeviceError, get_device
+            from web.handlers.app_device import device_failure, require_device_admin
+            await require_device_admin(self)
+            try:
+                await get_device().close(sid)
+            except DeviceError as exc:
+                return await device_failure(self, exc)
         closed = mgr.close(sid, self.current_user["id"])
         return await self.finish({"ok": closed})
 
@@ -323,7 +351,7 @@ class AppStudioWsHandler(BaseWebSocketHandler):
         parsed_origin = urlparse(origin)
         org = parsed_origin.netloc.lower()
         host = (self.request.headers.get("Host") or "").lower()
-        return (bool(config.domain) and org.endswith(config.domain.lower())) or org == host
+        return org == host
 
     async def open(self, sid: str):
         user = self.current_user

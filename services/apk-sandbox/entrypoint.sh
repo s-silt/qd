@@ -14,4 +14,7 @@ case "$(uname -m)" in
     *) echo "Unsupported Android host architecture: $(uname -m)" >&2; exit 1 ;;
 esac
 /opt/qd/egress_firewall.sh
+umask 077
+rm -f /run/qd-adb/server.sock
+adb -L "$ADB_SERVER_SOCKET" start-server
 exec python /opt/qd/sandbox_ctl.py --monitor /status/status.json
