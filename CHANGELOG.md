@@ -10,11 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - 新增鱼C论坛、星穹铁道国际服和绝区零国际服每日签到模板：已签跳过，未签提交后回查本人当日状态。
 - App Studio 可在管理员授权、固定安装包摘要的专用 Android 设备上录制、核验并回放操作；未配置设备时仍可使用演示和 HAR 导入。
-- 补齐内置签到模板与只读状态示例，区分新增签到、当日已签、会话失效及未确认的回执。
+- 新增 25 款先查后签、写后回查纯协议内置模板及对应离线传输层契约测试（`tests/test_migrated_templates.py`、`tests/test_curated_signin_templates.py`、`tests/test_generic_and_signed_templates.py`）：覆盖华印社区、爱奇艺 VIP（MD5 签名主签到与抽奖回查）、中国移动微信渠道/全球通星动日/周三充值日与灵犀 SSE 流式活跃对话、阿里云盘（`refresh_token` 轮换）、夸克网盘、WPS、稀土掘金、哔哩哔哩直播与漫画、什么值得买（MD5 签名）、百度贴吧客户端（`tiebaclient!!!` MD5 签名）、库街区（鸣潮/战双游戏与社区双端）、嘉立创、森空岛（`hmac_sha256` + `md5` 链式签名）、顺丰速运（`MCS-MIMP-CORE` MD5 签名与丰蜜查询）、远景论坛（对齐 `libs/signin_pcbeta.py`），以及 New-API / SSPanel-UIM / NexusPHP / WordPress 子比主题 / Flarum / Discuz! `dsu_paulsign` & `zqlj_sign` / XiunoBBS `sg_sign` 通用底座模板。
 
 ### Changed
 
 - 任务按所有者和站点隔离会话；账号密码重登须任务所有者明确授权，浏览器扩展的 Cookie 更新只写入绑定任务。
+- 物理移除无实际签到写入动作的只读占位模板（`fishpi-checkin-status.json`、`cmcc-mcloud-checkin-status.json`）及其只读用例；精简根目录 `README.md`，移除与上游旧版的历史对比章节。
 
 ## [20261201] - 2026-12-01 (Waves 0–5 极限重构与全量加固)
 
