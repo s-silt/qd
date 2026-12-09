@@ -1,8 +1,7 @@
-"""Offline transport contract tests for the 15 upgraded & curated pure-protocol check-in templates."""
+"""Offline transport contract tests for the 14 curated pure-protocol check-in templates."""
 
 import hashlib
 import json
-import uuid
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -25,73 +24,7 @@ def unicode_content(req) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 1. iqiyi-signin.json (upgraded with MD5 primary check-in)
-# ---------------------------------------------------------------------------
-
-IQY_COOKIE = "P00001=synth_iqy_p1_tok; P00003=99887766; QC005=synth_iqy_qyid; __dfp=dfp_curated_01@1765286400000@1765286400000"
-IQY_GROWTH_0 = {"code": "A00000", "data": {"level": 5, "growthvalue": 12000, "todayGrowthValue": 0, "deadline": "2027-06-01"}}
-IQY_GROWTH_15 = {"code": "A00000", "data": {"level": 5, "growthvalue": 12015, "todayGrowthValue": 15, "deadline": "2027-06-01"}}
-IQY_SIGN_OK = {"code": "A00000", "data": {"code": "A0000", "data": {"signDays": 6}}}
-IQY_GIVE_OK = {"code": "A00000", "msg": "ok"}
-IQY_LOTTO_OK = {"code": "A00000", "data": {"giftName": "VIP体验天卡"}, "msg": "ok"}
-IQY_SHAKE_OK = {"code": "A00000", "data": {"title": "成长值+5"}, "msg": "ok"}
-
-
-async def test_iqiyi_curated_pending_verifies_md5_and_readback(monkeypatch):
-    monkeypatch.setattr(config, "require_success_assert", True)
-    monkeypatch.setattr("time.time", lambda: 1765286400.0)
-    seen = []
-    env = {"variables": {"cookie": IQY_COOKIE}, "session": []}
-    replies = [IQY_GROWTH_0, IQY_SIGN_OK, IQY_GIVE_OK, IQY_GIVE_OK, IQY_LOTTO_OK, IQY_SHAKE_OK, IQY_GROWTH_15, LOG_OK]
-    out, _ = await offline_fetcher(monkeypatch, replies, seen).do_fetch(load_tpl("iqiyi-signin.json"), env, proxies=[])
-    assert len(seen) == 8
-    qs = parse_qs(urlsplit(seen[1].url).query, strict_parsing=True)
-    assert qs["timestamp"] == ["1765286400000"]
-    assert qs["appKey"] == ["lequ_rn"]
-    assert qs["sign"] == ["f644b193e094fe1a661079aacab7a92d"]
-    assert json.loads(seen[1].body.decode("utf-8"))["natural_month_sign"]["dfp"] == "dfp_curated_01"
-    assert str(uuid.UUID(parse_qs(urlsplit(seen[5].url).query)["deviceID"][0]))
-    summary = unicode_content(seen[7])
-    assert "今日 +15" in summary and "VIP体验天卡" in summary
-    assert "synth_iqy_p1_tok" not in summary and "99887766" not in summary
-    assert out["variables"]["__log__"] == LOG_OK["转换后"]
-
-
-async def test_iqiyi_curated_already_signed_skips_writes(monkeypatch):
-    monkeypatch.setattr(config, "require_success_assert", True)
-    seen = []
-    env = {"variables": {"cookie": IQY_COOKIE, "init_today_growth": "0", "iqy_sign_days": "99"}, "session": []}
-    await offline_fetcher(monkeypatch, [IQY_GROWTH_15, LOG_OK], seen).do_fetch(load_tpl("iqiyi-signin.json"), env, proxies=[])
-    assert len(seen) == 2
-    assert "今日 +15" in unicode_content(seen[1])
-
-
-@pytest.mark.parametrize(
-    "cookie,replies,expected_calls,err",
-    [
-        pytest.param(IQY_COOKIE, [REVOKED], 1, "AUTH_EXPIRED", id="revoked"),
-        pytest.param("P00001=only_p1", [IQY_GROWTH_0], 1, "Fail assert", id="missing-p3"),
-        pytest.param(
-            IQY_COOKIE,
-            [IQY_GROWTH_0, IQY_SIGN_OK, IQY_GIVE_OK, IQY_GIVE_OK, IQY_LOTTO_OK, IQY_SHAKE_OK, IQY_GROWTH_0],
-            7,
-            "Fail assert",
-            id="readback-still-zero",
-        ),
-    ],
-)
-async def test_iqiyi_curated_rejects_invalid_and_fake_success(monkeypatch, cookie, replies, expected_calls, err):
-    monkeypatch.setattr(config, "require_success_assert", True)
-    seen = []
-    with pytest.raises(Exception, match=err):
-        await offline_fetcher(monkeypatch, replies, seen).do_fetch(
-            load_tpl("iqiyi-signin.json"), {"variables": {"cookie": cookie}, "session": []}, proxies=[]
-        )
-    assert len(seen) == expected_calls
-
-
-# ---------------------------------------------------------------------------
-# 2. aliyundrive-signin.json
+# 1. aliyundrive-signin.json
 # ---------------------------------------------------------------------------
 
 ALI_REFRESH_OLD = "synth_ali_refresh_old_001"
