@@ -1,6 +1,5 @@
 """Offline transport contract tests for the 5 migrated protocol templates."""
 
-import hashlib
 import json
 import uuid
 from urllib.parse import parse_qs, urlsplit
@@ -211,6 +210,7 @@ IQY_GROWTH_FINAL = {
 )
 async def test_iqiyi_full_daily_flow_and_uuid4_device(monkeypatch, lotto_reply, shake_reply, expected_log_parts):
     monkeypatch.setattr(config, "require_success_assert", True)
+    monkeypatch.setattr("time.time", lambda: 1765286400.0)
     seen = []
     replies = [
         IQY_GROWTH_INIT,
@@ -233,12 +233,8 @@ async def test_iqiyi_full_daily_flow_and_uuid4_device(monkeypatch, lotto_reply, 
         "/openApi/task/execute",
     )
     sign_qs = parse_qs(sign_parts.query)
-    raw_sig = (
-        f"agentType=1|agentversion=1.0|appKey=basic_pcw|authCookie={IQY_TOKEN}"
-        f"|qyid=dev0|task_code=natural_month_sign|timestamp={sign_qs['timestamp'][0]}"
-        f"|typeCode=point|userId={IQY_UID}|UKobMjDMsDoScuWOfp6F"
-    )
-    assert sign_qs["sign"] == [hashlib.md5(raw_sig.encode("utf-8")).hexdigest()]
+    assert sign_qs["timestamp"] == ["1765286400000"]
+    assert sign_qs["sign"] == ["10094cb2d6d6c65eafd3f2b7dc497be2"]
     assert seen[2].url == f"https://pcell.iqiyi.com/lotto/giveTimes?actCode=bcf9d354bc9f677c&timesCode=browseWeb&P00001={IQY_TOKEN}"
     assert seen[3].url == f"https://pcell.iqiyi.com/lotto/giveTimes?actCode=bcf9d354bc9f677c&timesCode=bookingMovie&P00001={IQY_TOKEN}"
     assert seen[4].url == f"https://pcell.iqiyi.com/lotto/lottery?actCode=bcf9d354bc9f677c&P00001={IQY_TOKEN}"
