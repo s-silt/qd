@@ -1,0 +1,140 @@
+[
+  {
+    "comment": "XiunoBBS sg_sign 通用签到插件模板。填入 HTTPS 站点地址 base_url 与登录态 cookie；先查 /sg_sign.htm 状态，已签零写请求，待签提交 POST /sg_sign.htm 并回查确认。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/sg_sign.htm",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:<(?:span|button|a)\\b[^<>]*\\sid\\s*=\\s*[\"']sign[\"'][^<>]*>\\s*已签(?:到)?\\s*<|今日已签|今天已经签过)"},
+        {"from": "content", "re": "<(?:span|button|a)\\b[^<>]*\\sid\\s*=\\s*[\"']sign[\"'][^<>]*>\\s*签到\\s*<"}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if (base_url|default('', true)|trim).lower().startswith('http://') or not (base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '')) or not (cookie|default('', true)|trim) %}(?#必须填写HTTPS站点base_url与cookie).*{% else %}$^{% endif %}"},
+        {"from": "content", "re": "(?s)\\A(?!.*?(?:user-logout\\.htm|my\\.htm|退出))"},
+        {"from": "content", "re": "(?i)<form\\b[^<>]*action\\s*=\\s*[\"'][^\"']*user-login\\.htm|请先登录|尚未登录|未登录|请登录后再签到|请完成人机验证|<title>\\s*(?:安全验证|验证码|用户登录|登录|just a moment)"},
+        {"from": "content", "re": "(?s)(?=.*?(?:<(?:span|button|a)\\b[^<>]*\\sid\\s*=\\s*[\"']sign[\"'][^<>]*>\\s*已签(?:到)?\\s*<|今日已签|今天已经签过)).*?<(?:span|button|a)\\b[^<>]*\\sid\\s*=\\s*[\"']sign[\"'][^<>]*>\\s*签到\\s*<"}
+      ],
+      "extract_variables": [
+        {"name": "xiuno_pending", "from": "content", "re": "\\A()"},
+        {"name": "xiuno_msg", "from": "content", "re": "\\A()"},
+        {"name": "xiuno_days", "from": "content", "re": "\\A()"},
+        {"name": "xiuno_pending", "from": "content", "re": "<(?:span|button|a)\\b[^<>]*\\sid\\s*=\\s*[\"']sign[\"'][^<>]*>\\s*(签到)\\s*<"},
+        {"name": "xiuno_days", "from": "content", "re": "连续签到\\s*[：:]?\\s*(?:<[^<>]+>\\s*)*([0-9]+)\\s*(?:<[^<>]+>\\s*)*天"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if xiuno_pending == '签到' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "仅在待签分支提交 XiunoBBS sg_sign AJAX 签到请求。",
+    "request": {
+      "method": "POST",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/sg_sign.htm",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/javascript, */*; q=0.01"},
+        {"name": "X-Requested-With", "value": "XMLHttpRequest"},
+        {"name": "Referer", "value": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/sg_sign.htm"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:code", "re": "^\"?0\"?$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!\"?0\"?$)"},
+        {"from": "content", "re": "(?i:请先登录|尚未登录|未登录|请登录后|人机验证|captcha|turnstile)"}
+      ],
+      "extract_variables": [
+        {"name": "xiuno_msg", "from": "json:message", "re": "^\"([^\"]+)\"$"}
+      ]
+    }
+  },
+  {
+    "comment": "提交后回查 /sg_sign.htm，强制断言已显示已签且不再显示待签按钮。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/sg_sign.htm",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:<(?:span|button|a)\\b[^<>]*\\sid\\s*=\\s*[\"']sign[\"'][^<>]*>\\s*已签(?:到)?\\s*<|今日已签|今天已经签过)"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?s)\\A(?!.*?(?:user-logout\\.htm|my\\.htm|退出))"},
+        {"from": "content", "re": "<(?:span|button|a)\\b[^<>]*\\sid\\s*=\\s*[\"']sign[\"'][^<>]*>\\s*签到\\s*<"},
+        {"from": "content", "re": "(?i)<form\\b[^<>]*action\\s*=\\s*[\"'][^\"']*user-login\\.htm|请先登录|尚未登录|未登录|请完成人机验证"}
+      ],
+      "extract_variables": [
+        {"name": "xiuno_days", "from": "content", "re": "连续签到\\s*[：:]?\\s*(?:<[^<>]+>\\s*)*([0-9]+)\\s*(?:<[^<>]+>\\s*)*天"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出不含 Cookie 的 XiunoBBS sg_sign 签到战报。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=XiunoBBS(sg_sign)：{{ xiuno_msg|default('今日已签到', true)|urlencode }}{% if xiuno_days %}，连续 {{ xiuno_days }} 天{% endif %}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

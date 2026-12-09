@@ -1,0 +1,182 @@
+[
+  {
+    "comment": "华印社区（www.52cnp.com）Discuz! k_misign 每日签到。只填本人此站登录态 cookie；先核验登录态与当日签到状态，仅待签且存在同页 formhash 签到链接时提交。",
+    "request": {
+      "method": "GET",
+      "url": "https://www.52cnp.com/sign.php",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Referer", "value": "https://www.52cnp.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:您的签到排名[：:]\\s*(?:<[^<>]+>\\s*)*[1-9][0-9]*|您今天已经签到)"},
+        {"from": "content", "re": "(?:href\\s*=\\s*[\"']|ajaxget\\(\\s*[\"'])(?:\\./|/|https://www\\.52cnp\\.com/)?plugin\\.php\\?id=k_misign:sign(?=&)(?=[^'\"<>\\s]*?&(?:amp;)?operation=qiandao(?:&|[\"']))[^'\"<>\\s]*?&(?:amp;)?formhash=[0-9a-zA-Z]{8}(?:&|[\"'])"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?s)\\A(?!.*?退出)"},
+        {"from": "content", "re": "(?i)\\bdiscuz_uid\\s*=\\s*[\"']?0[\"']?(?:\\b|[,;])|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|<form\\b[^<>]*action\\s*=\\s*[\"'][^\"']*mod=logging[^\"']*action=login|您需要先登录|请先登录|尚未登录|未登录|来路不正确|非法请求|表单验证不符|签到失败|请完成人机验证|<title>\\s*(?:安全验证|验证码|用户登录|登录|just a moment)"},
+        {"from": "content", "re": "(?s)(?=.*?(?:您的签到排名[：:]\\s*(?:<[^<>]+>\\s*)*[1-9][0-9]*|您今天已经签到)).*?(?:href\\s*=\\s*[\"']|ajaxget\\(\\s*[\"'])(?:\\./|/|https://www\\.52cnp\\.com/)?plugin\\.php\\?id=k_misign:sign[^'\"<>\\s]*?&(?:amp;)?operation=qiandao"}
+      ],
+      "extract_variables": [
+        {"name": "hy_rank", "from": "content", "re": "\\A()"},
+        {"name": "hy_formhash", "from": "content", "re": "\\A()"},
+        {"name": "hy_state", "from": "content", "re": "(您的签到排名[：:]\\s*(?:<[^<>]+>\\s*)*[1-9][0-9]*|您今天已经签到|operation=qiandao)"},
+        {"name": "hy_formhash", "from": "content", "re": "(?:href\\s*=\\s*[\"']|ajaxget\\(\\s*[\"'])(?:\\./|/|https://www\\.52cnp\\.com/)?plugin\\.php\\?id=k_misign:sign(?=&)(?=[^'\"<>\\s]*?&(?:amp;)?operation=qiandao(?:&|[\"']))[^'\"<>\\s]*?&(?:amp;)?formhash=([0-9a-zA-Z]{8})(?:&|[\"'])"},
+        {"name": "hy_rank", "from": "content", "re": "您的签到排名[：:]\\s*(?:<[^<>]+>\\s*)*([1-9][0-9]*)"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if hy_state == 'operation=qiandao' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "仅在待签分支执行一次 k_misign 签到动作；响应仅作前置校验，最终结果以后续回查 sign.php 为准。",
+    "request": {
+      "method": "GET",
+      "url": "https://www.52cnp.com/plugin.php?id=k_misign:sign&operation=qiandao&format=button&formhash={{ hy_formhash }}",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xml,text/plain,*/*"},
+        {"name": "X-Requested-With", "value": "XMLHttpRequest"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Referer", "value": "https://www.52cnp.com/sign.php"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:签到成功|今日已签|已签到|已经签到|排名|<root\\b)"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?i)\\bdiscuz_uid\\s*=\\s*[\"']?0[\"']?(?:\\b|[,;])|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|您需要先登录|请先登录|尚未登录|未登录|来路不正确|非法请求|表单验证不符|未定义操作|签到失败|今日签到已结束|请完成人机验证|<title>\\s*(?:安全验证|验证码|just a moment)"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "提交后回查 sign.php，强制断言出现本人正整数签到排名或明确已签提示；若仍显示待签则判失败且不重放。",
+    "request": {
+      "method": "GET",
+      "url": "https://www.52cnp.com/sign.php",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Referer", "value": "https://www.52cnp.com/sign.php"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:您的签到排名[：:]\\s*(?:<[^<>]+>\\s*)*[1-9][0-9]*|您今天已经签到)"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?s)\\A(?!.*?退出)"},
+        {"from": "content", "re": "(?i)\\bdiscuz_uid\\s*=\\s*[\"']?0[\"']?(?:\\b|[,;])|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|您需要先登录|请先登录|尚未登录|未登录|来路不正确|非法请求|表单验证不符|签到失败|请完成人机验证|<title>\\s*(?:安全验证|验证码|用户登录|登录|just a moment)"},
+        {"from": "content", "re": "(?:operation=qiandao|您今天还没有签到)"}
+      ],
+      "extract_variables": [
+        {"name": "hy_rank", "from": "content", "re": "\\A()"},
+        {"name": "hy_state", "from": "content", "re": "(您的签到排名[：:]\\s*(?:<[^<>]+>\\s*)*[1-9][0-9]*|您今天已经签到)"},
+        {"name": "hy_rank", "from": "content", "re": "您的签到排名[：:]\\s*(?:<[^<>]+>\\s*)*([1-9][0-9]*)"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "读取本人个人资料页统计信息（昵称、用户组、印币、精华、活跃值、鲜花值、积分）。",
+    "request": {
+      "method": "GET",
+      "url": "https://www.52cnp.com/home.php?mod=space&do=profile",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Referer", "value": "https://www.52cnp.com/sign.php"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "<title>\\s*[^<]{1,30}?的个人资料"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?s)\\A(?!.*?退出)"},
+        {"from": "content", "re": "(?i)\\bdiscuz_uid\\s*=\\s*[\"']?0[\"']?(?:\\b|[,;])|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|您需要先登录|请先登录|尚未登录|未登录|请完成人机验证|<title>\\s*(?:安全验证|验证码|用户登录|登录|just a moment)"}
+      ],
+      "extract_variables": [
+        {"name": "hy_user", "from": "content", "re": "\\A()"},
+        {"name": "hy_group", "from": "content", "re": "\\A()"},
+        {"name": "hy_yinbi", "from": "content", "re": "\\A()"},
+        {"name": "hy_digest", "from": "content", "re": "\\A()"},
+        {"name": "hy_active", "from": "content", "re": "\\A()"},
+        {"name": "hy_flower", "from": "content", "re": "\\A()"},
+        {"name": "hy_credits", "from": "content", "re": "\\A()"},
+        {"name": "hy_user", "from": "content", "re": "<title>\\s*([^<]{1,30}?)的个人资料"},
+        {"name": "hy_group", "from": "content", "re": "(?:<em>\\s*用户组\\s*</em>|用户组\\s*[：:])\\s*(?:<[^<>]+>\\s*)*([^<>\\s][^<>\\r\\n]{0,28}?)\\s*(?:<|$)"},
+        {"name": "hy_yinbi", "from": "content", "re": "(?:<em>\\s*印币\\s*</em>|印币\\s*[：:])\\s*(?:<[^<>]+>\\s*)*(-?[0-9]+)"},
+        {"name": "hy_digest", "from": "content", "re": "(?:<em>\\s*精华\\s*</em>|精华\\s*[：:])\\s*(?:<[^<>]+>\\s*)*(-?[0-9]+)"},
+        {"name": "hy_active", "from": "content", "re": "(?:<em>\\s*活跃值\\s*</em>|活跃值\\s*[：:])\\s*(?:<[^<>]+>\\s*)*(-?[0-9]+)"},
+        {"name": "hy_flower", "from": "content", "re": "(?:<em>\\s*鲜花值\\s*</em>|鲜花值\\s*[：:])\\s*(?:<[^<>]+>\\s*)*(-?[0-9]+)"},
+        {"name": "hy_credits", "from": "content", "re": "(?:<em>\\s*积分\\s*</em>|积分\\s*[：:])\\s*(?:<[^<>]+>\\s*)*(-?[0-9]+)"}
+      ]
+    }
+  },
+  {
+    "comment": "生成无凭据泄露的华印社区签到与积分摘要日志。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=华印社区：{{ hy_user|default('-', true)|urlencode }}（{{ hy_group|default('-', true)|urlencode }}），{% if hy_rank %}签到排名 {{ hy_rank }}{% else %}今日已签到{% endif %}，积分 {{ hy_credits|default('-', true) }}，印币 {{ hy_yinbi|default('-', true) }}，活跃值 {{ hy_active|default('-', true) }}，鲜花值 {{ hy_flower|default('-', true) }}，精华 {{ hy_digest|default('-', true) }}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

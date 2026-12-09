@@ -1,0 +1,169 @@
+[
+  {
+    "comment": "嘉立创每日签到领金豆。填入本人 x-jlc-accesstoken（变量 access_token）与 secretkey（变量 secret_key）；先查 haveSignIn，已签零写请求，未签提交并回查确认与汇总金豆余额。",
+    "request": {
+      "method": "GET",
+      "url": "https://m.jlc.com/api/activity/sign/getCurrentUserSignInConfig",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "x-jlc-clienttype", "value": "WEB"},
+        {"name": "x-jlc-accesstoken", "value": "{{ access_token }}"},
+        {"name": "secretkey", "value": "{{ secret_key }}"},
+        {"name": "Referer", "value": "https://m.jlc.com/mapp/pages/my/index"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.haveSignIn", "re": "^(?:true|false)$"}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if not (access_token|default('', true)|trim) or not (secret_key|default('', true)|trim) %}(?#缺少access_token或secret_key).*{% else %}$^{% endif %}"},
+        {"from": "json:success", "re": "^(?!true$)"},
+        {"from": "json:data.haveSignIn", "re": "^(?!(?:true|false)$)"},
+        {"from": "content", "re": "(?i:未登录|请先登录|登录已过期|token.*失效|unauthorized)"}
+      ],
+      "extract_variables": [
+        {"name": "jlc_gain", "from": "content", "re": "\\A()"},
+        {"name": "jlc_signed", "from": "json:data.haveSignIn", "re": "^(true|false)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if jlc_signed == 'false' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "提交嘉立创每日签到，随后回查 getCurrentUserSignInConfig。",
+    "request": {
+      "method": "GET",
+      "url": "https://m.jlc.com/api/activity/sign/signIn?source=4",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "x-jlc-clienttype", "value": "WEB"},
+        {"name": "x-jlc-accesstoken", "value": "{{ access_token }}"},
+        {"name": "secretkey", "value": "{{ secret_key }}"},
+        {"name": "Referer", "value": "https://m.jlc.com/mapp/pages/my/index"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:success", "re": "^true$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:success", "re": "^(?!true$)"},
+        {"from": "json:data", "re": "^null$"},
+        {"from": "content", "re": "(?i:未登录|请先登录|登录已过期)"}
+      ],
+      "extract_variables": [
+        {"name": "jlc_gain", "from": "json:data.gainNum", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "comment": "签到后回查配置，强制确认 haveSignIn 已变为 true。",
+    "request": {
+      "method": "GET",
+      "url": "https://m.jlc.com/api/activity/sign/getCurrentUserSignInConfig",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "x-jlc-clienttype", "value": "WEB"},
+        {"name": "x-jlc-accesstoken", "value": "{{ access_token }}"},
+        {"name": "secretkey", "value": "{{ secret_key }}"},
+        {"name": "Referer", "value": "https://m.jlc.com/mapp/pages/my/index"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.haveSignIn", "re": "^true$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:success", "re": "^(?!true$)"},
+        {"from": "json:data.haveSignIn", "re": "^(?!true$)"}
+      ],
+      "extract_variables": [
+        {"name": "jlc_signed", "from": "json:data.haveSignIn", "re": "^(true)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "查询最新金豆余额。",
+    "request": {
+      "method": "GET",
+      "url": "https://m.jlc.com/api/activity/front/getCustomerIntegral",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "x-jlc-clienttype", "value": "WEB"},
+        {"name": "x-jlc-accesstoken", "value": "{{ access_token }}"},
+        {"name": "secretkey", "value": "{{ secret_key }}"},
+        {"name": "Referer", "value": "https://m.jlc.com/mapp/pages/my/index"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.integralVoucher", "re": "^[0-9]+$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:success", "re": "^(?!true$)"}
+      ],
+      "extract_variables": [
+        {"name": "jlc_beans", "from": "json:data.integralVoucher", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "comment": "输出不含 access_token/secret_key 的嘉立创签到战报。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=嘉立创：今日已签{% if jlc_gain %}（本次 %2B{{ jlc_gain }} 金豆）{% endif %}，当前金豆 {{ jlc_beans|default('-', true) }}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

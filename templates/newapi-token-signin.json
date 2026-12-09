@@ -1,0 +1,166 @@
+[
+  {
+    "comment": "New-API / One-API 通用中转站免密 Token 每日签到。填入 HTTPS 站点地址 base_url、access_token 与 user_id；先查今日状态，已签零写请求，未签提交并回查余额。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/api/user/checkin",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Authorization", "value": "Bearer {{ access_token }}"},
+        {"name": "New-API-User", "value": "{{ user_id }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.stats.checked_in_today", "re": "^(?:true|false)$"}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if (base_url|default('', true)|trim).lower().startswith('http://') or not (base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '')) or not (access_token|default('', true)|trim) or not (user_id|default('', true)|trim) %}(?#必须填写HTTPS站点base_url及access_token与user_id).*{% else %}$^{% endif %}"},
+        {"from": "json:success", "re": "^(?!true$)"},
+        {"from": "json:data.stats.checked_in_today", "re": "^(?!(?:true|false)$)"},
+        {"from": "content", "re": "(?i:unauthorized|not logged in|未登录|请先登录)"}
+      ],
+      "extract_variables": [
+        {"name": "na_award", "from": "content", "re": "\\A()"},
+        {"name": "na_signed", "from": "json:data.stats.checked_in_today", "re": "^(true|false)$"},
+        {"name": "na_days", "from": "json:data.stats.checkin_count", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if na_signed == 'false' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "提交 New-API 每日签到，随后回查 GET /api/user/checkin。",
+    "request": {
+      "method": "POST",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/api/user/checkin",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json"},
+        {"name": "Authorization", "value": "Bearer {{ access_token }}"},
+        {"name": "New-API-User", "value": "{{ user_id }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json",
+      "data": "{}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.quota_awarded", "re": "^[0-9]+$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:success", "re": "^(?!true$)"},
+        {"from": "content", "re": "(?i:unauthorized|not logged in|未登录|请先登录)"}
+      ],
+      "extract_variables": [
+        {"name": "na_award", "from": "json:data.quota_awarded", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "comment": "签到后回查 GET /api/user/checkin，强制确认 checked_in_today 已变为 true。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/api/user/checkin",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Authorization", "value": "Bearer {{ access_token }}"},
+        {"name": "New-API-User", "value": "{{ user_id }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.stats.checked_in_today", "re": "^true$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:success", "re": "^(?!true$)"},
+        {"from": "json:data.stats.checked_in_today", "re": "^(?!true$)"}
+      ],
+      "extract_variables": [
+        {"name": "na_signed", "from": "json:data.stats.checked_in_today", "re": "^(true)$"},
+        {"name": "na_days", "from": "json:data.stats.checkin_count", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "查询账户最新余额额度。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/api/user/self",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Authorization", "value": "Bearer {{ access_token }}"},
+        {"name": "New-API-User", "value": "{{ user_id }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.quota", "re": "^[0-9]+$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:success", "re": "^(?!true$)"}
+      ],
+      "extract_variables": [
+        {"name": "na_quota", "from": "json:data.quota", "re": "^([0-9]+)$"},
+        {"name": "na_uname", "from": "json:data.username", "re": "^\"([^\"]+)\"$"}
+      ]
+    }
+  },
+  {
+    "comment": "输出不含 access_token 的 New-API 签到战报。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=New-API（{{ na_uname|default('-', true)|urlencode }}）：今日已签{% if na_award %}（奖励 %2B{{ na_award }} 额度）{% endif %}，本月 {{ na_days|default('-', true) }} 天，当前余额 {{ na_quota|default('-', true) }} 额度"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

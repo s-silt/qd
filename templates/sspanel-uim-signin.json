@@ -1,0 +1,143 @@
+[
+  {
+    "comment": "SSPanel-UIM 通用面板每日签到。填入 HTTPS 站点地址 base_url 与登录态 cookie；先查 /user 今日签到状态，已签零写请求，待签提交 POST /user/checkin 并回查 /user。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/user",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:今日已签到|今天已签到|您似乎已经签到过了|明天再来|明日再来)"},
+        {"from": "content", "re": "<(?:a|button)\\b(?![^<>]*\\bdisabled\\b)[^<>]*\\sid\\s*=\\s*[\"']checkin[\"']"}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if (base_url|default('', true)|trim).lower().startswith('http://') or not (base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '')) or not (cookie|default('', true)|trim) %}(?#必须填写HTTPS站点base_url与cookie).*{% else %}$^{% endif %}"},
+        {"from": "header-location", "re": "(?i)/auth/login"},
+        {"from": "content", "re": "(?i)<form\\b[^<>]*action\\s*=\\s*[\"'][^\"']*/auth/login|<input\\b[^<>]*name\\s*=\\s*[\"']passwd[\"']|<title>[^<]*(?:登录|登入|login|sign in|安全验证|just a moment)|请先登录|尚未登录|未登录|请完成人机验证"},
+        {"from": "content", "re": "(?s)(?=.*?(?:今日已签到|今天已签到|您似乎已经签到过了|明天再来|明日再来)).*?<(?:a|button)\\b(?![^<>]*\\bdisabled\\b)[^<>]*\\sid\\s*=\\s*[\"']checkin[\"']"}
+      ],
+      "extract_variables": [
+        {"name": "ssp_pending", "from": "content", "re": "\\A()"},
+        {"name": "ssp_msg", "from": "content", "re": "\\A()"},
+        {"name": "ssp_unused", "from": "content", "re": "\\A()"},
+        {"name": "ssp_pending", "from": "content", "re": "<(?:a|button)\\b(?![^<>]*\\bdisabled\\b)[^<>]*\\s(id\\s*=\\s*[\"']checkin[\"'])"},
+        {"name": "ssp_unused", "from": "content", "re": "(?:剩余流量|可用流量)[^0-9]{0,40}([0-9]+(?:\\.[0-9]+)?\\s*(?:[KMGT]?i?B))"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if ssp_pending %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "仅待签分支提交 POST /user/checkin，要求 ret=1 且 msg 含明确流量/签到回执。",
+    "request": {
+      "method": "POST",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/user/checkin",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/javascript, */*; q=0.01"},
+        {"name": "X-Requested-With", "value": "XMLHttpRequest"},
+        {"name": "Referer", "value": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/user"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:ret", "re": "^1$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:ret", "re": "^(?!1$)"},
+        {"from": "json:msg", "re": "^(?!\"[^\"]*(?:获得|签到|流量|MB|GB|KB|续命|已签到)[^\"]*\"$)"},
+        {"from": "content", "re": "(?i:unauthorized|not logged in|请先登录|尚未登录|未登录|请完成人机验证|captcha|turnstile)"}
+      ],
+      "extract_variables": [
+        {"name": "ssp_msg", "from": "json:msg", "re": "^\"([^\"]+)\"$"},
+        {"name": "ssp_unused", "from": "json:trafficInfo.unUsedTraffic", "re": "^\"([^\"]+)\"$"},
+        {"name": "ssp_unused", "from": "json:unUsedTraffic", "re": "^\"([^\"]+)\"$"}
+      ]
+    }
+  },
+  {
+    "comment": "提交后回查 /user 页面，强制断言已变为今日已签且不再显示可点击的 checkin 按钮。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/user",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:今日已签到|今天已签到|您似乎已经签到过了|明天再来|明日再来)"}
+      ],
+      "failed_asserts": [
+        {"from": "header-location", "re": "(?i)/auth/login"},
+        {"from": "content", "re": "<(?:a|button)\\b(?![^<>]*\\bdisabled\\b)[^<>]*\\sid\\s*=\\s*[\"']checkin[\"']"},
+        {"from": "content", "re": "(?i)<form\\b[^<>]*action\\s*=\\s*[\"'][^\"']*/auth/login|请先登录|尚未登录|未登录|请完成人机验证"}
+      ],
+      "extract_variables": [
+        {"name": "ssp_unused", "from": "content", "re": "(?:剩余流量|可用流量)[^0-9]{0,40}([0-9]+(?:\\.[0-9]+)?\\s*(?:[KMGT]?i?B))"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出不含 Cookie 的 SSPanel 签到摘要日志。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=SSPanel签到：{{ ssp_msg|default('今日已签到', true)|urlencode }}{% if ssp_unused %}，剩余流量 {{ ssp_unused|urlencode }}{% endif %}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

@@ -1,0 +1,147 @@
+[
+  {
+    "comment": "WordPress 子比主题（Zibll）通用每日签到。填入 HTTPS 站点地址 base_url 与登录态 cookie；先读首页核验登录态与今日签到状态并探测可选 nonce，已签零写请求，待签提交 admin-ajax.php action=user_checkin 并回查首页确认。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:action=logout|signout|用户中心|个人中心|initiate-checkin|checkin-details|今日已签到|今天已签到)"}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if (base_url|default('', true)|trim).lower().startswith('http://') or not (base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '')) or not (cookie|default('', true)|trim) %}(?#必须填写HTTPS站点base_url与cookie).*{% else %}$^{% endif %}"},
+        {"from": "content", "re": "(?s)\\A(?!.*?(?:action=logout|signout|用户中心|个人中心|initiate-checkin|checkin-details|今日已签到|今天已签到))"},
+        {"from": "content", "re": "(?i)<form\\b[^<>]*action\\s*=\\s*[\"'][^\"']*wp-login\\.php|just a moment|cf-browser-verification|verify you are human|请先登录|尚未登录|未登录|请完成人机验证|<title>[^<]*(?:登录|登入|login|sign in|安全验证|just a moment)"},
+        {"from": "content", "re": "(?s)(?=.*?(?:今日已签到|今天已签到)).*?initiate-checkin"}
+      ],
+      "extract_variables": [
+        {"name": "zib_already", "from": "content", "re": "\\A()"},
+        {"name": "zib_nonce", "from": "content", "re": "\\A()"},
+        {"name": "zib_msg", "from": "content", "re": "\\A()"},
+        {"name": "zib_pts", "from": "content", "re": "\\A()"},
+        {"name": "zib_exp", "from": "content", "re": "\\A()"},
+        {"name": "zib_already", "from": "content", "re": "(?:checkin-details[^<>]*>|>)\\s*(今日已签到|今天已签到)"},
+        {"name": "zib_nonce", "from": "content", "re": "\"post_action_nonce\"\\s*:\\s*\"([0-9a-zA-Z_-]{6,32})\""},
+        {"name": "zib_nonce", "from": "content", "re": "initiate-checkin[^<>]*data-nonce\\s*=\\s*[\"']([0-9a-zA-Z_-]{6,32})[\"']"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if not zib_already %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "提交子比主题 admin-ajax.php user_checkin 签到动作，校验明确 JSON 积分/经验/签到回执。",
+    "request": {
+      "method": "POST",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/wp-admin/admin-ajax.php",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/javascript, */*; q=0.01"},
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded; charset=UTF-8"},
+        {"name": "X-Requested-With", "value": "XMLHttpRequest"},
+        {"name": "Origin", "value": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}"},
+        {"name": "Referer", "value": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/x-www-form-urlencoded; charset=UTF-8",
+      "data": "action=user_checkin{% if zib_nonce %}&_wpnonce={{ zib_nonce|urlencode }}&post_action_nonce={{ zib_nonce|urlencode }}{% endif %}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:msg", "re": "(?:签到成功|积分|经验|连续签到|今日已签到|今天已签到)"}
+      ],
+      "failed_asserts": [
+        {"from": "json:msg", "re": "^$"},
+        {"from": "content", "re": "(?s)(?=.*\"error\"\\s*:\\s*(?:true|1)\\b)(?!.*\"msg\"\\s*:\\s*\"[^\"]*(?:今日已签到|今天已签到|已经签到))"},
+        {"from": "content", "re": "(?i:请先登录|尚未登录|未登录|登录已过期|非法请求|验证失败|人机验证|captcha|turnstile)"}
+      ],
+      "extract_variables": [
+        {"name": "zib_msg", "from": "json:msg", "re": "^\"([^\"]+)\"$"},
+        {"name": "zib_pts", "from": "json:data.integral", "re": "^\"?([0-9]+)\"?$"},
+        {"name": "zib_pts", "from": "json:data.points", "re": "^\"?([0-9]+)\"?$"},
+        {"name": "zib_exp", "from": "json:data.experience", "re": "^\"?([0-9]+)\"?$"}
+      ]
+    }
+  },
+  {
+    "comment": "提交后回查站点首页，强制确认已显示今日已签到且不再显示待签按钮 initiate-checkin。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:今日已签到|今天已签到|checkin-details)"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "initiate-checkin|data-action\\s*=\\s*[\"']user_checkin[\"']"},
+        {"from": "content", "re": "(?i)<form\\b[^<>]*action\\s*=\\s*[\"'][^\"']*wp-login\\.php|请先登录|尚未登录|未登录|请完成人机验证"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出不含 Cookie/nonce 的子比主题签到战报。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=子比主题签到：{{ zib_msg|default('今日已签到', true)|urlencode }}{% if zib_pts %}（积分 %2B{{ zib_pts }}{% if zib_exp %}，经验 %2B{{ zib_exp }}{% endif %}）{% endif %}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

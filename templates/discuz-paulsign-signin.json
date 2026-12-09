@@ -1,0 +1,142 @@
+[
+  {
+    "comment": "Discuz! dsu_paulsign 通用心情签到模板。填入 HTTPS 论坛地址 base_url 与登录态 cookie（可选心情 qdxq 默认 kx、留言 todaysay）；先查状态，已签零写请求，待签提交同页 formhash 并回查确认。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/plugin.php?id=dsu_paulsign:sign",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:您今天已经签到过了|您今日已经签到|今日已签到|今天已经签到了)"},
+        {"from": "content", "re": "(?s)(?=.*?id=dsu_paulsign:sign&(?:amp;)?operation=qiandao).*?name\\s*=\\s*[\"']formhash[\"'][^<>]*value\\s*=\\s*[\"'][0-9a-zA-Z]{8}[\"']"}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if (base_url|default('', true)|trim).lower().startswith('http://') or not (base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '')) or not (cookie|default('', true)|trim) %}(?#必须填写HTTPS站点base_url与cookie).*{% else %}$^{% endif %}"},
+        {"from": "content", "re": "(?s)\\A(?!.*?(?:action=logout|退出))"},
+        {"from": "content", "re": "(?i)\\bdiscuz_uid\\s*=\\s*[\"']?0[\"']?(?:\\b|[,;])|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|<form\\b[^<>]*action\\s*=\\s*[\"'][^\"']*mod=logging[^\"']*action=login|您需要先登录|请先登录|尚未登录|未登录|来路不正确|非法请求|表单验证不符|请完成人机验证|<title>\\s*(?:安全验证|验证码|用户登录|登录|just a moment)"},
+        {"from": "content", "re": "(?s)(?=.*?(?:您今天已经签到过了|您今日已经签到|今日已签到|今天已经签到了)).*?id=dsu_paulsign:sign&(?:amp;)?operation=qiandao"}
+      ],
+      "extract_variables": [
+        {"name": "paul_formhash", "from": "content", "re": "\\A()"},
+        {"name": "paul_days", "from": "content", "re": "\\A()"},
+        {"name": "paul_msg", "from": "content", "re": "\\A()"},
+        {"name": "paul_formhash", "from": "content", "re": "(?s)(?=.*?id=dsu_paulsign:sign&(?:amp;)?operation=qiandao).*?name\\s*=\\s*[\"']formhash[\"'][^<>]*value\\s*=\\s*[\"']([0-9a-zA-Z]{8})[\"']"},
+        {"name": "paul_days", "from": "content", "re": "累计签到\\s*(?:<[^<>]+>\\s*)*([0-9]+)\\s*(?:<[^<>]+>\\s*)*天"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if paul_formhash %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "仅在待签分支提交 dsu_paulsign 心情签到表单。",
+    "request": {
+      "method": "POST",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/plugin.php?id=dsu_paulsign:sign&operation=qiandao&infloat=1&inajax=1",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xml,text/plain,*/*"},
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"},
+        {"name": "X-Requested-With", "value": "XMLHttpRequest"},
+        {"name": "Referer", "value": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/plugin.php?id=dsu_paulsign:sign"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/x-www-form-urlencoded",
+      "data": "formhash={{ paul_formhash }}&qdxq={{ (qdxq|default('kx', true))|urlencode }}&qdmode=1&todaysay={{ (todaysay|default('每日签到打卡', true))|urlencode }}&fastreply=0"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:恭喜你签到成功|签到成功|已经签到|已签到|获得随机奖励)"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?i)\\bdiscuz_uid\\s*=\\s*[\"']?0[\"']?(?:\\b|[,;])|您需要先登录|请先登录|尚未登录|未登录|来路不正确|非法请求|表单验证不符|未定义操作|签到失败|心情选择不正确|请完成人机验证|<title>\\s*(?:安全验证|验证码|just a moment)"}
+      ],
+      "extract_variables": [
+        {"name": "paul_msg", "from": "content", "re": "(恭喜你签到成功[^<\\r\\n]{0,60}|获得随机奖励[^<\\r\\n]{0,40})"}
+      ]
+    }
+  },
+  {
+    "comment": "签到后回查 dsu_paulsign 签到页，强制断言已变为今日已签且不再含待签表单。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/plugin.php?id=dsu_paulsign:sign",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:您今天已经签到过了|您今日已经签到|今日已签到|今天已经签到了)"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?s)\\A(?!.*?(?:action=logout|退出))"},
+        {"from": "content", "re": "id=dsu_paulsign:sign&(?:amp;)?operation=qiandao"},
+        {"from": "content", "re": "(?i)\\bdiscuz_uid\\s*=\\s*[\"']?0[\"']?(?:\\b|[,;])|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|您需要先登录|请先登录|尚未登录|未登录|请完成人机验证"}
+      ],
+      "extract_variables": [
+        {"name": "paul_days", "from": "content", "re": "累计签到\\s*(?:<[^<>]+>\\s*)*([0-9]+)\\s*(?:<[^<>]+>\\s*)*天"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出不含 Cookie 的 Discuz! paulsign 签到战报。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=Discuz!(paulsign)：{{ paul_msg|default('今日已签到', true)|urlencode }}{% if paul_days %}，累计 {{ paul_days }} 天{% endif %}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

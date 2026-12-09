@@ -1,0 +1,253 @@
+[
+  {
+    "comment": "森空岛（明日方舟）每日签到。仅填鹰角通行证 token（可选指定角色 uid）；使用内置 | hmac_sha256 与 | md5 链式过滤器原生计算官方 sign 请求头，先查当日日历状态（已签零写请求），未签提交并回查确认。",
+    "request": {
+      "method": "POST",
+      "url": "https://as.hypergryph.com/user/oauth2/v2/grant",
+      "headers": [
+        {"name": "User-Agent", "value": "Skland/1.21.0 (com.hypergryph.skland; build:102100065; Android 33; ) Okhttp/4.11.0"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json; charset=UTF-8"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json; charset=UTF-8",
+      "data": "{\"appCode\":\"4ca99fa6b56cc2ba\",\"token\":{{ token|default('', true)|trim|tojson }},\"type\":0}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.code", "re": "^\"[^\"\\s]+\"$"}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if not (token|default('', true)|trim) %}(?#必须填写森空岛token凭据).*{% else %}$^{% endif %}"},
+        {"from": "json:status", "re": "^(?!0$)"},
+        {"from": "json:data.code", "re": "^(?!\"[^\"\\s]+\"$)"},
+        {"from": "content", "re": "(?i:token.*(?:invalid|expired|失效|过期)|未登录|请重新登录|账号异常)"}
+      ],
+      "extract_variables": [
+        {"name": "sk_nick", "from": "content", "re": "\\A()"},
+        {"name": "sk_claimable", "from": "content", "re": "\\A()"},
+        {"name": "sk_already_today", "from": "content", "re": "\\A()"},
+        {"name": "sk_award_name", "from": "content", "re": "\\A()"},
+        {"name": "sk_award_cnt", "from": "content", "re": "\\A()"},
+        {"name": "sk_grant_code", "from": "json:data.code", "re": "^\"([^\"\\s]+)\"$"}
+      ]
+    }
+  },
+  {
+    "comment": "用 grant code 换取森空岛短期 cred 与 HMAC 签名密钥 token。",
+    "request": {
+      "method": "POST",
+      "url": "https://zonai.skland.com/api/v1/user/auth/generate_cred_by_code",
+      "headers": [
+        {"name": "User-Agent", "value": "Skland/1.21.0 (com.hypergryph.skland; build:102100065; Android 33; ) Okhttp/4.11.0"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json; charset=UTF-8"},
+        {"name": "platform", "value": "1"},
+        {"name": "vName", "value": "1.21.0"},
+        {"name": "dId", "value": "{{ (token|default('', true)|trim|md5)[:16] }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json; charset=UTF-8",
+      "data": "{\"code\":{{ sk_grant_code|tojson }},\"kind\":1}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.cred", "re": "^\"[^\"\\s]+\"$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!0$)"},
+        {"from": "json:data.cred", "re": "^(?!\"[^\"\\s]+\"$)"},
+        {"from": "json:data.token", "re": "^(?!\"[^\"\\s]+\"$)"}
+      ],
+      "extract_variables": [
+        {"name": "sk_cred", "from": "json:data.cred", "re": "^\"([^\"\\s]+)\"$"},
+        {"name": "sk_sign_token", "from": "json:data.token", "re": "^\"([^\"\\s]+)\"$"}
+      ]
+    }
+  },
+  {
+    "comment": "带 HMAC-SHA256 + MD5 签名请求绑定角色列表，提取明日方舟角色 UID 与博士昵称。",
+    "request": {
+      "method": "GET",
+      "url": "https://zonai.skland.com/api/v1/game/player/binding",
+      "headers": [
+        {"name": "User-Agent", "value": "Skland/1.21.0 (com.hypergryph.skland; build:102100065; Android 33; ) Okhttp/4.11.0"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "cred", "value": "{{ sk_cred }}"},
+        {"name": "platform", "value": "1"},
+        {"name": "vName", "value": "1.21.0"},
+        {"name": "dId", "value": "{{ (token|default('', true)|trim|md5)[:16] }}"},
+        {"name": "timestamp", "value": "{{ (timestamp() - 2)|string }}"},
+        {"name": "sign", "value": "{% set did = (token|default('', true)|trim|md5)[:16] %}{% set ts = (timestamp() - 2)|string %}{% set hca = '{\"platform\":\"1\",\"timestamp\":\"' ~ ts ~ '\",\"dId\":\"' ~ did ~ '\",\"vName\":\"1.21.0\"}' %}{{ ('/api/v1/game/player/binding' ~ ts ~ hca)|hmac_sha256(sk_sign_token)|md5 }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"appCode\"\\s*:\\s*\"arknights\""}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!0$)"},
+        {"from": "content", "re": "(?i:用户未登录|请重新登录|签名错误|invalid sign)"}
+      ],
+      "extract_variables": [
+        {"name": "sk_uid", "from": "content", "re": "(?s)\"appCode\"\\s*:\\s*\"arknights\".*?\"bindingList\"\\s*:\\s*\\[\\s*\\{[^{}]*\"uid\"\\s*:\\s*\"([0-9]+)\""},
+        {"name": "sk_nick", "from": "content", "re": "(?s)\"appCode\"\\s*:\\s*\"arknights\".*?\"bindingList\"\\s*:\\s*\\[\\s*\\{[^{}]*\"nickName\"\\s*:\\s*\"([^\"]+)\""}
+      ]
+    }
+  },
+  {
+    "comment": "带 GET query 签名查询明日方舟当日签到日历；若无 available=true 且 hasToday!=false 则判定今日已签（零写请求）。",
+    "request": {
+      "method": "GET",
+      "url": "https://zonai.skland.com/api/v1/game/attendance?uid={{ uid|default(sk_uid, true) }}&gameId=1",
+      "headers": [
+        {"name": "User-Agent", "value": "Skland/1.21.0 (com.hypergryph.skland; build:102100065; Android 33; ) Okhttp/4.11.0"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "cred", "value": "{{ sk_cred }}"},
+        {"name": "platform", "value": "1"},
+        {"name": "vName", "value": "1.21.0"},
+        {"name": "dId", "value": "{{ (token|default('', true)|trim|md5)[:16] }}"},
+        {"name": "timestamp", "value": "{{ (timestamp() - 2)|string }}"},
+        {"name": "sign", "value": "{% set did = (token|default('', true)|trim|md5)[:16] %}{% set ts = (timestamp() - 2)|string %}{% set q = 'uid=' ~ (uid|default(sk_uid, true)) ~ '&gameId=1' %}{% set hca = '{\"platform\":\"1\",\"timestamp\":\"' ~ ts ~ '\",\"dId\":\"' ~ did ~ '\",\"vName\":\"1.21.0\"}' %}{{ ('/api/v1/game/attendance' ~ q ~ ts ~ hca)|hmac_sha256(sk_sign_token)|md5 }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"calendar\"\\s*:\\s*\\["}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!0$)"},
+        {"from": "content", "re": "(?i:用户未登录|请重新登录|签名错误)"}
+      ],
+      "extract_variables": [
+        {"name": "sk_claimable", "from": "content", "re": "\\A()"},
+        {"name": "sk_already_today", "from": "content", "re": "\\A()"},
+        {"name": "sk_claimable", "from": "content", "re": "\"available\"\\s*:\\s*(true)\\b"},
+        {"name": "sk_claimable", "from": "json:data.hasToday", "re": "^(false)$"},
+        {"name": "sk_already_today", "from": "json:data.hasToday", "re": "^(true)$"},
+        {"name": "sk_done_list", "from": "content", "re": "/\"done\"\\s*:\\s*(true)\\b/g"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if sk_claimable and sk_already_today != 'true' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "带 POST body 精确 HMAC-SHA256 + MD5 签名提交明日方舟每日签到，随后回查日历确认落库。",
+    "request": {
+      "method": "POST",
+      "url": "https://zonai.skland.com/api/v1/game/attendance",
+      "headers": [
+        {"name": "User-Agent", "value": "Skland/1.21.0 (com.hypergryph.skland; build:102100065; Android 33; ) Okhttp/4.11.0"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json; charset=UTF-8"},
+        {"name": "cred", "value": "{{ sk_cred }}"},
+        {"name": "platform", "value": "1"},
+        {"name": "vName", "value": "1.21.0"},
+        {"name": "dId", "value": "{{ (token|default('', true)|trim|md5)[:16] }}"},
+        {"name": "timestamp", "value": "{{ (timestamp() - 2)|string }}"},
+        {"name": "sign", "value": "{% set did = (token|default('', true)|trim|md5)[:16] %}{% set ts = (timestamp() - 2)|string %}{% set body = '{\"uid\":\"' ~ (uid|default(sk_uid, true)) ~ '\",\"gameId\":1}' %}{% set hca = '{\"platform\":\"1\",\"timestamp\":\"' ~ ts ~ '\",\"dId\":\"' ~ did ~ '\",\"vName\":\"1.21.0\"}' %}{{ ('/api/v1/game/attendance' ~ body ~ ts ~ hca)|hmac_sha256(sk_sign_token)|md5 }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json; charset=UTF-8",
+      "data": "{\"uid\":\"{{ uid|default(sk_uid, true) }}\",\"gameId\":1}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"awards\"\\s*:\\s*\\["}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!0$)"},
+        {"from": "content", "re": "(?i:用户未登录|请重新登录|签名错误)"}
+      ],
+      "extract_variables": [
+        {"name": "sk_award_name", "from": "content", "re": "\"name\"\\s*:\\s*\"([^\"]+)\""},
+        {"name": "sk_award_cnt", "from": "content", "re": "\"count\"\\s*:\\s*([0-9]+)"}
+      ]
+    }
+  },
+  {
+    "comment": "签到后回查日历，强制确认不再存在 available=true 且 hasToday 不为 false。",
+    "request": {
+      "method": "GET",
+      "url": "https://zonai.skland.com/api/v1/game/attendance?uid={{ uid|default(sk_uid, true) }}&gameId=1",
+      "headers": [
+        {"name": "User-Agent", "value": "Skland/1.21.0 (com.hypergryph.skland; build:102100065; Android 33; ) Okhttp/4.11.0"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "cred", "value": "{{ sk_cred }}"},
+        {"name": "platform", "value": "1"},
+        {"name": "vName", "value": "1.21.0"},
+        {"name": "dId", "value": "{{ (token|default('', true)|trim|md5)[:16] }}"},
+        {"name": "timestamp", "value": "{{ (timestamp() - 2)|string }}"},
+        {"name": "sign", "value": "{% set did = (token|default('', true)|trim|md5)[:16] %}{% set ts = (timestamp() - 2)|string %}{% set q = 'uid=' ~ (uid|default(sk_uid, true)) ~ '&gameId=1' %}{% set hca = '{\"platform\":\"1\",\"timestamp\":\"' ~ ts ~ '\",\"dId\":\"' ~ did ~ '\",\"vName\":\"1.21.0\"}' %}{{ ('/api/v1/game/attendance' ~ q ~ ts ~ hca)|hmac_sha256(sk_sign_token)|md5 }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"done\"\\s*:\\s*true\\b"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!0$)"},
+        {"from": "content", "re": "\"available\"\\s*:\\s*true\\b"},
+        {"from": "json:data.hasToday", "re": "^false$"}
+      ],
+      "extract_variables": [
+        {"name": "sk_done_list", "from": "content", "re": "/\"done\"\\s*:\\s*(true)\\b/g"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出不含 token/cred/sign_token 的森空岛明日方舟签到战报。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=森空岛（{{ sk_nick|default('博士', true)|urlencode }}）：明日方舟今日已签{% if sk_award_name %}（获得 {{ sk_award_name|urlencode }}x{{ sk_award_cnt|default('1', true) }}）{% endif %}，本轮已领 {{ sk_done_list|length }} 天"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]
