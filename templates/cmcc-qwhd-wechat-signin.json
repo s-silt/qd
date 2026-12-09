@@ -1,0 +1,193 @@
+[
+  {
+    "comment": "中国移动微信渠道独立签到（1021122301）。只填本人微信端 wx.10086.cn 已授权 cookie；首步严格校验 channel=\"wechat\" 防止与 App 渠道串用。",
+    "request": {
+      "method": "POST",
+      "url": "https://wx.10086.cn/qwhdhub/api/mark/user/info",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/122.0.6261.119 Mobile Safari/537.36 MicroMessenger/8.0.50.2701(0x2800325B) NetType/WIFI Language/zh_CN"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json;charset=UTF-8"},
+        {"name": "x-requested-with", "value": "XMLHttpRequest"},
+        {"name": "login-check", "value": "1"},
+        {"name": "Origin", "value": "https://wx.10086.cn"},
+        {"name": "Referer", "value": "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json;charset=UTF-8",
+      "data": "{}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.channel", "re": "^\"wechat\"$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!\"SUCCESS\"$)"},
+        {"from": "json:data.channel", "re": "^(?!\"wechat\"$)"},
+        {"from": "content", "re": "(?i)GOTO_LOGIN|VERIFY|CAPTCHA|RISK|未登录|请先登录|登录(?:已)?(?:失效|过期)|人机验证|安全验证"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "查询当日签到状态及周期进度，校验 todayMarked、markedTimes 与 totalMarkTimes。",
+    "request": {
+      "method": "POST",
+      "url": "https://wx.10086.cn/qwhdhub/api/mark/info/prizeInfo",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/122.0.6261.119 Mobile Safari/537.36 MicroMessenger/8.0.50.2701(0x2800325B) NetType/WIFI Language/zh_CN"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json;charset=UTF-8"},
+        {"name": "x-requested-with", "value": "XMLHttpRequest"},
+        {"name": "login-check", "value": "1"},
+        {"name": "Origin", "value": "https://wx.10086.cn"},
+        {"name": "Referer", "value": "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json;charset=UTF-8",
+      "data": "{}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.todayMarked", "re": "^(?:true|false|0|1)$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!\"SUCCESS\"$)"},
+        {"from": "json:data.todayMarked", "re": "^(?!(?:true|false|0|1)$)"},
+        {"from": "json:data.markedTimes", "re": "^(?!\"?[0-9]+\"?$)"},
+        {"from": "json:data.totalMarkTimes", "re": "^(?!\"?[0-9]+\"?$)"},
+        {"from": "content", "re": "(?i)GOTO_LOGIN|VERIFY|CAPTCHA|RISK|未登录|请先登录|登录(?:已)?(?:失效|过期)|人机验证|安全验证"}
+      ],
+      "extract_variables": [
+        {"name": "wx_prize_name", "from": "content", "re": "\\A()"},
+        {"name": "wx_today_marked", "from": "json:data.todayMarked", "re": "^(true|false|0|1)$"},
+        {"name": "wx_marked_times", "from": "json:data.markedTimes", "re": "^\"?([0-9]+)\"?$"},
+        {"name": "wx_total_times", "from": "json:data.totalMarkTimes", "re": "^\"?([0-9]+)\"?$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if wx_today_marked in ['false', '0'] %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "仅待签时执行一次 do/mark；拦截 GOTO_LOGIN/VERIFY/CAPTCHA/RISK，提交后必须继续回查 prizeInfo。",
+    "request": {
+      "method": "POST",
+      "url": "https://wx.10086.cn/qwhdhub/api/mark/do/mark",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/122.0.6261.119 Mobile Safari/537.36 MicroMessenger/8.0.50.2701(0x2800325B) NetType/WIFI Language/zh_CN"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json;charset=UTF-8"},
+        {"name": "x-requested-with", "value": "XMLHttpRequest"},
+        {"name": "login-check", "value": "1"},
+        {"name": "Origin", "value": "https://wx.10086.cn"},
+        {"name": "Referer", "value": "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json;charset=UTF-8",
+      "data": "{}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:code", "re": "^\"(?:SUCCESS|PRIZE_NO_CONFIG)\"$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!\"(?:SUCCESS|PRIZE_NO_CONFIG)\"$)"},
+        {"from": "content", "re": "(?i)GOTO_LOGIN|VERIFY|CAPTCHA|RISK|未登录|请先登录|登录(?:已)?(?:失效|过期)|人机验证|安全验证"}
+      ],
+      "extract_variables": [
+        {"name": "wx_mark_code", "from": "json:code", "re": "^\"(SUCCESS|PRIZE_NO_CONFIG)\"$"},
+        {"name": "wx_prize_name", "from": "content", "re": "\"prizeName\"\\s*:\\s*\"([^\"]+)\""}
+      ]
+    }
+  },
+  {
+    "comment": "提交后回查 prizeInfo，强制断言 todayMarked 已变为 true 或 1。",
+    "request": {
+      "method": "POST",
+      "url": "https://wx.10086.cn/qwhdhub/api/mark/info/prizeInfo",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/122.0.6261.119 Mobile Safari/537.36 MicroMessenger/8.0.50.2701(0x2800325B) NetType/WIFI Language/zh_CN"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json;charset=UTF-8"},
+        {"name": "x-requested-with", "value": "XMLHttpRequest"},
+        {"name": "login-check", "value": "1"},
+        {"name": "Origin", "value": "https://wx.10086.cn"},
+        {"name": "Referer", "value": "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json;charset=UTF-8",
+      "data": "{}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.todayMarked", "re": "^(?:true|1)$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!\"SUCCESS\"$)"},
+        {"from": "json:data.todayMarked", "re": "^(?!(?:true|1)$)"},
+        {"from": "json:data.markedTimes", "re": "^(?!\"?[0-9]+\"?$)"},
+        {"from": "json:data.totalMarkTimes", "re": "^(?!\"?[0-9]+\"?$)"},
+        {"from": "content", "re": "(?i)GOTO_LOGIN|VERIFY|CAPTCHA|RISK|未登录|请先登录|登录(?:已)?(?:失效|过期)|人机验证|安全验证"}
+      ],
+      "extract_variables": [
+        {"name": "wx_today_marked", "from": "json:data.todayMarked", "re": "^(true|1)$"},
+        {"name": "wx_marked_times", "from": "json:data.markedTimes", "re": "^\"?([0-9]+)\"?$"},
+        {"name": "wx_total_times", "from": "json:data.totalMarkTimes", "re": "^\"?([0-9]+)\"?$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出无凭据泄露的中国移动微信渠道签到摘要。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=中国移动微信签到(1021122301)：今日已签到（进度 {{ wx_marked_times|default('-', true) }}/{{ wx_total_times|default('-', true) }}）{% if wx_prize_name %}，奖励 {{ wx_prize_name|urlencode }}{% endif %}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

@@ -1,0 +1,211 @@
+[
+  {
+    "comment": "中国移动周三充值日连续7日打卡（不调用邀请 constId、不自动支付）。仅自动完成纯打卡/浏览任务 ljdk2/ljdk4/ljdk6/ljdk7/llym；遇第3天邀请 yqyh 或第5天充值 czhf 时阻断并提示手工完成。",
+    "request": {
+      "method": "POST",
+      "url": "https://wx.10086.cn/hlwyxhdhub/api/wedrecharge/querySignActInfo",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/122.0.6261.119 Mobile Safari/537.36 MicroMessenger/8.0.50.2701(0x2800325B) NetType/WIFI Language/zh_CN"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json;charset=UTF-8"},
+        {"name": "X-Requested-With", "value": "XMLHttpRequest"},
+        {"name": "Origin", "value": "https://wx.10086.cn"},
+        {"name": "Referer", "value": "https://wx.10086.cn/hlwyxhdhub/wedrecharge/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json;charset=UTF-8",
+      "data": "{}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.isTodaySign", "re": "^\"?(?:0|1)\"?$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:data.isTodaySign", "re": "^(?!\"?(?:0|1)\"?$)"},
+        {"from": "json:success", "re": "^false$"},
+        {"from": "json:code", "re": "^(?!\"?(?:SUCCESS|0|0000|200)\"?$).+"},
+        {"from": "content", "re": "(?s)\\A(?!.*?\"(?:code\"\\s*:\\s*\"?(?:SUCCESS|0000|0|200)\"?|success\"\\s*:\\s*true)\\b)"},
+        {"from": "content", "re": "(?i)GOTO_LOGIN|VERIFY|CAPTCHA|RISK|未登录|请先登录|登录(?:已)?(?:失效|过期)|人机验证|安全验证"},
+        {"from": "content", "re": "(?s)(?#今日周三打卡任务为邀请好友yqyh或充值话费czhf等非自动任务，请前往中国移动官方App手工完成)(?=.*?\"isTodaySign\"\\s*:\\s*\"?0\"?\\b).*?(?:\"data\"\\s*:\\s*\\{[^{}]*|\"todayTask\"\\s*:\\s*\\{[^{}]*)\"taskId\"\\s*:\\s*\"(?!(?:ljdk2|ljdk4|ljdk6|ljdk7|llym)\")[^\"]*\""},
+        {"from": "content", "re": "(?s)(?#今日周三打卡任务为邀请好友yqyh或充值话费czhf，不支持自动提交，请前往中国移动官方App手工完成)\\A(?=.*?\"isTodaySign\"\\s*:\\s*\"?0\"?\\b)(?:(?!\\{[^{}]*\"(?:taskStatus|finishStatus|signStatus|status|isFinish|isSign)\"\\s*:\\s*\"?0\"?\\b).)*\\{(?=[^{}]*\"(?:taskStatus|finishStatus|signStatus|status|isFinish|isSign)\"\\s*:\\s*\"?0\"?\\b)[^{}]*\"taskId\"\\s*:\\s*\"(?!(?:ljdk2|ljdk4|ljdk6|ljdk7|llym)\")[^\"]*\""},
+        {"from": "content", "re": "(?s)(?#今日待打卡但未识别到可自动完成的纯打卡/浏览任务ljdk2/4/6/7或llym，请前往中国移动官方App手工完成)\\A(?=.*?\"isTodaySign\"\\s*:\\s*\"?0\"?\\b)(?!.*?\"taskId\"\\s*:\\s*\"(?:ljdk2|ljdk4|ljdk6|ljdk7|llym)\")"}
+      ],
+      "extract_variables": [
+        {"name": "wed_today_sign", "from": "json:data.isTodaySign", "re": "^\"?(0|1)\"?$"},
+        {"name": "wed_sign_days", "from": "content", "re": "\\A()"},
+        {"name": "wed_sign_days", "from": "content", "re": "\"(?:continueDays|signDays|totalDays|finishDays)\"\\s*:\\s*\"?([0-9]+)\"?\\b"},
+        {"name": "wed_task_id", "from": "content", "re": "\\A()"},
+        {"name": "wed_task_id", "from": "content", "re": "\"taskId\"\\s*:\\s*\"([A-Za-z0-9_-]+)\""},
+        {"name": "wed_task_id", "from": "content", "re": "\\{(?=[^{}]*\"(?:taskStatus|finishStatus|signStatus|status|isFinish|isSign)\"\\s*:\\s*\"?0\"?\\b)[^{}]*\"taskId\"\\s*:\\s*\"([A-Za-z0-9_-]+)\"[^{}]*\\}"},
+        {"name": "wed_task_id", "from": "json:data.todayTask.taskId", "re": "^\"([A-Za-z0-9_-]+)\"$"},
+        {"name": "wed_task_id", "from": "json:data.taskId", "re": "^\"([A-Za-z0-9_-]+)\"$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if wed_today_sign == '0' and wed_task_id in ['ljdk2', 'ljdk4', 'ljdk6', 'ljdk7', 'llym'] %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if wed_task_id == 'llym' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "浏览页面类任务 llym：先 GET 访问一次活动页，再提交 signFinishTask。",
+    "request": {
+      "method": "GET",
+      "url": "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/122.0.6261.119 Mobile Safari/537.36 MicroMessenger/8.0.50.2701(0x2800325B) NetType/WIFI Language/zh_CN"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Referer", "value": "https://wx.10086.cn/hlwyxhdhub/wedrecharge/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?i)<(?:!doctype\\s+html|html|head|body|title|div)\\b"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?i)<title>\\s*(?:用户登录|账号登录|登录|安全验证|人机验证)\\s*</title>|请完成人机验证"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "提交纯打卡或浏览任务（仅白名单 taskId）；随后必须回查 querySignActInfo。",
+    "request": {
+      "method": "POST",
+      "url": "https://wx.10086.cn/hlwyxhdhub/api/wedrecharge/signFinishTask",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/122.0.6261.119 Mobile Safari/537.36 MicroMessenger/8.0.50.2701(0x2800325B) NetType/WIFI Language/zh_CN"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json;charset=UTF-8"},
+        {"name": "X-Requested-With", "value": "XMLHttpRequest"},
+        {"name": "Origin", "value": "https://wx.10086.cn"},
+        {"name": "Referer", "value": "https://wx.10086.cn/hlwyxhdhub/wedrecharge/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json;charset=UTF-8",
+      "data": "{\"taskId\":\"{{ wed_task_id }}\"}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"(?:code\"\\s*:\\s*\"?(?:SUCCESS|0000|0|200)\"?|success\"\\s*:\\s*true)\\b"}
+      ],
+      "failed_asserts": [
+        {"from": "json:success", "re": "^false$"},
+        {"from": "json:code", "re": "^(?!\"?(?:SUCCESS|0|0000|200)\"?$).+"},
+        {"from": "content", "re": "(?i)GOTO_LOGIN|VERIFY|CAPTCHA|RISK|未登录|请先登录|登录(?:已)?(?:失效|过期)|人机验证|安全验证|失败"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "回查 querySignActInfo，强制确认 isTodaySign 已变为 1。",
+    "request": {
+      "method": "POST",
+      "url": "https://wx.10086.cn/hlwyxhdhub/api/wedrecharge/querySignActInfo",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/122.0.6261.119 Mobile Safari/537.36 MicroMessenger/8.0.50.2701(0x2800325B) NetType/WIFI Language/zh_CN"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json;charset=UTF-8"},
+        {"name": "X-Requested-With", "value": "XMLHttpRequest"},
+        {"name": "Origin", "value": "https://wx.10086.cn"},
+        {"name": "Referer", "value": "https://wx.10086.cn/hlwyxhdhub/wedrecharge/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json;charset=UTF-8",
+      "data": "{}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.isTodaySign", "re": "^\"?1\"?$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:data.isTodaySign", "re": "^(?!\"?1\"?$)"},
+        {"from": "json:success", "re": "^false$"},
+        {"from": "json:code", "re": "^(?!\"?(?:SUCCESS|0|0000|200)\"?$).+"},
+        {"from": "content", "re": "(?i)GOTO_LOGIN|VERIFY|CAPTCHA|RISK|未登录|请先登录|登录(?:已)?(?:失效|过期)|人机验证|安全验证"}
+      ],
+      "extract_variables": [
+        {"name": "wed_today_sign", "from": "json:data.isTodaySign", "re": "^\"?(1)\"?$"},
+        {"name": "wed_sign_days", "from": "content", "re": "\"(?:continueDays|signDays|totalDays|finishDays)\"\\s*:\\s*\"?([0-9]+)\"?\\b"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出无凭据泄露的周三充值日连续打卡摘要。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=中国移动周三充值日：今日打卡已确认{% if wed_sign_days %}（累计 {{ wed_sign_days }} 天）{% endif %}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

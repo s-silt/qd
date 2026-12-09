@@ -1,0 +1,199 @@
+[
+  {
+    "comment": "爱奇艺 VIP 成长值核验与每日摇一摇/白金抽奖（非主签到接口）。只填本人含 P00001 的爱奇艺 cookie；缺失 P00001 或未返回 A00000 时首步即阻断。",
+    "request": {
+      "method": "GET",
+      "url": "https://serv.vip.iqiyi.com/vipgrowth/query.action?P00001={{ ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?P00001=', ''))|urlencode }}",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Referer", "value": "https://vip.iqiyi.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:code", "re": "^\"A00000\"$"}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if not ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)) %}(?#Cookie中缺少P00001凭据).*{% else %}$^{% endif %}"},
+        {"from": "json:code", "re": "^(?!\"A00000\"$)"},
+        {"from": "json:data", "re": "^(?!\\{)"},
+        {"from": "content", "re": "\"code\"\\s*:\\s*\"Q00304\"|未登录|请先登录|登录已过期|会话已失效"}
+      ],
+      "extract_variables": [
+        {"name": "init_level", "from": "json:data.level", "re": "^\"?([0-9]+)\"?$"},
+        {"name": "init_growth", "from": "json:data.growthvalue", "re": "^\"?([0-9]+)\"?$"},
+        {"name": "init_today_growth", "from": "json:data.todayGrowthValue", "re": "^\"?(-?[0-9]+)\"?$"},
+        {"name": "vip_deadline", "from": "json:data.deadline", "re": "^\"?([^\"{}]+)\"?$"}
+      ]
+    }
+  },
+  {
+    "comment": "白金活动增次（browseWeb）。断言合法 JSON 业务码并拦截未登录错误。",
+    "request": {
+      "method": "GET",
+      "url": "https://pcell.iqiyi.com/lotto/giveTimes?actCode=bcf9d354bc9f677c&timesCode=browseWeb&P00001={{ ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?P00001=', ''))|urlencode }}",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Referer", "value": "https://vip.iqiyi.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:code", "re": "^\"[A-Za-z0-9_]+\"$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^\"Q00304\"$"},
+        {"from": "content", "re": "未登录|请先登录|登录已过期|会话已失效"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "白金活动增次（bookingMovie）。断言合法 JSON 业务码并拦截未登录错误。",
+    "request": {
+      "method": "GET",
+      "url": "https://pcell.iqiyi.com/lotto/giveTimes?actCode=bcf9d354bc9f677c&timesCode=bookingMovie&P00001={{ ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?P00001=', ''))|urlencode }}",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Referer", "value": "https://vip.iqiyi.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:code", "re": "^\"[A-Za-z0-9_]+\"$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^\"Q00304\"$"},
+        {"from": "content", "re": "未登录|请先登录|登录已过期|会话已失效"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "白金活动抽奖，断言合法 JSON 响应并提取奖品名称 giftName 或提示文案。",
+    "request": {
+      "method": "GET",
+      "url": "https://pcell.iqiyi.com/lotto/lottery?actCode=bcf9d354bc9f677c&P00001={{ ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?P00001=', ''))|urlencode }}",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Referer", "value": "https://vip.iqiyi.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:code", "re": "^\"[A-Za-z0-9_]+\"$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^\"Q00304\"$"},
+        {"from": "content", "re": "未登录|请先登录|登录已过期|会话已失效"}
+      ],
+      "extract_variables": [
+        {"name": "lotto_gift", "from": "content", "re": "\\A()"},
+        {"name": "lotto_msg", "from": "content", "re": "\\A()"},
+        {"name": "lotto_gift", "from": "content", "re": "\"giftName\"\\s*:\\s*\"([^\"]+)\""},
+        {"name": "lotto_msg", "from": "json:msg", "re": "^\"([^\"]+)\"$"}
+      ]
+    }
+  },
+  {
+    "comment": "每日摇一摇抽奖，动态生成 uuid4() 作为 deviceID；仅接受 A00000 或明确抽奖次数用完回执，拦截未登录与风控验证。",
+    "request": {
+      "method": "GET",
+      "url": "https://act.vip.iqiyi.com/shake-api/lottery?P00001={{ ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?P00001=', ''))|urlencode }}&deviceID={{ uuid4() }}&version=15.3.0&actCode=0k9GkUcjqqj4tne8",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Referer", "value": "https://vip.iqiyi.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:code", "re": "^\"A00000\"$"},
+        {"from": "json:msg", "re": "(?:抽奖次数(?:已)?用完|次数(?:已)?用[完尽]|今日(?:抽奖)?次数已达上限|没有抽奖次数|抽奖机会已用完)"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^\"Q00304\"$"},
+        {"from": "json:msg", "re": "(?i)未登录|请先登录|登录(?:态|状态)?(?:已)?(?:失效|过期)|unauthorized|not logged in|人机验证|安全验证|captcha"},
+        {"from": "content", "re": "未登录|请先登录|登录已过期|会话已失效"}
+      ],
+      "extract_variables": [
+        {"name": "shake_gift", "from": "content", "re": "\\A()"},
+        {"name": "shake_msg", "from": "content", "re": "\\A()"},
+        {"name": "shake_gift", "from": "content", "re": "\"(?:title|awardName|giftName)\"\\s*:\\s*\"([^\"]+)\""},
+        {"name": "shake_msg", "from": "json:msg", "re": "^\"([^\"]+)\"$"}
+      ]
+    }
+  },
+  {
+    "comment": "抽奖后回查 VIP 成长值与今日增量，确认会话持续有效并读取最新数值。",
+    "request": {
+      "method": "GET",
+      "url": "https://serv.vip.iqiyi.com/vipgrowth/query.action?P00001={{ ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?P00001=', ''))|urlencode }}",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Referer", "value": "https://vip.iqiyi.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:code", "re": "^\"A00000\"$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!\"A00000\"$)"},
+        {"from": "json:data", "re": "^(?!\\{)"},
+        {"from": "content", "re": "\"code\"\\s*:\\s*\"Q00304\"|未登录|请先登录|登录已过期|会话已失效"}
+      ],
+      "extract_variables": [
+        {"name": "final_level", "from": "json:data.level", "re": "^\"?([0-9]+)\"?$"},
+        {"name": "final_growth", "from": "json:data.growthvalue", "re": "^\"?([0-9]+)\"?$"},
+        {"name": "final_today_growth", "from": "json:data.todayGrowthValue", "re": "^\"?(-?[0-9]+)\"?$"},
+        {"name": "final_deadline", "from": "json:data.deadline", "re": "^\"?([^\"{}]+)\"?$"}
+      ]
+    }
+  },
+  {
+    "comment": "输出不含 P00001/Cookie 的爱奇艺 VIP 成长值与抽奖回执摘要。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=爱奇艺VIP(LV{{ final_level|default(init_level, true)|default('-', true) }})：成长值 {{ final_growth|default(init_growth, true)|default('-', true) }}（今日 %2B{{ final_today_growth|default(init_today_growth, true)|default('0', true) }}，到期 {{ final_deadline|default(vip_deadline, true)|default('-', true)|urlencode }}），白金抽奖：{{ (lotto_gift or lotto_msg)|default('无新奖品', true)|urlencode }}，每日摇一摇：{{ (shake_gift or shake_msg)|default('已完成', true)|urlencode }}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

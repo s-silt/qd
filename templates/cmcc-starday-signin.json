@@ -1,0 +1,171 @@
+[
+  {
+    "comment": "中国移动全球通星动日每日签到（仅签到，不抢购、不赠送）。只填本人 qqt.cmicrwx.cn 活动域已授权 cookie；首步严格校验合格全球通等级 0/1/2/3/4/8。",
+    "request": {
+      "method": "POST",
+      "url": "https://qqt.cmicrwx.cn/2016tyjf/xhmqqthy/member/func/queryVipLevel.do",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/122.0.6261.119 Mobile Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded; charset=UTF-8"},
+        {"name": "X-Requested-With", "value": "XMLHttpRequest"},
+        {"name": "Origin", "value": "https://qqt.cmicrwx.cn"},
+        {"name": "Referer", "value": "https://qqt.cmicrwx.cn/2016tyjf/xhmqqthy/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/x-www-form-urlencoded; charset=UTF-8",
+      "data": "sspId=75628&tag=qqtindex"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.userLevel", "re": "^\"?(?:0|1|2|3|4|8)\"?$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:status", "re": "^(?!(?:1|\"1\")$)"},
+        {"from": "json:data.userLevel", "re": "^(?!\"?(?:0|1|2|3|4|8)\"?$)"},
+        {"from": "content", "re": "(?i)未登录|请先登录|登录(?:已)?(?:失效|过期)|人机验证|安全验证|captcha"}
+      ],
+      "extract_variables": [
+        {"name": "qqt_level", "from": "json:data.userLevel", "re": "^\"?(0|1|2|3|4|8)\"?$"}
+      ]
+    }
+  },
+  {
+    "comment": "查询星动日签到日历，断言 status=1 且 signDates 非空；提取是否存在今日待签项 signStatus=0。",
+    "request": {
+      "method": "GET",
+      "url": "https://qqt.cmicrwx.cn/2016tyjf/xhmqqthy/sign/info",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/122.0.6261.119 Mobile Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "X-Requested-With", "value": "XMLHttpRequest"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Referer", "value": "https://qqt.cmicrwx.cn/2016tyjf/xhmqqthy/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?s)\"signDates\"\\s*:\\s*\\[\\s*[^\\]\\s].*?\"signStatus\"\\s*:\\s*[01]\\b"}
+      ],
+      "failed_asserts": [
+        {"from": "json:status", "re": "^(?!(?:1|\"1\")$)"},
+        {"from": "content", "re": "\"signDates\"\\s*:\\s*\\[\\s*\\]|(?i:未登录|请先登录|登录(?:已)?(?:失效|过期)|人机验证|安全验证|captcha)"}
+      ],
+      "extract_variables": [
+        {"name": "qqt_sign_state", "from": "content", "re": "(?s)\"signStatus\"\\s*:\\s*(0|(?!.*?\"signStatus\"\\s*:\\s*0\\b)1)\\b"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if qqt_sign_state == '0' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "仅存在待签项时提交一次每日签到；随后必须回查 sign/info。",
+    "request": {
+      "method": "POST",
+      "url": "https://qqt.cmicrwx.cn/2016tyjf/xhmqqthy/sign/sign",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/122.0.6261.119 Mobile Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json;charset=UTF-8"},
+        {"name": "X-Requested-With", "value": "XMLHttpRequest"},
+        {"name": "Origin", "value": "https://qqt.cmicrwx.cn"},
+        {"name": "Referer", "value": "https://qqt.cmicrwx.cn/2016tyjf/xhmqqthy/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json;charset=UTF-8",
+      "data": "{\"sspid\":\"75628\"}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:status", "re": "^(?:1|\"1\")$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:status", "re": "^(?!(?:1|\"1\")$)"},
+        {"from": "content", "re": "(?i)未登录|请先登录|登录(?:已)?(?:失效|过期)|人机验证|安全验证|captcha"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "签到后回查 sign/info，强制确认不再存在 signStatus=0 的待签项。",
+    "request": {
+      "method": "GET",
+      "url": "https://qqt.cmicrwx.cn/2016tyjf/xhmqqthy/sign/info",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/122.0.6261.119 Mobile Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "X-Requested-With", "value": "XMLHttpRequest"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Referer", "value": "https://qqt.cmicrwx.cn/2016tyjf/xhmqqthy/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?s)\"signDates\"\\s*:\\s*\\[\\s*[^\\]\\s].*?\"signStatus\"\\s*:\\s*1\\b"}
+      ],
+      "failed_asserts": [
+        {"from": "json:status", "re": "^(?!(?:1|\"1\")$)"},
+        {"from": "content", "re": "\"signStatus\"\\s*:\\s*0\\b|\"signDates\"\\s*:\\s*\\[\\s*\\]|(?i:未登录|请先登录|登录(?:已)?(?:失效|过期)|人机验证|安全验证|captcha)"}
+      ],
+      "extract_variables": [
+        {"name": "qqt_sign_state", "from": "content", "re": "\"signStatus\"\\s*:\\s*(1)\\b"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出无凭据泄露的全球通星动日签到摘要。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=中国移动全球通星动日：等级 {{ qqt_level|default('-', true) }}，今日签到已确认"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

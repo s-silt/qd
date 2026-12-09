@@ -33,6 +33,11 @@
 | [`hoyolab-zzz-signin.json`](./hoyolab-zzz-signin.json) | [绝区零 · HoYoLAB 国际服](https://act.hoyolab.com/bbs/event/signin/zzz/e202406031448091.html?act_id=e202406031448091) | 未签时提交本游戏的 `POST /event/luna/zzz/os/sign`，再回查本人今天已签 | 本人 HoYoLAB 的 `cookie` | [官方活动前端](https://act.hoyolab.com/bbs/event/signin/zzz/9d6a25b9f1.js) |
 | [`fishpi-checkin-status.json`](./fishpi-checkin-status.json) | [摸鱼派](https://fishpi.cn/) | **只读**：核验本人今日已签到。日常签到由社区按活跃度触发；模板不刷活跃、不用卡、不补签 | `access_token`（`activity.read`） | [官方 API：读取签到状态](https://github.com/FishPiOffical/rhythm/blob/master/API.md#读取签到状态) |
 | [`fishpi-yesterday-reward.json`](./fishpi-yesterday-reward.json) | [摸鱼派](https://fishpi.cn/) | **每日奖励，不是签到**：已领不再提交；只领取服务器明确可领的昨日活跃积分。不会改变今日签到状态 | `access_token`（`activity.read`、`activity.write`） | [官方 API：昨日活跃度奖励](https://github.com/FishPiOffical/rhythm/blob/master/API.md#查询昨日活跃度奖励) |
+| [`huayin-52cnp-signin.json`](./huayin-52cnp-signin.json) | [华印社区](https://www.52cnp.com/sign.php) | 校验本人登录态与同页 `formhash`；仅待签时执行 `k_misign` 签到并回查个人签到排名，最后汇总个人资料积分与印币 | `cookie` | [获取 Cookie](../web/docs/zh_CN/guide/how-to-use.md#获取-cookie) |
+| [`iqiyi-vip-daily.json`](./iqiyi-vip-daily.json) | [爱奇艺 VIP](https://vip.iqiyi.com/) | **成长值核验与每日抽奖（非主签到接口）**：校验 `P00001` 与 VIP 成长值，依次执行白金增次/抽奖与每日摇一摇抽奖，最后回查成长值增量 | 含 `P00001` 的本人爱奇艺 `cookie` | [获取 Cookie](../web/docs/zh_CN/guide/how-to-use.md#获取-cookie) |
+| [`cmcc-qwhd-wechat-signin.json`](./cmcc-qwhd-wechat-signin.json) | [中国移动微信签到 `1021122301`](https://wx.10086.cn/qwhdhub/qwhdmark/1021122301) | **严格限定微信渠道**（强制校验 `channel="wechat"`，禁填 App 渠道 Cookie）；仅待签时执行一次 `do/mark` 并回查 `todayMarked` | 本人微信端 `wx.10086.cn` 已授权 `cookie` | — |
+| [`cmcc-starday-signin.json`](./cmcc-starday-signin.json) | [中国移动全球通星动日](https://qqt.cmicrwx.cn/2016tyjf/xhmqqthy) | **只做每日签到**（不抢购、不赠送）：首步核验合格全球通等级（`0/1/2/3/4/8`），仅待签时签到并回查日历确认无待签项 | 本人 `qqt.cmicrwx.cn` 活动域已授权 `cookie` | — |
+| [`cmcc-wednesday-streak.json`](./cmcc-wednesday-streak.json) | [中国移动周三充值日](https://wx.10086.cn/hlwyxhdhub/wedrecharge/) | 连续 7 日打卡：仅自动完成纯打卡/浏览任务（`ljdk2/4/6/7`、`llym`）并回查 `isTodaySign=1`；遇第 3 天邀请 `yqyh` 或第 5 天充值 `czhf` 安全停止提示手工完成 | 本人 `wx.10086.cn` 活动域已授权 `cookie` | — |
 
 > [编辑模板和创建定时任务](../web/docs/zh_CN/guide/how-to-use.md)。遇到人机验证，请在站点手动完成。站点未返回可识别的本人回执时不算成功；累计积分、天数和流量不能单独证明本次奖励到账。
 
@@ -50,7 +55,7 @@
 
 原联通营业厅和移动云盘的两份自动领取草稿已撤下：旧 H5 返回页面或 HTTP 200 不能证明签到。仓库升级**不会删除已经导入数据库的旧任务**；若先前建过，请停用相应旧任务。天翼云盘与中国电信营业厅是不同产品；[天翼云盘服务协议](https://cloud.189.cn/web/static/licence/service_agreement.html)第 2.6 条限制未经授权的第三方工具，不把历史容量签到脚本改作当前营业厅金豆模板。
 
-中国移动营业厅“签到有礼”的[官方入口](https://wx.10086.cn/qwhdhub/qwhdmark/1021122301)本次未登录访问转到 App 唤起页；中国电信的[商店介绍](https://sj.qq.com/appdetail/com.ct.client)提到“签到赢金豆”，并非账户回执。联通[官方签到页的状态逻辑](https://img.client.10010.com/SigininApp/js/chunk-835e4394.c7a592a0.js)在业务码 `0000` 下区分 `todayIsSignIn` 的 `y` / `n`，请求携带客户端设备参数，错误分支也会修改页面展示状态。不要用旧模板的 `todaySigned`、页面文字或 HTTP 200 替代当日业务回执。
+中国移动营业厅“签到有礼”的[官方入口](https://wx.10086.cn/qwhdhub/qwhdmark/1021122301)未登录访问会转到 App 唤起页；本仓内置的三款中国移动纯协议活动模板（微信渠道签到 `1021122301`、全球通星动日签到、周三充值日连续打卡）**仅接收用户在官方微信或活动页面完成首次短信/微信授权后的对应活动域会话 `cookie`**，严格遵守以下边界：**不代发短信验证码、不跨渠道混用 App/微信 Cookie、不调用邀请 `constId` 或自动发起支付、也不运行重型前端 WASM 风控脚本（如会员权益大转盘 `wheel_bg.wasm`）**；每次写操作后均强制回查当日业务状态。中国电信的[商店介绍](https://sj.qq.com/appdetail/com.ct.client)提到“签到赢金豆”，并非账户回执。联通[官方签到页的状态逻辑](https://img.client.10010.com/SigininApp/js/chunk-835e4394.c7a592a0.js)在业务码 `0000` 下区分 `todayIsSignIn` 的 `y` / `n`，请求携带客户端设备参数，错误分支也会修改页面展示状态。不要用旧模板的 `todaySigned`、页面文字或 HTTP 200 替代当日业务回执。
 
 对于没有可靠业务回执的 App，不提供“点击即成功”的宏。若活动允许自动化，可在自己的测试环境保留一次成功、一次同日已签及一次登录失效的**脱敏**样例（版本、活动名、方法、域名和路径、状态、业务码及回执字段）；不要提供 Cookie、Token、手机号、验证码、车架号、设备标识或完整 HAR。专机宏每次重新安装，不会继承个人手机上的登录态。见[设备使用条件](../services/apk-sandbox/README.md)。
 
