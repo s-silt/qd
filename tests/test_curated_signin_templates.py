@@ -28,7 +28,7 @@ def unicode_content(req) -> str:
 # 1. iqiyi-signin.json (upgraded with MD5 primary check-in)
 # ---------------------------------------------------------------------------
 
-IQY_COOKIE = "P00001=synth_iqy_p1_tok; P00003=99887766; QC005=synth_iqy_qyid"
+IQY_COOKIE = "P00001=synth_iqy_p1_tok; P00003=99887766; QC005=synth_iqy_qyid; __dfp=dfp_curated_01@1765286400000@1765286400000"
 IQY_GROWTH_0 = {"code": "A00000", "data": {"level": 5, "growthvalue": 12000, "todayGrowthValue": 0, "deadline": "2027-06-01"}}
 IQY_GROWTH_15 = {"code": "A00000", "data": {"level": 5, "growthvalue": 12015, "todayGrowthValue": 15, "deadline": "2027-06-01"}}
 IQY_SIGN_OK = {"code": "A00000", "data": {"code": "A0000", "data": {"signDays": 6}}}
@@ -39,19 +39,17 @@ IQY_SHAKE_OK = {"code": "A00000", "data": {"title": "成长值+5"}, "msg": "ok"}
 
 async def test_iqiyi_curated_pending_verifies_md5_and_readback(monkeypatch):
     monkeypatch.setattr(config, "require_success_assert", True)
+    monkeypatch.setattr("time.time", lambda: 1765286400.0)
     seen = []
     env = {"variables": {"cookie": IQY_COOKIE}, "session": []}
     replies = [IQY_GROWTH_0, IQY_SIGN_OK, IQY_GIVE_OK, IQY_GIVE_OK, IQY_LOTTO_OK, IQY_SHAKE_OK, IQY_GROWTH_15, LOG_OK]
     out, _ = await offline_fetcher(monkeypatch, replies, seen).do_fetch(load_tpl("iqiyi-signin.json"), env, proxies=[])
     assert len(seen) == 8
     qs = parse_qs(urlsplit(seen[1].url).query, strict_parsing=True)
-    ts = qs["timestamp"][0]
-    raw = (
-        f"agentType=1|agentversion=1.0|appKey=basic_pcw|authCookie=synth_iqy_p1_tok"
-        f"|qyid=synth_iqy_qyid|task_code=natural_month_sign|timestamp={ts}|typeCode=point"
-        f"|userId=99887766|UKobMjDMsDoScuWOfp6F"
-    )
-    assert qs["sign"][0] == hashlib.md5(raw.encode("utf-8")).hexdigest()
+    assert qs["timestamp"] == ["1765286400000"]
+    assert qs["appKey"] == ["lequ_rn"]
+    assert qs["sign"] == ["f644b193e094fe1a661079aacab7a92d"]
+    assert json.loads(seen[1].body.decode("utf-8"))["natural_month_sign"]["dfp"] == "dfp_curated_01"
     assert str(uuid.UUID(parse_qs(urlsplit(seen[5].url).query)["deviceID"][0]))
     summary = unicode_content(seen[7])
     assert "今日 +15" in summary and "VIP体验天卡" in summary

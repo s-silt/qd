@@ -17,6 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - 任务按所有者和站点隔离会话；账号密码重登须任务所有者明确授权，浏览器扩展的 Cookie 更新只写入绑定任务。
 - 物理移除无实际签到写入动作的只读占位模板（`fishpi-checkin-status.json`、`cmcc-mcloud-checkin-status.json`）及其只读用例；精简根目录 `README.md`，移除与上游旧版的历史对比章节。
 
+### Fixed
+
+- 修复 `templates/iqiyi-signin.json` 主签到因旧版 `basic_pcw` 端退役导致的 `3/10` 断言失败：升级至 `lequ_rn` MD5 签名协议并自动从 Cookie 提取 `__dfp`；同步补齐摇一摇 `15.4.6` 客户端参数（避免 `Q00301 参数错误`），兼容 `A0014` 上限及纯积分奖励回查。
+
 ## [20261201] - 2026-12-01 (Waves 0–5 极限重构与全量加固)
 
 ### Added

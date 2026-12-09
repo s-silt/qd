@@ -173,7 +173,8 @@ async def test_huayin_negative_cases(monkeypatch, replies, expected_calls, err_p
 
 IQY_TOKEN = "synthetic_iqiyi_p00001"
 IQY_UID = "u100"
-IQY_COOKIE = f"QC005=dev0; P00001={IQY_TOKEN}; P00003={IQY_UID}"
+IQY_DFP = "dfp64hex0001"
+IQY_COOKIE = f"QC005=dev0; __dfp={IQY_DFP}@1765286400000@1765286400000; P00001={IQY_TOKEN}; P00003={IQY_UID}"
 IQY_GROWTH_INIT = {
     "code": "A00000",
     "msg": "成功",
@@ -234,7 +235,24 @@ async def test_iqiyi_full_daily_flow_and_uuid4_device(monkeypatch, lotto_reply, 
     )
     sign_qs = parse_qs(sign_parts.query)
     assert sign_qs["timestamp"] == ["1765286400000"]
-    assert sign_qs["sign"] == ["10094cb2d6d6c65eafd3f2b7dc497be2"]
+    assert sign_qs["appKey"] == ["lequ_rn"]
+    assert sign_qs["agenttype"] == ["20"]
+    assert sign_qs["agentversion"] == ["15.5.5"]
+    assert sign_qs["srcplatform"] == ["20"]
+    assert sign_qs["appver"] == ["15.5.5"]
+    assert sign_qs["sign"] == ["5993a98fc24705395d1a29758d04cc56"]
+    assert json.loads(seen[1].body.decode("utf-8")) == {
+        "natural_month_sign": {
+            "verticalCode": "iQIYI",
+            "agentVersion": "15.4.6",
+            "authCookie": IQY_TOKEN,
+            "taskCode": "iQIYI_mofhr",
+            "dfp": IQY_DFP,
+            "qyid": "dev0",
+            "agentType": 20,
+            "signFrom": 1,
+        }
+    }
     assert seen[2].url == f"https://pcell.iqiyi.com/lotto/giveTimes?actCode=bcf9d354bc9f677c&timesCode=browseWeb&P00001={IQY_TOKEN}"
     assert seen[3].url == f"https://pcell.iqiyi.com/lotto/giveTimes?actCode=bcf9d354bc9f677c&timesCode=bookingMovie&P00001={IQY_TOKEN}"
     assert seen[4].url == f"https://pcell.iqiyi.com/lotto/lottery?actCode=bcf9d354bc9f677c&P00001={IQY_TOKEN}"
@@ -246,10 +264,66 @@ async def test_iqiyi_full_daily_flow_and_uuid4_device(monkeypatch, lotto_reply, 
     )
     shake_qs = parse_qs(shake_parts.query)
     assert shake_qs["actCode"] == ["0k9GkUcjqqj4tne8"]
-    assert shake_qs["version"] == ["15.3.0"]
+    assert shake_qs["version"] == ["15.4.6"]
+    assert shake_qs["agentType"] == ["12"]
+    assert shake_qs["platform"] == ["bb35a104d95490f6"]
+    assert shake_qs["dfp"] == [IQY_DFP]
+    assert shake_qs["qyid"] == ["dev0"]
+    assert shake_qs["freeLotteryNum"] == ["3"]
     assert shake_qs["P00001"] == [IQY_TOKEN]
     assert uuid.UUID(shake_qs["deviceID"][0]).version == 4
     assert seen[6].url == seen[0].url
+    summary = unicode_content(seen[7])
+    for part in expected_log_parts:
+        assert part in summary
+    assert IQY_TOKEN not in summary and IQY_TOKEN not in out["variables"]["__log__"]
+
+
+@pytest.mark.parametrize(
+    "sign_reply,expected_log_parts",
+    [
+        pytest.param(
+            {
+                "code": "A00000",
+                "msg": "成功",
+                "data": {
+                    "code": "A0000",
+                    "msg": "成功",
+                    "data": {"signDays": 3, "rewards": [{"rewardType": 3, "rewardCount": 5}]},
+                },
+            },
+            ("LV5", "月累 3 天", "积分 +5"),
+            id="points-only-reward-zero-growth",
+        ),
+        pytest.param(
+            {
+                "code": "A00000",
+                "msg": "成功",
+                "data": {"code": "A0014", "msg": "用户签到次数已经到达上限", "data": None},
+            },
+            ("LV5", "今日 +0"),
+            id="already-capped-a0014-zero-growth",
+        ),
+    ],
+)
+async def test_iqiyi_points_only_or_already_capped_allows_zero_growth_readback(
+    monkeypatch, sign_reply, expected_log_parts
+):
+    monkeypatch.setattr(config, "require_success_assert", True)
+    seen = []
+    replies = [
+        IQY_GROWTH_INIT,
+        sign_reply,
+        {"code": "A00000", "msg": "成功"},
+        {"code": "A00000", "msg": "成功"},
+        {"code": "Q00701", "msg": "今日抽奖次数已用完", "data": {}},
+        {"code": "Q00700", "msg": "抽奖次数用完"},
+        IQY_GROWTH_INIT,
+        LOG_OK,
+    ]
+    env = {"variables": {"cookie": IQY_COOKIE}, "session": []}
+    out, _ = await offline_fetcher(monkeypatch, replies, seen).do_fetch(load_tpl("iqiyi-signin.json"), env, proxies=[])
+    assert len(seen) == 8
     summary = unicode_content(seen[7])
     for part in expected_log_parts:
         assert part in summary
@@ -264,6 +338,13 @@ async def test_iqiyi_full_daily_flow_and_uuid4_device(monkeypatch, lotto_reply, 
         pytest.param(IQY_COOKIE, [{"code": "A00001", "msg": "非预期错误"}], 1, "Fail assert", id="non-a00000-first-step"),
         pytest.param(
             IQY_COOKIE,
+            [IQY_GROWTH_INIT, {"code": "A00000", "data": {"code": "Q00501", "msg": "接口异常"}}],
+            2,
+            "Fail assert",
+            id="outer-a00000-inner-error",
+        ),
+        pytest.param(
+            IQY_COOKIE,
             [
                 IQY_GROWTH_INIT,
                 IQY_SIGN_OK,
@@ -275,6 +356,20 @@ async def test_iqiyi_full_daily_flow_and_uuid4_device(monkeypatch, lotto_reply, 
             6,
             "Fail assert|AUTH_EXPIRED",
             id="shake-unauthenticated",
+        ),
+        pytest.param(
+            IQY_COOKIE,
+            [
+                IQY_GROWTH_INIT,
+                IQY_SIGN_OK,
+                {"code": "A00000", "msg": "ok"},
+                {"code": "A00000", "msg": "ok"},
+                {"code": "A00000", "msg": "ok", "data": {}},
+                {"code": "Q00301", "msg": "参数错误"},
+            ],
+            6,
+            "Fail assert",
+            id="shake-param-error-q00301",
         ),
         pytest.param(
             IQY_COOKIE,
