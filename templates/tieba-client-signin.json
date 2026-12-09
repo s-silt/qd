@@ -1,0 +1,185 @@
+[
+  {
+    "comment": "百度贴吧客户端一键签名签到。先校验 BDUSS 并获取 tbs，再读取关注吧列表筛选 is_sign=0 的未签贴吧，使用 tiebaclient!!! MD5 大写签名逐吧签到并回查确认全部已签。",
+    "request": {
+      "method": "GET",
+      "url": "https://tieba.baidu.com/dc/common/tbs",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Referer", "value": "https://tieba.baidu.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:is_login", "re": "^1$"}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if not ((cookie|default('')|regex_search('(?:^|;\\\\s*)BDUSS=[^;\\\\s]+'))|default('', true)) %}(?#Cookie中缺少BDUSS凭据).*{% else %}$^{% endif %}"},
+        {"from": "json:is_login", "re": "^(?!1$)"},
+        {"from": "json:tbs", "re": "^(?!\"[0-9a-zA-Z]{16,32}\"$)"},
+        {"from": "content", "re": "(?i:未登录|请先登录|login expired)"}
+      ],
+      "extract_variables": [
+        {"name": "tb_tbs", "from": "json:tbs", "re": "^\"([0-9a-zA-Z]{16,32})\"$"}
+      ]
+    }
+  },
+  {
+    "comment": "查询本人关注贴吧及今日签到状态（is_sign: 0 待签，1 已签）；若全部已签则零 POST 写请求。",
+    "request": {
+      "method": "GET",
+      "url": "https://tieba.baidu.com/mo/q/newmoindex",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Referer", "value": "https://tieba.baidu.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"like_forum\"\\s*:\\s*\\["}
+      ],
+      "failed_asserts": [
+        {"from": "json:no", "re": "^(?!0$)"},
+        {"from": "content", "re": "(?i:未登录|请先登录|login expired)"}
+      ],
+      "extract_variables": [
+        {"name": "tb_all_kws", "from": "content", "re": "/\"forum_name\"\\s*:\\s*\"([^\"]+)\"/g"},
+        {"name": "tb_pending_kws", "from": "content", "re": "/\\{(?=[^{}]*\"is_sign\"\\s*:\\s*0\\b)[^{}]*\"forum_name\"\\s*:\\s*\"([^\"]+)\"[^{}]*\\}/g"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if len(tb_pending_kws) > 0 %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% for tb_kw in tb_pending_kws %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "对每个未签贴吧计算 tiebaclient!!! 客户端 MD5 大写签名提交签到（接受 0 成功或 160002 今日已签）。",
+    "request": {
+      "method": "POST",
+      "url": "https://c.tieba.baidu.com/c/c/forum/sign",
+      "headers": [
+        {"name": "User-Agent", "value": "bdtb for Android 9.7.8.0"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/x-www-form-urlencoded",
+      "data": "{% set bduss = ((cookie|default('')|regex_search('(?:^|;\\\\s*)BDUSS=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?BDUSS=', '')) %}{% set raw = 'BDUSS=' ~ bduss ~ 'kw=' ~ tb_kw ~ 'tbs=' ~ tb_tbs ~ 'tiebaclient!!!' %}BDUSS={{ bduss|urlencode }}&kw={{ tb_kw|urlencode }}&sign={{ raw|md5|upper }}&tbs={{ tb_tbs|urlencode }}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:error_code", "re": "^\"?(?:0|160002)\"?$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:error_code", "re": "^(?!\"?(?:0|160002)\"?$)"},
+        {"from": "content", "re": "(?i:未登录|请先登录|签名错误)"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endfor %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "批量签到后回查关注列表，强制确认不再存在 is_sign=0 的未签贴吧。",
+    "request": {
+      "method": "GET",
+      "url": "https://tieba.baidu.com/mo/q/newmoindex",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Referer", "value": "https://tieba.baidu.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"like_forum\"\\s*:\\s*\\["}
+      ],
+      "failed_asserts": [
+        {"from": "json:no", "re": "^(?!0$)"},
+        {"from": "content", "re": "\"is_sign\"\\s*:\\s*0\\b"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出不含 BDUSS/tbs 的贴吧签到战报。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=百度贴吧：今日全部关注贴吧已签（共 {{ tb_all_kws|length }} 个吧，本次新签 {{ tb_pending_kws|length }} 个吧）"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

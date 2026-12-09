@@ -1,0 +1,278 @@
+[
+  {
+    "comment": "稀土掘金每日签到与免费抽奖。先查 get_today_status 判断今日是否已签，仅未签时提交 check_in 并回查；随后核验免费抽奖次数，仅有免费次数时才执行 1 次免费抽奖（绝不消费矿石）。",
+    "request": {
+      "method": "GET",
+      "url": "https://api.juejin.cn/growth_api/v1/get_today_status",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Origin", "value": "https://juejin.cn"},
+        {"name": "Referer", "value": "https://juejin.cn/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data", "re": "^(?:true|false)$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:err_no", "re": "^(?!0$)"},
+        {"from": "json:data", "re": "^(?!(?:true|false)$)"},
+        {"from": "content", "re": "(?i:must login|未登录|请先登录|login expired)"}
+      ],
+      "extract_variables": [
+        {"name": "jj_incr", "from": "content", "re": "\\A()"},
+        {"name": "jj_draw", "from": "content", "re": "\\A()"},
+        {"name": "jj_signed", "from": "json:data", "re": "^(true|false)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if jj_signed == 'false' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "提交稀土掘金每日签到，随后回查 get_today_status。",
+    "request": {
+      "method": "POST",
+      "url": "https://api.juejin.cn/growth_api/v1/check_in",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json"},
+        {"name": "Origin", "value": "https://juejin.cn"},
+        {"name": "Referer", "value": "https://juejin.cn/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json",
+      "data": "{}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.incr_point", "re": "^[0-9]+$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:err_no", "re": "^(?!0$)"},
+        {"from": "content", "re": "(?i:must login|未登录|请先登录|captcha|人机验证)"}
+      ],
+      "extract_variables": [
+        {"name": "jj_incr", "from": "json:data.incr_point", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "comment": "签到后回查 get_today_status，强制确认 data 已变为 true。",
+    "request": {
+      "method": "GET",
+      "url": "https://api.juejin.cn/growth_api/v1/get_today_status",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Origin", "value": "https://juejin.cn"},
+        {"name": "Referer", "value": "https://juejin.cn/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data", "re": "^true$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:err_no", "re": "^(?!0$)"},
+        {"from": "json:data", "re": "^(?!true$)"},
+        {"from": "content", "re": "(?i:must login|未登录|请先登录)"}
+      ],
+      "extract_variables": [
+        {"name": "jj_signed", "from": "json:data", "re": "^(true)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "查询当日免费抽奖次数；仅 free_count > 0 时触发一次免费抽奖。",
+    "request": {
+      "method": "GET",
+      "url": "https://api.juejin.cn/growth_api/v1/lottery_config/get",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Origin", "value": "https://juejin.cn"},
+        {"name": "Referer", "value": "https://juejin.cn/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.free_count", "re": "^[0-9]+$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:err_no", "re": "^(?!0$)"},
+        {"from": "json:data.free_count", "re": "^(?![0-9]+$)"}
+      ],
+      "extract_variables": [
+        {"name": "jj_free", "from": "json:data.free_count", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if jj_free != '0' and jj_free != '' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "执行每日 1 次免费抽奖，随后回查确认免费次数已消费。",
+    "request": {
+      "method": "POST",
+      "url": "https://api.juejin.cn/growth_api/v1/lottery/draw",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json"},
+        {"name": "Origin", "value": "https://juejin.cn"},
+        {"name": "Referer", "value": "https://juejin.cn/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json",
+      "data": "{}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.lottery_name", "re": "^\"[^\"]+\"$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:err_no", "re": "^(?!0$)"}
+      ],
+      "extract_variables": [
+        {"name": "jj_draw", "from": "json:data.lottery_name", "re": "^\"([^\"]+)\"$"}
+      ]
+    }
+  },
+  {
+    "comment": "回查免费抽奖剩余次数确认已清零。",
+    "request": {
+      "method": "GET",
+      "url": "https://api.juejin.cn/growth_api/v1/lottery_config/get",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Origin", "value": "https://juejin.cn"},
+        {"name": "Referer", "value": "https://juejin.cn/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.free_count", "re": "^0$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:err_no", "re": "^(?!0$)"},
+        {"from": "json:data.free_count", "re": "^(?!0$)"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "查询最新矿石余额。",
+    "request": {
+      "method": "GET",
+      "url": "https://api.juejin.cn/growth_api/v1/get_cur_point",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Origin", "value": "https://juejin.cn"},
+        {"name": "Referer", "value": "https://juejin.cn/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data", "re": "^[0-9]+$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:err_no", "re": "^(?!0$)"}
+      ],
+      "extract_variables": [
+        {"name": "jj_ore", "from": "json:data", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "comment": "输出无凭据泄露的稀土掘金签到与矿石摘要。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=稀土掘金：今日已签{% if jj_incr %}（本次 %2B{{ jj_incr }} 矿石）{% endif %}，免费抽奖：{{ jj_draw|default('今日免费次数已用', true)|urlencode }}，当前矿石 {{ jj_ore|default('-', true) }}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

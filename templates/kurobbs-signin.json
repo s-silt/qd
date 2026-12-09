@@ -1,0 +1,207 @@
+[
+  {
+    "comment": "库街区（鸣潮/战双官方社区）每日签到。仅填本人 auth_token（变量 token）；先查库洛币与社区每日任务状态，已签零写请求，未签提交并回查完成度与最新余额。",
+    "request": {
+      "method": "POST",
+      "url": "https://api.kurobbs.com/encourage/gold/getTotalGold",
+      "headers": [
+        {"name": "User-Agent", "value": "okhttp/3.10.0"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded; charset=UTF-8"},
+        {"name": "source", "value": "h5"},
+        {"name": "devcode", "value": "{{ (token|default('', true))|md5 }}"},
+        {"name": "token", "value": "{{ token }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/x-www-form-urlencoded; charset=UTF-8",
+      "data": ""
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.goldNum", "re": "^[0-9]+$"}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if not (token|default('', true)|trim) %}(?#缺少库街区token凭据).*{% else %}$^{% endif %}"},
+        {"from": "json:code", "re": "^(?!200$)"},
+        {"from": "json:data.goldNum", "re": "^(?![0-9]+$)"},
+        {"from": "content", "re": "(?i:登录已过期|请重新登录|未登录|token.*失效)"}
+      ],
+      "extract_variables": [
+        {"name": "kuro_days", "from": "content", "re": "\\A()"},
+        {"name": "kuro_gold", "from": "json:data.goldNum", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "comment": "查询库街区社区每日任务进度，核验「用户签到」任务 completeTimes（0 待签，1 已签）。",
+    "request": {
+      "method": "POST",
+      "url": "https://api.kurobbs.com/encourage/level/getTaskProcess",
+      "headers": [
+        {"name": "User-Agent", "value": "okhttp/3.10.0"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded; charset=UTF-8"},
+        {"name": "source", "value": "h5"},
+        {"name": "devcode", "value": "{{ (token|default('', true))|md5 }}"},
+        {"name": "token", "value": "{{ token }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/x-www-form-urlencoded; charset=UTF-8",
+      "data": "gameId=0"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\\{(?=[^{}]*\"remark\"\\s*:\\s*\"用户签到\")[^{}]*\"completeTimes\"\\s*:\\s*[01]\\b"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!200$)"},
+        {"from": "content", "re": "(?s)\\A(?!.*?\"remark\"\\s*:\\s*\"用户签到\")"}
+      ],
+      "extract_variables": [
+        {"name": "kuro_signed", "from": "content", "re": "\\{(?=[^{}]*\"remark\"\\s*:\\s*\"用户签到\")[^{}]*\"completeTimes\"\\s*:\\s*([01])\\b"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if kuro_signed == '0' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "提交库街区社区签到（200 成功或 1511 已签），随后回查任务完成状态与库洛币余额。",
+    "request": {
+      "method": "POST",
+      "url": "https://api.kurobbs.com/user/signIn",
+      "headers": [
+        {"name": "User-Agent", "value": "okhttp/3.10.0"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded; charset=UTF-8"},
+        {"name": "source", "value": "h5"},
+        {"name": "devcode", "value": "{{ (token|default('', true))|md5 }}"},
+        {"name": "token", "value": "{{ token }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/x-www-form-urlencoded; charset=UTF-8",
+      "data": "gameId={{ (game_id|default('3', true))|urlencode }}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:code", "re": "^(?:200|1511)$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!(?:200|1511)$)"},
+        {"from": "content", "re": "(?s)(?=.*\"code\"\\s*:\\s*200\\b).*\"data\"\\s*:\\s*null\\b"}
+      ],
+      "extract_variables": [
+        {"name": "kuro_days", "from": "json:data.continueDays", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "comment": "签到后回查每日任务进度，强制确认「用户签到」completeTimes 已变为 1。",
+    "request": {
+      "method": "POST",
+      "url": "https://api.kurobbs.com/encourage/level/getTaskProcess",
+      "headers": [
+        {"name": "User-Agent", "value": "okhttp/3.10.0"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded; charset=UTF-8"},
+        {"name": "source", "value": "h5"},
+        {"name": "devcode", "value": "{{ (token|default('', true))|md5 }}"},
+        {"name": "token", "value": "{{ token }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/x-www-form-urlencoded; charset=UTF-8",
+      "data": "gameId=0"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\\{(?=[^{}]*\"remark\"\\s*:\\s*\"用户签到\")[^{}]*\"completeTimes\"\\s*:\\s*1\\b"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!200$)"},
+        {"from": "content", "re": "\\{(?=[^{}]*\"remark\"\\s*:\\s*\"用户签到\")[^{}]*\"completeTimes\"\\s*:\\s*0\\b"}
+      ],
+      "extract_variables": [
+        {"name": "kuro_signed", "from": "content", "re": "\\{(?=[^{}]*\"remark\"\\s*:\\s*\"用户签到\")[^{}]*\"completeTimes\"\\s*:\\s*(1)\\b"}
+      ]
+    }
+  },
+  {
+    "comment": "回查最新库洛币余额。",
+    "request": {
+      "method": "POST",
+      "url": "https://api.kurobbs.com/encourage/gold/getTotalGold",
+      "headers": [
+        {"name": "User-Agent", "value": "okhttp/3.10.0"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded; charset=UTF-8"},
+        {"name": "source", "value": "h5"},
+        {"name": "devcode", "value": "{{ (token|default('', true))|md5 }}"},
+        {"name": "token", "value": "{{ token }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/x-www-form-urlencoded; charset=UTF-8",
+      "data": ""
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.goldNum", "re": "^[0-9]+$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!200$)"}
+      ],
+      "extract_variables": [
+        {"name": "kuro_gold", "from": "json:data.goldNum", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出不含 token 的库街区签到战报。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=库街区：今日社区签到已确认{% if kuro_days %}（连签 {{ kuro_days }} 天）{% endif %}，当前库洛币 {{ kuro_gold|default('-', true) }}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

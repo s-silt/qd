@@ -1,0 +1,176 @@
+[
+  {
+    "comment": "阿里云盘每日签到与奖励领取。仅需填入本人 refresh_token，自动换取短期 access_token 并支持 RollingSessionJar 轮换持久化 refresh_token。",
+    "request": {
+      "method": "POST",
+      "url": "https://auth.aliyundrive.com/v2/account/token",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json; charset=UTF-8"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json; charset=UTF-8",
+      "data": "{\"grant_type\":\"refresh_token\",\"refresh_token\":{{ refresh_token|default('', true)|tojson }}}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:access_token", "re": "^\"[^\"\\s]+\"$"}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if not (refresh_token|default('', true)|trim) %}(?#缺少refresh_token凭据).*{% else %}$^{% endif %}"},
+        {"from": "json:access_token", "re": "^(?!\"[^\"\\s]+\"$)"},
+        {"from": "content", "re": "(?i:InvalidParameter\\.RefreshToken|RefreshTokenExpired|未登录|请重新登录|token.*expired)"}
+      ],
+      "extract_variables": [
+        {"name": "ali_nick", "from": "content", "re": "\\A()"},
+        {"name": "access_token", "from": "json:access_token", "re": "^\"([^\"\\s]+)\"$"},
+        {"name": "refresh_token", "from": "json:refresh_token", "re": "^\"([^\"\\s]+)\"$"},
+        {"name": "ali_nick", "from": "json:nick_name", "re": "^\"([^\"]+)\"$"}
+      ]
+    }
+  },
+  {
+    "comment": "查询本月签到记录并同步当日签到状态；若存在未领取的今日奖励（status=normal 且 isReward=false）则进入领奖分支，已领则零额外写请求。",
+    "request": {
+      "method": "POST",
+      "url": "https://member.aliyundrive.com/v1/activity/sign_in_list?_rx-s=mobile",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json"},
+        {"name": "Authorization", "value": "Bearer {{ access_token }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json",
+      "data": "{\"isReward\":false}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:result.signInCount", "re": "^[1-9][0-9]*$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:success", "re": "^(?!true$)"},
+        {"from": "json:result.signInCount", "re": "^(?![1-9][0-9]*$)"},
+        {"from": "content", "re": "(?i:AccessTokenInvalid|Unauthorized|未登录|请先登录)"}
+      ],
+      "extract_variables": [
+        {"name": "ali_unclaimed", "from": "content", "re": "\\A()"},
+        {"name": "ali_reward_name", "from": "content", "re": "\\A()"},
+        {"name": "ali_reward_desc", "from": "content", "re": "\\A()"},
+        {"name": "ali_days", "from": "json:result.signInCount", "re": "^([1-9][0-9]*)$"},
+        {"name": "ali_unclaimed", "from": "content", "re": "\\{(?=[^{}]*\"status\"\\s*:\\s*\"normal\")[^{}]*\"isReward\"\\s*:\\s*(false)\\b"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if ali_unclaimed == 'false' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "领取当日签到奖励，随后回查 sign_in_list 确认不再存在未领取项。",
+    "request": {
+      "method": "POST",
+      "url": "https://member.aliyundrive.com/v1/activity/sign_in_reward?_rx-s=mobile",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json"},
+        {"name": "Authorization", "value": "Bearer {{ access_token }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json",
+      "data": "{\"signInDay\":{{ ali_days }}}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:success", "re": "^true$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:success", "re": "^(?!true$)"},
+        {"from": "content", "re": "(?i:AccessTokenInvalid|Unauthorized|未登录|请先登录)"}
+      ],
+      "extract_variables": [
+        {"name": "ali_reward_name", "from": "json:result.name", "re": "^\"([^\"]+)\"$"},
+        {"name": "ali_reward_desc", "from": "json:result.description", "re": "^\"([^\"]*)\"$"}
+      ]
+    }
+  },
+  {
+    "comment": "领奖后回查 sign_in_list，强制确认所有已签日均已标记 isReward=true。",
+    "request": {
+      "method": "POST",
+      "url": "https://member.aliyundrive.com/v1/activity/sign_in_list?_rx-s=mobile",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json"},
+        {"name": "Authorization", "value": "Bearer {{ access_token }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json",
+      "data": "{\"isReward\":false}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:result.signInCount", "re": "^[1-9][0-9]*$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:success", "re": "^(?!true$)"},
+        {"from": "content", "re": "\\{(?=[^{}]*\"status\"\\s*:\\s*\"normal\")[^{}]*\"isReward\"\\s*:\\s*false\\b"},
+        {"from": "content", "re": "(?i:AccessTokenInvalid|Unauthorized|未登录|请先登录)"}
+      ],
+      "extract_variables": [
+        {"name": "ali_days", "from": "json:result.signInCount", "re": "^([1-9][0-9]*)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出不含 Token 的阿里云盘签到中文战报。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=阿里云盘（{{ ali_nick|default('已授权用户', true)|urlencode }}）：今日已签（本月累计 {{ ali_days }} 天{% if ali_reward_name %}，奖励：{{ (ali_reward_name ~ (ali_reward_desc|default('', true)))|urlencode }}{% endif %}）"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

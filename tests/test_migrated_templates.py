@@ -1,5 +1,6 @@
 """Offline transport contract tests for the 5 migrated protocol templates."""
 
+import hashlib
 import json
 import uuid
 from urllib.parse import parse_qs, urlsplit
@@ -168,20 +169,26 @@ async def test_huayin_negative_cases(monkeypatch, replies, expected_calls, err_p
 
 
 # ---------------------------------------------------------------------------
-# 2. iqiyi-vip-daily.json
+# 2. iqiyi-signin.json
 # ---------------------------------------------------------------------------
 
 IQY_TOKEN = "synthetic_iqiyi_p00001"
-IQY_COOKIE = f"QC005=dev0; P00001={IQY_TOKEN}; P00003=u100"
+IQY_UID = "u100"
+IQY_COOKIE = f"QC005=dev0; P00001={IQY_TOKEN}; P00003={IQY_UID}"
 IQY_GROWTH_INIT = {
     "code": "A00000",
     "msg": "成功",
-    "data": {"level": 5, "growthvalue": 1200, "todayGrowthValue": 10, "deadline": "2027-06-30"},
+    "data": {"level": 5, "growthvalue": 1200, "todayGrowthValue": 0, "deadline": "2027-06-30"},
+}
+IQY_SIGN_OK = {
+    "code": "A00000",
+    "msg": "成功",
+    "data": {"code": "A0000", "msg": "成功", "data": {"signDays": 5, "addGrowthValue": 10}},
 }
 IQY_GROWTH_FINAL = {
     "code": "A00000",
     "msg": "成功",
-    "data": {"level": 5, "growthvalue": 1205, "todayGrowthValue": 15, "deadline": "2027-06-30"},
+    "data": {"level": 5, "growthvalue": 1215, "todayGrowthValue": 15, "deadline": "2027-06-30"},
 }
 
 
@@ -191,13 +198,13 @@ IQY_GROWTH_FINAL = {
         pytest.param(
             {"code": "A00000", "msg": "成功", "data": {"giftName": "白金成长卡"}},
             {"code": "A00000", "msg": "成功", "data": {"title": "5点成长值"}},
-            ("LV5", "1205", "+15", "2027-06-30", "白金成长卡", "5点成长值"),
+            ("LV5", "月累 5 天", "1215", "+15", "2027-06-30", "白金成长卡", "5点成长值"),
             id="awards-returned",
         ),
         pytest.param(
             {"code": "Q00701", "msg": "今日抽奖次数已用完", "data": {}},
             {"code": "Q00700", "msg": "今日抽奖次数已用完"},
-            ("LV5", "1205", "今日抽奖次数已用完"),
+            ("LV5", "1215", "今日抽奖次数已用完"),
             id="already-exhausted-idempotent",
         ),
     ],
@@ -207,6 +214,7 @@ async def test_iqiyi_full_daily_flow_and_uuid4_device(monkeypatch, lotto_reply, 
     seen = []
     replies = [
         IQY_GROWTH_INIT,
+        IQY_SIGN_OK,
         {"code": "A00000", "msg": "成功"},
         {"code": "A00000", "msg": "成功"},
         lotto_reply,
@@ -215,13 +223,26 @@ async def test_iqiyi_full_daily_flow_and_uuid4_device(monkeypatch, lotto_reply, 
         LOG_OK,
     ]
     env = {"variables": {"cookie": IQY_COOKIE}, "session": []}
-    out, _ = await offline_fetcher(monkeypatch, replies, seen).do_fetch(load_tpl("iqiyi-vip-daily.json"), env, proxies=[])
-    assert len(seen) == 7
+    out, _ = await offline_fetcher(monkeypatch, replies, seen).do_fetch(load_tpl("iqiyi-signin.json"), env, proxies=[])
+    assert len(seen) == 8
     assert seen[0].url == f"https://serv.vip.iqiyi.com/vipgrowth/query.action?P00001={IQY_TOKEN}"
-    assert seen[1].url == f"https://pcell.iqiyi.com/lotto/giveTimes?actCode=bcf9d354bc9f677c&timesCode=browseWeb&P00001={IQY_TOKEN}"
-    assert seen[2].url == f"https://pcell.iqiyi.com/lotto/giveTimes?actCode=bcf9d354bc9f677c&timesCode=bookingMovie&P00001={IQY_TOKEN}"
-    assert seen[3].url == f"https://pcell.iqiyi.com/lotto/lottery?actCode=bcf9d354bc9f677c&P00001={IQY_TOKEN}"
-    shake_parts = urlsplit(seen[4].url)
+    sign_parts = urlsplit(seen[1].url)
+    assert (seen[1].method, sign_parts.netloc, sign_parts.path) == (
+        "POST",
+        "community.iqiyi.com",
+        "/openApi/task/execute",
+    )
+    sign_qs = parse_qs(sign_parts.query)
+    raw_sig = (
+        f"agentType=1|agentversion=1.0|appKey=basic_pcw|authCookie={IQY_TOKEN}"
+        f"|qyid=dev0|task_code=natural_month_sign|timestamp={sign_qs['timestamp'][0]}"
+        f"|typeCode=point|userId={IQY_UID}|UKobMjDMsDoScuWOfp6F"
+    )
+    assert sign_qs["sign"] == [hashlib.md5(raw_sig.encode("utf-8")).hexdigest()]
+    assert seen[2].url == f"https://pcell.iqiyi.com/lotto/giveTimes?actCode=bcf9d354bc9f677c&timesCode=browseWeb&P00001={IQY_TOKEN}"
+    assert seen[3].url == f"https://pcell.iqiyi.com/lotto/giveTimes?actCode=bcf9d354bc9f677c&timesCode=bookingMovie&P00001={IQY_TOKEN}"
+    assert seen[4].url == f"https://pcell.iqiyi.com/lotto/lottery?actCode=bcf9d354bc9f677c&P00001={IQY_TOKEN}"
+    shake_parts = urlsplit(seen[5].url)
     assert (shake_parts.scheme, shake_parts.netloc, shake_parts.path) == (
         "https",
         "act.vip.iqiyi.com",
@@ -232,8 +253,8 @@ async def test_iqiyi_full_daily_flow_and_uuid4_device(monkeypatch, lotto_reply, 
     assert shake_qs["version"] == ["15.3.0"]
     assert shake_qs["P00001"] == [IQY_TOKEN]
     assert uuid.UUID(shake_qs["deviceID"][0]).version == 4
-    assert seen[5].url == seen[0].url
-    summary = unicode_content(seen[6])
+    assert seen[6].url == seen[0].url
+    summary = unicode_content(seen[7])
     for part in expected_log_parts:
         assert part in summary
     assert IQY_TOKEN not in summary and IQY_TOKEN not in out["variables"]["__log__"]
@@ -249,12 +270,13 @@ async def test_iqiyi_full_daily_flow_and_uuid4_device(monkeypatch, lotto_reply, 
             IQY_COOKIE,
             [
                 IQY_GROWTH_INIT,
+                IQY_SIGN_OK,
                 {"code": "A00000", "msg": "ok"},
                 {"code": "A00000", "msg": "ok"},
                 {"code": "A00000", "msg": "ok", "data": {}},
                 {"code": "Q00304", "msg": "请先登录"},
             ],
-            5,
+            6,
             "Fail assert|AUTH_EXPIRED",
             id="shake-unauthenticated",
         ),
@@ -262,15 +284,16 @@ async def test_iqiyi_full_daily_flow_and_uuid4_device(monkeypatch, lotto_reply, 
             IQY_COOKIE,
             [
                 IQY_GROWTH_INIT,
+                IQY_SIGN_OK,
                 {"code": "A00000", "msg": "ok"},
                 {"code": "A00000", "msg": "ok"},
                 {"code": "A00000", "msg": "ok", "data": {}},
                 {"code": "A00000", "msg": "成功", "data": {"title": "成长值"}},
-                {"code": "Q00304", "msg": "登录已过期"},
+                IQY_GROWTH_INIT,
             ],
-            6,
-            "Fail assert|AUTH_EXPIRED",
-            id="readback-expired",
+            7,
+            "Fail assert",
+            id="readback-zero-growth-fail-closed",
         ),
     ],
 )
@@ -279,7 +302,7 @@ async def test_iqiyi_negative_cases(monkeypatch, cookie, replies, expected_calls
     seen = []
     env = {"variables": {"cookie": cookie}, "session": []}
     with pytest.raises(Exception, match=err_pattern):
-        await offline_fetcher(monkeypatch, replies, seen).do_fetch(load_tpl("iqiyi-vip-daily.json"), env, proxies=[])
+        await offline_fetcher(monkeypatch, replies, seen).do_fetch(load_tpl("iqiyi-signin.json"), env, proxies=[])
     assert len(seen) == expected_calls
 
 

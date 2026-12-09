@@ -1,6 +1,6 @@
 [
   {
-    "comment": "爱奇艺 VIP 成长值核验与每日摇一摇/白金抽奖（非主签到接口）。只填本人含 P00001 的爱奇艺 cookie；缺失 P00001 或未返回 A00000 时首步即阻断。",
+    "comment": "爱奇艺 VIP 每日主签到（MD5 签名）与摇一摇/白金抽奖闭环。只填本人含 P00001 与 P00003 的爱奇艺 cookie；先查今日成长值，已签只读即停，未签执行主签到与抽奖并回查今日增量。",
     "request": {
       "method": "GET",
       "url": "https://serv.vip.iqiyi.com/vipgrowth/query.action?P00001={{ ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?P00001=', ''))|urlencode }}",
@@ -18,12 +18,22 @@
         {"from": "json:code", "re": "^\"A00000\"$"}
       ],
       "failed_asserts": [
-        {"from": "status", "re": "{% if not ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)) %}(?#Cookie中缺少P00001凭据).*{% else %}$^{% endif %}"},
+        {"from": "status", "re": "{% if not ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)) or not ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00003=[^;\\\\s]+'))|default('', true)) %}(?#Cookie需包含P00001与P00003).*{% else %}$^{% endif %}"},
         {"from": "json:code", "re": "^(?!\"A00000\"$)"},
         {"from": "json:data", "re": "^(?!\\{)"},
+        {"from": "json:data.todayGrowthValue", "re": "^(?!\"?-?[0-9]+\"?$)"},
         {"from": "content", "re": "\"code\"\\s*:\\s*\"Q00304\"|未登录|请先登录|登录已过期|会话已失效"}
       ],
       "extract_variables": [
+        {"name": "final_level", "from": "content", "re": "\\A()"},
+        {"name": "final_growth", "from": "content", "re": "\\A()"},
+        {"name": "final_today_growth", "from": "content", "re": "\\A()"},
+        {"name": "final_deadline", "from": "content", "re": "\\A()"},
+        {"name": "iqy_sign_days", "from": "content", "re": "\\A()"},
+        {"name": "lotto_gift", "from": "content", "re": "\\A()"},
+        {"name": "lotto_msg", "from": "content", "re": "\\A()"},
+        {"name": "shake_gift", "from": "content", "re": "\\A()"},
+        {"name": "shake_msg", "from": "content", "re": "\\A()"},
         {"name": "init_level", "from": "json:data.level", "re": "^\"?([0-9]+)\"?$"},
         {"name": "init_growth", "from": "json:data.growthvalue", "re": "^\"?([0-9]+)\"?$"},
         {"name": "init_today_growth", "from": "json:data.todayGrowthValue", "re": "^\"?(-?[0-9]+)\"?$"},
@@ -32,7 +42,52 @@
     }
   },
   {
-    "comment": "白金活动增次（browseWeb）。断言合法 JSON 业务码并拦截未登录错误。",
+    "request": {
+      "method": "GET",
+      "url": "{% if init_today_growth == '0' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "爱奇艺自然月每日主签到（community.iqiyi.com/openApi/task/execute），使用内置 | md5 过滤器动态计算官方客户端/H5 sign 签名。",
+    "request": {
+      "method": "POST",
+      "url": "https://community.iqiyi.com/openApi/task/execute?{% set p1 = ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?P00001=', '')) %}{% set p3 = ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00003=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?P00003=', '')) %}{% set qyid = (((cookie|default('')|regex_search('(?:^|;\\\\s*)QC005=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?QC005=', '')) or (p1|md5)) %}{% set ts = timestamp_ms() %}{% set raw = 'agentType=1|agentversion=1.0|appKey=basic_pcw|authCookie=' ~ p1 ~ '|qyid=' ~ qyid ~ '|task_code=natural_month_sign|timestamp=' ~ ts ~ '|typeCode=point|userId=' ~ p3 ~ '|UKobMjDMsDoScuWOfp6F' %}agentType=1&agentversion=1.0&appKey=basic_pcw&authCookie={{ p1|urlencode }}&qyid={{ qyid|urlencode }}&sign={{ raw|md5 }}&task_code=natural_month_sign&timestamp={{ ts }}&typeCode=point&userId={{ p3|urlencode }}",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json"},
+        {"name": "Origin", "value": "https://www.iqiyi.com"},
+        {"name": "Referer", "value": "https://www.iqiyi.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json",
+      "data": "{% set p1 = ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?P00001=', '')) %}{% set qyid = (((cookie|default('')|regex_search('(?:^|;\\\\s*)QC005=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?QC005=', '')) or (p1|md5)) %}{\"natural_month_sign\":{\"agentType\":\"1\",\"agentversion\":\"1\",\"authCookie\":{{ p1|tojson }},\"qyid\":{{ qyid|tojson }},\"taskCode\":\"iQIYI_mofhr\",\"verticalCode\":\"iQIYI\"}}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.code", "re": "^\"A00000?\"$"},
+        {"from": "content", "re": "(?:今天已经签|今日已签|已经签过|重复签到)"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!\"A00000\"$)"},
+        {"from": "content", "re": "(?i:Q00304|未登录|请先登录|登录已过期|会话已失效|签名错误|sign error|invalid sign)"}
+      ],
+      "extract_variables": [
+        {"name": "iqy_sign_days", "from": "content", "re": "\"signDays\"\\s*:\\s*\"?([0-9]+)\"?\\b"}
+      ]
+    }
+  },
+  {
+    "comment": "白金活动增次（browseWeb）。",
     "request": {
       "method": "GET",
       "url": "https://pcell.iqiyi.com/lotto/giveTimes?actCode=bcf9d354bc9f677c&timesCode=browseWeb&P00001={{ ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?P00001=', ''))|urlencode }}",
@@ -57,7 +112,7 @@
     }
   },
   {
-    "comment": "白金活动增次（bookingMovie）。断言合法 JSON 业务码并拦截未登录错误。",
+    "comment": "白金活动增次（bookingMovie）。",
     "request": {
       "method": "GET",
       "url": "https://pcell.iqiyi.com/lotto/giveTimes?actCode=bcf9d354bc9f677c&timesCode=bookingMovie&P00001={{ ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?P00001=', ''))|urlencode }}",
@@ -82,7 +137,7 @@
     }
   },
   {
-    "comment": "白金活动抽奖，断言合法 JSON 响应并提取奖品名称 giftName 或提示文案。",
+    "comment": "白金活动抽奖，提取奖品名称 giftName 或提示文案。",
     "request": {
       "method": "GET",
       "url": "https://pcell.iqiyi.com/lotto/lottery?actCode=bcf9d354bc9f677c&P00001={{ ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?P00001=', ''))|urlencode }}",
@@ -104,15 +159,13 @@
         {"from": "content", "re": "未登录|请先登录|登录已过期|会话已失效"}
       ],
       "extract_variables": [
-        {"name": "lotto_gift", "from": "content", "re": "\\A()"},
-        {"name": "lotto_msg", "from": "content", "re": "\\A()"},
         {"name": "lotto_gift", "from": "content", "re": "\"giftName\"\\s*:\\s*\"([^\"]+)\""},
         {"name": "lotto_msg", "from": "json:msg", "re": "^\"([^\"]+)\"$"}
       ]
     }
   },
   {
-    "comment": "每日摇一摇抽奖，动态生成 uuid4() 作为 deviceID；仅接受 A00000 或明确抽奖次数用完回执，拦截未登录与风控验证。",
+    "comment": "每日摇一摇抽奖，动态生成 uuid4() 作为 deviceID。",
     "request": {
       "method": "GET",
       "url": "https://act.vip.iqiyi.com/shake-api/lottery?P00001={{ ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?P00001=', ''))|urlencode }}&deviceID={{ uuid4() }}&version=15.3.0&actCode=0k9GkUcjqqj4tne8",
@@ -136,15 +189,13 @@
         {"from": "content", "re": "未登录|请先登录|登录已过期|会话已失效"}
       ],
       "extract_variables": [
-        {"name": "shake_gift", "from": "content", "re": "\\A()"},
-        {"name": "shake_msg", "from": "content", "re": "\\A()"},
         {"name": "shake_gift", "from": "content", "re": "\"(?:title|awardName|giftName)\"\\s*:\\s*\"([^\"]+)\""},
         {"name": "shake_msg", "from": "json:msg", "re": "^\"([^\"]+)\"$"}
       ]
     }
   },
   {
-    "comment": "抽奖后回查 VIP 成长值与今日增量，确认会话持续有效并读取最新数值。",
+    "comment": "主签到与抽奖后回查 VIP 成长值，强制断言今日成长增量 todayGrowthValue 为正整数。",
     "request": {
       "method": "GET",
       "url": "https://serv.vip.iqiyi.com/vipgrowth/query.action?P00001={{ ((cookie|default('')|regex_search('(?:^|;\\\\s*)P00001=[^;\\\\s]+'))|default('', true)|regex_replace('^.*?P00001=', ''))|urlencode }}",
@@ -159,23 +210,37 @@
     "rule": {
       "success_asserts": [
         {"from": "status", "re": "^200$"},
-        {"from": "json:code", "re": "^\"A00000\"$"}
+        {"from": "json:data.todayGrowthValue", "re": "^\"?[1-9][0-9]*\"?$"}
       ],
       "failed_asserts": [
         {"from": "json:code", "re": "^(?!\"A00000\"$)"},
         {"from": "json:data", "re": "^(?!\\{)"},
+        {"from": "json:data.todayGrowthValue", "re": "^(?!\"?[1-9][0-9]*\"?$)"},
         {"from": "content", "re": "\"code\"\\s*:\\s*\"Q00304\"|未登录|请先登录|登录已过期|会话已失效"}
       ],
       "extract_variables": [
         {"name": "final_level", "from": "json:data.level", "re": "^\"?([0-9]+)\"?$"},
         {"name": "final_growth", "from": "json:data.growthvalue", "re": "^\"?([0-9]+)\"?$"},
-        {"name": "final_today_growth", "from": "json:data.todayGrowthValue", "re": "^\"?(-?[0-9]+)\"?$"},
+        {"name": "final_today_growth", "from": "json:data.todayGrowthValue", "re": "^\"?([1-9][0-9]*)\"?$"},
         {"name": "final_deadline", "from": "json:data.deadline", "re": "^\"?([^\"{}]+)\"?$"}
       ]
     }
   },
   {
-    "comment": "输出不含 P00001/Cookie 的爱奇艺 VIP 成长值与抽奖回执摘要。",
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出不含 P00001/P00003/Cookie 的爱奇艺 VIP 签到摘要。",
     "request": {
       "method": "POST",
       "url": "api://util/unicode",
@@ -183,7 +248,7 @@
         {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
       ],
       "cookies": [],
-      "data": "html_unescape=false&content=爱奇艺VIP(LV{{ final_level|default(init_level, true)|default('-', true) }})：成长值 {{ final_growth|default(init_growth, true)|default('-', true) }}（今日 %2B{{ final_today_growth|default(init_today_growth, true)|default('0', true) }}，到期 {{ final_deadline|default(vip_deadline, true)|default('-', true)|urlencode }}），白金抽奖：{{ (lotto_gift or lotto_msg)|default('无新奖品', true)|urlencode }}，每日摇一摇：{{ (shake_gift or shake_msg)|default('已完成', true)|urlencode }}"
+      "data": "html_unescape=false&content=爱奇艺VIP(LV{{ final_level|default(init_level, true)|default('-', true) }})：今日已签{% if iqy_sign_days %}（月累 {{ iqy_sign_days }} 天）{% endif %}，成长值 {{ final_growth|default(init_growth, true)|default('-', true) }}（今日 %2B{{ final_today_growth|default(init_today_growth, true)|default('0', true) }}，到期 {{ final_deadline|default(vip_deadline, true)|default('-', true)|urlencode }}）{% if lotto_gift or lotto_msg %}，白金抽奖：{{ (lotto_gift or lotto_msg)|urlencode }}{% endif %}{% if shake_gift or shake_msg %}，摇一摇：{{ (shake_gift or shake_msg)|urlencode }}{% endif %}"
     },
     "rule": {
       "success_asserts": [

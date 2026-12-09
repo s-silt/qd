@@ -1,0 +1,283 @@
+[
+  {
+    "comment": "哔哩哔哩直播与漫画双端每日签到。首步经 nav 严格校验登录态，随后分别先查后签并在写操作后回查状态确认。",
+    "request": {
+      "method": "GET",
+      "url": "https://api.bilibili.com/x/web-interface/nav",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Referer", "value": "https://www.bilibili.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.isLogin", "re": "^true$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!0$)"},
+        {"from": "json:data.isLogin", "re": "^(?!true$)"},
+        {"from": "content", "re": "(?i:账号未登录|未登录|请先登录)"}
+      ],
+      "extract_variables": [
+        {"name": "bili_live_txt", "from": "content", "re": "\\A()"},
+        {"name": "bili_uname", "from": "json:data.uname", "re": "^\"([^\"]+)\"$"}
+      ]
+    }
+  },
+  {
+    "comment": "查询 B 站直播当日签到状态（status: 0 未签，1 已签）。",
+    "request": {
+      "method": "GET",
+      "url": "https://api.live.bilibili.com/xlive/web-ucenter/v1/sign/WebGetSignInfo",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Referer", "value": "https://live.bilibili.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.status", "re": "^(?:0|1)$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!0$)"},
+        {"from": "json:data.status", "re": "^(?!(?:0|1)$)"}
+      ],
+      "extract_variables": [
+        {"name": "bili_live_st", "from": "json:data.status", "re": "^(0|1)$"},
+        {"name": "bili_live_days", "from": "json:data.hadSignDays", "re": "^([0-9]+)$"},
+        {"name": "bili_live_txt", "from": "json:data.text", "re": "^\"([^\"]+)\"$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if bili_live_st == '0' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "执行 B 站直播签到（仅接受 0 成功或 1011040 今日已签），随后回查 WebGetSignInfo。",
+    "request": {
+      "method": "GET",
+      "url": "https://api.live.bilibili.com/xlive/web-ucenter/v1/sign/DoSign",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Referer", "value": "https://live.bilibili.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:code", "re": "^(?:0|1011040)$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!(?:0|1011040)$)"},
+        {"from": "content", "re": "(?i:账号未登录|未登录|请先登录)"}
+      ],
+      "extract_variables": [
+        {"name": "bili_live_txt", "from": "json:data.text", "re": "^\"([^\"]+)\"$"},
+        {"name": "bili_live_days", "from": "json:data.hadSignDays", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "comment": "直播签到后回查 WebGetSignInfo，强制确认 status 已变为 1。",
+    "request": {
+      "method": "GET",
+      "url": "https://api.live.bilibili.com/xlive/web-ucenter/v1/sign/WebGetSignInfo",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Referer", "value": "https://live.bilibili.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.status", "re": "^1$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!0$)"},
+        {"from": "json:data.status", "re": "^(?!1$)"}
+      ],
+      "extract_variables": [
+        {"name": "bili_live_st", "from": "json:data.status", "re": "^(1)$"},
+        {"name": "bili_live_days", "from": "json:data.hadSignDays", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "查询哔哩哔哩漫画当日签到状态（status: 0 未签，1 已签）。",
+    "request": {
+      "method": "POST",
+      "url": "https://manga.bilibili.com/twirp/activity.v1.Activity/GetClockInInfo",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"},
+        {"name": "Origin", "value": "https://manga.bilibili.com"},
+        {"name": "Referer", "value": "https://manga.bilibili.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/x-www-form-urlencoded",
+      "data": "platform=android"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.status", "re": "^(?:0|1)$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!0$)"},
+        {"from": "json:data.status", "re": "^(?!(?:0|1)$)"}
+      ],
+      "extract_variables": [
+        {"name": "bili_manga_st", "from": "json:data.status", "re": "^(0|1)$"},
+        {"name": "bili_manga_days", "from": "json:data.day_count", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if bili_manga_st == '0' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "执行哔哩哔哩漫画 ClockIn 签到，随后回查 GetClockInInfo。",
+    "request": {
+      "method": "POST",
+      "url": "https://manga.bilibili.com/twirp/activity.v1.Activity/ClockIn",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"},
+        {"name": "Origin", "value": "https://manga.bilibili.com"},
+        {"name": "Referer", "value": "https://manga.bilibili.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/x-www-form-urlencoded",
+      "data": "platform=android"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:code", "re": "^0$"},
+        {"from": "json:msg", "re": "(?i:clockin is duplicate|已签到)"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?i:未登录|请先登录|unauthorized)"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "漫画签到后回查 GetClockInInfo，强制确认 status 已变为 1。",
+    "request": {
+      "method": "POST",
+      "url": "https://manga.bilibili.com/twirp/activity.v1.Activity/GetClockInInfo",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"},
+        {"name": "Origin", "value": "https://manga.bilibili.com"},
+        {"name": "Referer", "value": "https://manga.bilibili.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/x-www-form-urlencoded",
+      "data": "platform=android"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.status", "re": "^1$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!0$)"},
+        {"from": "json:data.status", "re": "^(?!1$)"}
+      ],
+      "extract_variables": [
+        {"name": "bili_manga_st", "from": "json:data.status", "re": "^(1)$"},
+        {"name": "bili_manga_days", "from": "json:data.day_count", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "生成无凭据泄露的 B 站直播与漫画签到战报。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=哔哩哔哩（{{ bili_uname|default('-', true)|urlencode }}）：直播已签（月累 {{ bili_live_days|default('-', true) }} 天{% if bili_live_txt %}，奖励 {{ bili_live_txt|urlencode }}{% endif %}），漫画已签（连签 {{ bili_manga_days|default('-', true) }} 天）"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

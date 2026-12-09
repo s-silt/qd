@@ -1,0 +1,142 @@
+[
+  {
+    "comment": "Discuz! zqlj_sign 打卡插件通用模板（如飞牛社区 club.fnnas.com 等）。填入 HTTPS 论坛地址 base_url 与登录态 cookie；先查状态，已打零写请求，待打提交同页 sign 参数并回查确认。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/plugin.php?id=zqlj_sign",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": ">\\s*今日已打卡\\s*<"},
+        {"from": "content", "re": "href\\s*=\\s*[\"'][^\"']*plugin\\.php\\?id=zqlj_sign&(?:amp;)?sign=[0-9a-zA-Z]{6,32}[^\"']*[\"'][^<>]*>\\s*点击打卡\\s*<"}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if (base_url|default('', true)|trim).lower().startswith('http://') or not (base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '')) or not (cookie|default('', true)|trim) %}(?#必须填写HTTPS站点base_url与cookie).*{% else %}$^{% endif %}"},
+        {"from": "content", "re": "(?s)\\A(?!.*?(?:action=logout|退出))"},
+        {"from": "content", "re": "(?i)\\bdiscuz_uid\\s*=\\s*[\"']?0[\"']?(?:\\b|[,;])|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|<form\\b[^<>]*action\\s*=\\s*[\"'][^\"']*mod=logging[^\"']*action=login|您需要先登录|请先登录|尚未登录|未登录|来路不正确|非法请求|请完成人机验证|<title>\\s*(?:安全验证|验证码|用户登录|登录|just a moment)"},
+        {"from": "content", "re": "(?s)(?=.*?>\\s*今日已打卡\\s*<).*?>\\s*点击打卡\\s*<"}
+      ],
+      "extract_variables": [
+        {"name": "zqlj_sign", "from": "content", "re": "\\A()"},
+        {"name": "zqlj_streak", "from": "content", "re": "\\A()"},
+        {"name": "zqlj_total", "from": "content", "re": "\\A()"},
+        {"name": "zqlj_msg", "from": "content", "re": "\\A()"},
+        {"name": "zqlj_sign", "from": "content", "re": "href\\s*=\\s*[\"'][^\"']*plugin\\.php\\?id=zqlj_sign&(?:amp;)?sign=([0-9a-zA-Z]{6,32})[^\"']*[\"'][^<>]*>\\s*点击打卡\\s*<"},
+        {"name": "zqlj_streak", "from": "content", "re": "连续打卡\\s*[：:]?\\s*(?:<[^<>]+>\\s*)*([0-9]+)\\s*(?:<[^<>]+>\\s*)*天"},
+        {"name": "zqlj_total", "from": "content", "re": "累计打卡\\s*[：:]?\\s*(?:<[^<>]+>\\s*)*([0-9]+)\\s*(?:<[^<>]+>\\s*)*天"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if zqlj_sign %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "仅在待打卡分支提交同页提取的 zqlj_sign 打卡参数。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/plugin.php?id=zqlj_sign&sign={{ zqlj_sign }}",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Referer", "value": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/plugin.php?id=zqlj_sign"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:恭喜您，打卡成功|打卡成功|您今日已经打过卡|今日已打卡)"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?i)\\bdiscuz_uid\\s*=\\s*[\"']?0[\"']?(?:\\b|[,;])|您需要先登录|请先登录|尚未登录|未登录|来路不正确|非法请求|参数错误|打卡失败|请完成人机验证|<title>\\s*(?:安全验证|验证码|just a moment)"}
+      ],
+      "extract_variables": [
+        {"name": "zqlj_msg", "from": "content", "re": "(恭喜您，打卡成功[^<\\r\\n]{0,40}|打卡成功[^<\\r\\n]{0,40})"}
+      ]
+    }
+  },
+  {
+    "comment": "提交后回查 zqlj_sign 打卡页，强制断言出现今日已打卡且不再出现点击打卡按钮。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/plugin.php?id=zqlj_sign",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": ">\\s*今日已打卡\\s*<"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?s)\\A(?!.*?(?:action=logout|退出))"},
+        {"from": "content", "re": ">\\s*点击打卡\\s*<"},
+        {"from": "content", "re": "(?i)\\bdiscuz_uid\\s*=\\s*[\"']?0[\"']?(?:\\b|[,;])|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|您需要先登录|请先登录|尚未登录|未登录|请完成人机验证"}
+      ],
+      "extract_variables": [
+        {"name": "zqlj_streak", "from": "content", "re": "连续打卡\\s*[：:]?\\s*(?:<[^<>]+>\\s*)*([0-9]+)\\s*(?:<[^<>]+>\\s*)*天"},
+        {"name": "zqlj_total", "from": "content", "re": "累计打卡\\s*[：:]?\\s*(?:<[^<>]+>\\s*)*([0-9]+)\\s*(?:<[^<>]+>\\s*)*天"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出不含 Cookie 的 Discuz! zqlj_sign 打卡战报。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=Discuz!(zqlj)：{{ zqlj_msg|default('今日已打卡', true)|urlencode }}{% if zqlj_streak %}，连续 {{ zqlj_streak }} 天{% endif %}{% if zqlj_total %}，累计 {{ zqlj_total }} 天{% endif %}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

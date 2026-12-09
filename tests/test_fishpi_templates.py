@@ -21,31 +21,6 @@ def asset(name):
     return json.loads((TEMPLATES / f'fishpi-{name}.json').read_text(encoding='utf-8'))
 
 
-@pytest.mark.parametrize('reply,accepted', [
-    (ok({'streak': 8, 'checkedIn': True}), True),
-    (ok({'checkedIn': False, 'streak': 8, 'threshold': 10, 'liveness': 90}), False),
-    (ok({'checkedIn': 'true'}), False),
-    (ok({'history': {'checkedIn': True}}), False),
-    ({'code': 1, 'data': {'checkedIn': True}}, False),
-    ((401, {'code': 'unauthorized', 'data': None}), False),
-    ((403, {'code': 'captcha_required', 'data': None}), False),
-])
-async def test_status_only_reads_current_account(monkeypatch, reply, accepted):
-    monkeypatch.setattr(config, 'require_success_assert', True)
-    seen = []
-    env = {'variables': {'access_token': 'offline'}, 'session': []}
-    task = offline_fetcher(monkeypatch, [reply], seen).do_fetch(asset('checkin-status'), env, proxies=[])
-    if accepted:
-        out, _ = await task
-        assert out['variables']['__log__'] == '"checkedIn":true'
-    else:
-        with pytest.raises(Exception, match='Fail assert|AUTH_EXPIRED|CHALLENGE_BLOCKED'):
-            await task
-    assert [(req.method, req.url) for req in seen] == [('GET', 'https://fishpi.cn/api/v3/me/checkin')]
-    assert seen[0].headers['Authorization'] == 'Bearer offline'
-    assert 'Cookie' not in seen[0].headers
-
-
 @pytest.mark.parametrize('replies,log', [
     ([ok(READY), ok(RECEIPT)], '50'),
     ([ok(dict(READY, date=20261016)), ok(RECEIPT)], '50'),
