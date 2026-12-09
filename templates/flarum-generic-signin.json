@@ -1,0 +1,187 @@
+[
+  {
+    "comment": "Flarum 社区（安装 flarum-ext-checkin / ziven-checkin 插件）通用每日签到。填入 HTTPS 站点地址 base_url 与登录态 cookie；首页提取本人 UID 与 CSRF，先查 /api/users/{uid} 的 canCheckin，仅 true 时提交签到并回查确认 canCheckin == false。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"session\"\\s*:\\s*\\{(?=[^{}]*\"userId\"\\s*:\\s*[1-9][0-9]*\\s*[,}])[^{}]*\"csrfToken\"\\s*:\\s*\"[^\"\\s\\\\]+\""}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if (base_url|default('', true)|trim).lower().startswith('http://') or not (base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '')) or not (cookie|default('', true)|trim) %}(?#必须填写HTTPS站点base_url与cookie).*{% else %}$^{% endif %}"},
+        {"from": "content", "re": "\"session\"\\s*:\\s*\\{[^{}]*\"userId\"\\s*:\\s*0\\b"},
+        {"from": "content", "re": "(?i)just a moment|cf-browser-verification|verify you are human|请完成人机验证|<title>[^<]*(?:安全验证|just a moment)"}
+      ],
+      "extract_variables": [
+        {"name": "fl_can", "from": "content", "re": "\\A()"},
+        {"name": "fl_streak", "from": "content", "re": "\\A()"},
+        {"name": "fl_total", "from": "content", "re": "\\A()"},
+        {"name": "fl_money", "from": "content", "re": "\\A()"},
+        {"name": "fl_user", "from": "content", "re": "\\A()"},
+        {"name": "fl_uid", "from": "content", "re": "\"session\"\\s*:\\s*\\{[^{}]*\"userId\"\\s*:\\s*([1-9][0-9]*)\\s*[,}]"},
+        {"name": "fl_csrf", "from": "content", "re": "\"session\"\\s*:\\s*\\{[^{}]*\"csrfToken\"\\s*:\\s*\"([^\"\\s\\\\]+)\""}
+      ]
+    }
+  },
+  {
+    "comment": "查询本人 Flarum 用户资源，核验当前 canCheckin 状态；已签（false）零写请求。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/api/users/{{ fl_uid }}",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/vnd.api+json, application/json"},
+        {"name": "X-CSRF-Token", "value": "{{ fl_csrf }}"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.attributes.canCheckin", "re": "^(?:true|false)$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:errors", "re": ".+"},
+        {"from": "json:data.type", "re": "^(?!\"users\"$)"},
+        {"from": "json:data.id", "re": "^(?!\"{{ fl_uid }}\"$)"},
+        {"from": "json:data.attributes.canCheckin", "re": "^(?!(?:true|false)$)"}
+      ],
+      "extract_variables": [
+        {"name": "fl_can", "from": "json:data.attributes.canCheckin", "re": "^(true|false)$"},
+        {"name": "fl_streak", "from": "json:data.attributes.totalContinuousCheckIn", "re": "^([0-9]+)$"},
+        {"name": "fl_total", "from": "json:data.attributes.totalCheckinCount", "re": "^([0-9]+)$"},
+        {"name": "fl_money", "from": "json:data.attributes.money", "re": "^(-?[0-9]+(?:\\.[0-9]+)?)$"},
+        {"name": "fl_user", "from": "json:data.attributes.username", "re": "^\"([^\"]+)\"$"},
+        {"name": "fl_user", "from": "json:data.attributes.displayName", "re": "^\"([^\"]+)\"$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if fl_can == 'true' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "按 Flarum 前端原生协议以 POST + X-HTTP-Method-Override: PATCH 提交本人 canCheckin=false 签到。",
+    "request": {
+      "method": "POST",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/api/users/{{ fl_uid }}",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/vnd.api+json, application/json"},
+        {"name": "Content-Type", "value": "application/json; charset=UTF-8"},
+        {"name": "X-CSRF-Token", "value": "{{ fl_csrf }}"},
+        {"name": "X-HTTP-Method-Override", "value": "PATCH"},
+        {"name": "X-Requested-With", "value": "XMLHttpRequest"},
+        {"name": "Origin", "value": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}"},
+        {"name": "Referer", "value": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json; charset=UTF-8",
+      "data": "{\"data\":{\"type\":\"users\",\"id\":\"{{ fl_uid }}\",\"attributes\":{\"canCheckin\":false}}}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.attributes.canCheckin", "re": "^false$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:errors", "re": ".+"},
+        {"from": "json:data.type", "re": "^(?!\"users\"$)"},
+        {"from": "json:data.id", "re": "^(?!\"{{ fl_uid }}\"$)"},
+        {"from": "json:data.attributes.canCheckin", "re": "^(?!false$)"}
+      ],
+      "extract_variables": [
+        {"name": "fl_streak", "from": "json:data.attributes.totalContinuousCheckIn", "re": "^([0-9]+)$"},
+        {"name": "fl_total", "from": "json:data.attributes.totalCheckinCount", "re": "^([0-9]+)$"},
+        {"name": "fl_money", "from": "json:data.attributes.money", "re": "^(-?[0-9]+(?:\\.[0-9]+)?)$"}
+      ]
+    }
+  },
+  {
+    "comment": "提交后回查本人 /api/users/{uid} 资源，强制确认 canCheckin 已落库为 false。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/api/users/{{ fl_uid }}",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "application/vnd.api+json, application/json"},
+        {"name": "X-CSRF-Token", "value": "{{ fl_csrf }}"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.attributes.canCheckin", "re": "^false$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:errors", "re": ".+"},
+        {"from": "json:data.type", "re": "^(?!\"users\"$)"},
+        {"from": "json:data.id", "re": "^(?!\"{{ fl_uid }}\"$)"},
+        {"from": "json:data.attributes.canCheckin", "re": "^(?!false$)"}
+      ],
+      "extract_variables": [
+        {"name": "fl_streak", "from": "json:data.attributes.totalContinuousCheckIn", "re": "^([0-9]+)$"},
+        {"name": "fl_total", "from": "json:data.attributes.totalCheckinCount", "re": "^([0-9]+)$"},
+        {"name": "fl_money", "from": "json:data.attributes.money", "re": "^(-?[0-9]+(?:\\.[0-9]+)?)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出不含 Cookie/CSRF 的 Flarum 签到战报。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=Flarum签到（{{ fl_user|default('UID:' ~ fl_uid, true)|urlencode }}）：今日已签（连签 {{ fl_streak|default('-', true) }} 天{% if fl_total %}，累计 {{ fl_total }} 天{% endif %}{% if fl_money %}，资产 {{ fl_money }}{% endif %}）"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

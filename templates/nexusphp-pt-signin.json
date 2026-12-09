@@ -1,0 +1,113 @@
+[
+  {
+    "comment": "NexusPHP 架构 PT 站点通用每日魔力值签到。填入 HTTPS 站点地址 base_url 与登录态 cookie；请求 /attendance.php 并严格拦截 login.php、未登录与人机验证盾页；首次签到后自动回查 /attendance.php 确认落库。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/attendance.php",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:这是您的第|這是您的第)\\s*(?:<[^<>]+>\\s*)*[0-9]+\\s*(?:<[^<>]+>\\s*)*(?:次签到|次簽到)"},
+        {"from": "content", "re": "(?:今天已经签到|今日已签到|今天已經簽到|请勿重复刷新|請勿重複刷新|[签簽]到已得\\s*[0-9]+)"}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if (base_url|default('', true)|trim).lower().startswith('http://') or not (base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '')) or not (cookie|default('', true)|trim) %}(?#必须填写HTTPS站点base_url与cookie).*{% else %}$^{% endif %}"},
+        {"from": "header-location", "re": "(?i)(?:login|takelogin)\\.php"},
+        {"from": "content", "re": "(?s)\\A(?!.*?logout\\.php)"},
+        {"from": "content", "re": "(?i)<form\\b[^<>]*action\\s*=\\s*[\"'][^\"']*takelogin\\.php|<img\\b[^<>]*src\\s*=\\s*[\"'][^\"']*image\\.php|just a moment|cf-browser-verification|verify you are human|请先登录|尚未登录|未登录|请完成人机验证|安全验证|<title>[^<]*(?:登录|登入|login|sign in|安全验证|just a moment)"}
+      ],
+      "extract_variables": [
+        {"name": "pt_fresh", "from": "content", "re": "\\A()"},
+        {"name": "pt_total", "from": "content", "re": "\\A()"},
+        {"name": "pt_streak", "from": "content", "re": "\\A()"},
+        {"name": "pt_bonus", "from": "content", "re": "\\A()"},
+        {"name": "pt_fresh", "from": "content", "re": "(这是您的第|這是您的第)"},
+        {"name": "pt_total", "from": "content", "re": "(?:这是您的第|這是您的第)\\s*(?:<[^<>]+>\\s*)*([0-9]+)"},
+        {"name": "pt_streak", "from": "content", "re": "(?:已连续签到|已連續簽到|连续签到|連續簽到)\\s*[：:]?\\s*(?:<[^<>]+>\\s*)*([0-9]+)"},
+        {"name": "pt_bonus", "from": "content", "re": "(?:本次签到获得|本次簽到獲得|[签簽]到已得)\\s*(?:<[^<>]+>\\s*)*([0-9]+(?:\\.[0-9]+)?)"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if pt_fresh %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "首次触发签到后回查 /attendance.php，强制确认已落库为今日已签状态。",
+    "request": {
+      "method": "GET",
+      "url": "https://{% if not (base_url|default('', true)|trim).lower().startswith('http://') %}{{ base_url|default('', true)|trim|regex_replace('^https://', '')|regex_replace('/+$', '') }}{% endif %}/attendance.php",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:今天已经签到|今日已签到|今天已經簽到|请勿重复刷新|請勿重複刷新|[签簽]到已得\\s*[0-9]+)"}
+      ],
+      "failed_asserts": [
+        {"from": "header-location", "re": "(?i)(?:login|takelogin)\\.php"},
+        {"from": "content", "re": "(?s)\\A(?!.*?logout\\.php)"},
+        {"from": "content", "re": "(?i)<form\\b[^<>]*action\\s*=\\s*[\"'][^\"']*takelogin\\.php|just a moment|cf-browser-verification|请先登录|尚未登录|未登录|请完成人机验证"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出不含 Cookie 的 NexusPHP PT 魔力值签到摘要。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=NexusPHP签到：今日已签{% if pt_bonus %}（本次 %2B{{ pt_bonus }} 魔力值）{% endif %}{% if pt_streak %}，连签 {{ pt_streak }} 天{% endif %}{% if pt_total %}，累计 {{ pt_total }} 次{% endif %}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

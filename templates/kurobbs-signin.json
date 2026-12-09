@@ -1,6 +1,6 @@
 [
   {
-    "comment": "库街区（鸣潮/战双官方社区）每日签到。仅填本人 auth_token（变量 token）；先查库洛币与社区每日任务状态，已签零写请求，未签提交并回查完成度与最新余额。",
+    "comment": "库街区（鸣潮/战双官方社区与游戏双端）每日签到。仅填本人 auth_token（变量 token）即可完成社区库洛币打卡；若同时填写 role_id 与 user_id（可选 game_id 默认 3 鸣潮 / 2 战双、server_id），将串联游戏角色每日签到与回查。",
     "request": {
       "method": "POST",
       "url": "https://api.kurobbs.com/encourage/gold/getTotalGold",
@@ -29,6 +29,8 @@
       ],
       "extract_variables": [
         {"name": "kuro_days", "from": "content", "re": "\\A()"},
+        {"name": "kuro_game_days", "from": "content", "re": "\\A()"},
+        {"name": "kuro_game_signed", "from": "content", "re": "\\A()"},
         {"name": "kuro_gold", "from": "json:data.goldNum", "re": "^([0-9]+)$"}
       ]
     }
@@ -183,6 +185,152 @@
     }
   },
   {
+    "request": {
+      "method": "GET",
+      "url": "{% if role_id and user_id %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "填写 role_id 与 user_id 时先查游戏角色今日签到状态（initSignInV2 的 isSigIn）；已签零写请求。",
+    "request": {
+      "method": "POST",
+      "url": "https://api.kurobbs.com/encourage/signIn/initSignInV2",
+      "headers": [
+        {"name": "User-Agent", "value": "okhttp/3.10.0"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded; charset=UTF-8"},
+        {"name": "source", "value": "android"},
+        {"name": "devcode", "value": "{{ (token|default('', true))|md5 }}"},
+        {"name": "token", "value": "{{ token }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/x-www-form-urlencoded; charset=UTF-8",
+      "data": "gameId={{ (game_id|default('3', true))|urlencode }}&serverId={{ (server_id|default('76402e5b20be2c39f095a152090afddc', true))|urlencode }}&roleId={{ role_id|trim|urlencode }}&userId={{ user_id|trim|urlencode }}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.isSigIn", "re": "^(?:true|false)$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!200$)"},
+        {"from": "json:data.isSigIn", "re": "^(?!(?:true|false)$)"},
+        {"from": "content", "re": "(?i:登录已过期|请重新登录|未登录|token.*失效)"}
+      ],
+      "extract_variables": [
+        {"name": "kuro_game_signed", "from": "json:data.isSigIn", "re": "^(true|false)$"},
+        {"name": "kuro_game_days", "from": "json:data.sigInNum", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if kuro_game_signed == 'false' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "提交游戏角色每日签到（200 成功或 1511 重复签到），随后回查 initSignInV2。",
+    "request": {
+      "method": "POST",
+      "url": "https://api.kurobbs.com/encourage/signIn/v2",
+      "headers": [
+        {"name": "User-Agent", "value": "okhttp/3.10.0"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded; charset=UTF-8"},
+        {"name": "source", "value": "android"},
+        {"name": "devcode", "value": "{{ (token|default('', true))|md5 }}"},
+        {"name": "token", "value": "{{ token }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/x-www-form-urlencoded; charset=UTF-8",
+      "data": "gameId={{ (game_id|default('3', true))|urlencode }}&serverId={{ (server_id|default('76402e5b20be2c39f095a152090afddc', true))|urlencode }}&roleId={{ role_id|trim|urlencode }}&userId={{ user_id|trim|urlencode }}&reqMonth={{ (req_month|default(date_time(True, False, 0).split('-')[1], true))|urlencode }}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:code", "re": "^(?:200|1511)$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!(?:200|1511)$)"},
+        {"from": "content", "re": "(?i:登录已过期|请重新登录|未登录|token.*失效)"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "游戏签到后回查 initSignInV2，强制确认 isSigIn 已变为 true。",
+    "request": {
+      "method": "POST",
+      "url": "https://api.kurobbs.com/encourage/signIn/initSignInV2",
+      "headers": [
+        {"name": "User-Agent", "value": "okhttp/3.10.0"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded; charset=UTF-8"},
+        {"name": "source", "value": "android"},
+        {"name": "devcode", "value": "{{ (token|default('', true))|md5 }}"},
+        {"name": "token", "value": "{{ token }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/x-www-form-urlencoded; charset=UTF-8",
+      "data": "gameId={{ (game_id|default('3', true))|urlencode }}&serverId={{ (server_id|default('76402e5b20be2c39f095a152090afddc', true))|urlencode }}&roleId={{ role_id|trim|urlencode }}&userId={{ user_id|trim|urlencode }}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:data.isSigIn", "re": "^true$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:code", "re": "^(?!200$)"},
+        {"from": "json:data.isSigIn", "re": "^(?!true$)"}
+      ],
+      "extract_variables": [
+        {"name": "kuro_game_signed", "from": "json:data.isSigIn", "re": "^(true)$"},
+        {"name": "kuro_game_days", "from": "json:data.sigInNum", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
     "comment": "输出不含 token 的库街区签到战报。",
     "request": {
       "method": "POST",
@@ -191,7 +339,7 @@
         {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
       ],
       "cookies": [],
-      "data": "html_unescape=false&content=库街区：今日社区签到已确认{% if kuro_days %}（连签 {{ kuro_days }} 天）{% endif %}，当前库洛币 {{ kuro_gold|default('-', true) }}"
+      "data": "html_unescape=false&content=库街区：今日社区签到已确认{% if kuro_days %}（连签 {{ kuro_days }} 天）{% endif %}，当前库洛币 {{ kuro_gold|default('-', true) }}{% if kuro_game_days %}，游戏签到已确认（月累 {{ kuro_game_days }} 天）{% endif %}"
     },
     "rule": {
       "success_asserts": [

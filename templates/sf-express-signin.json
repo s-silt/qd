@@ -1,0 +1,219 @@
+[
+  {
+    "comment": "顺丰速运会员每日签到与丰蜜查询。仅填本人 mcs-mimp-web.sf-express.com 登录态 cookie；使用内置 | md5 过滤器动态计算 MCS-MIMP-CORE 签名头，先查积分与状态，未签提交并回查 hasFinishSign=1，最后查询可用丰蜜（零邀请注入）。",
+    "request": {
+      "method": "POST",
+      "url": "https://mcs-mimp-web.sf-express.com/mcs-mimp/commonPost/~memberNonactivity~integralTaskStrategyService~queryPointTaskAndSignFromES",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781 MiniProgramEnv/Windows"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json; charset=UTF-8"},
+        {"name": "platform", "value": "MINI_PROGRAM"},
+        {"name": "sysCode", "value": "MCS-MIMP-CORE"},
+        {"name": "timestamp", "value": "{{ timestamp() }}000"},
+        {"name": "signature", "value": "{{ ('token=wwesldfs29aniversaryvdld29&timestamp=' ~ (timestamp()|string) ~ '000&sysCode=MCS-MIMP-CORE')|md5 }}"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json; charset=UTF-8",
+      "data": "{\"channelType\":\"1\",\"deviceId\":\"{{ (cookie|default('', true)|md5)[:16] }}\"}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:obj.totalPoint", "re": "^[0-9]+$"}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if not (cookie|default('', true)|trim) %}(?#必须填写顺丰会员登录态cookie).*{% else %}$^{% endif %}"},
+        {"from": "json:success", "re": "^(?!true$)"},
+        {"from": "json:obj.totalPoint", "re": "^(?![0-9]+$)"},
+        {"from": "content", "re": "(?i:未登录|请先登录|登录已失效|会话失效|请重新登录|unauthorized)"}
+      ],
+      "extract_variables": [
+        {"name": "sf_signed_pre", "from": "content", "re": "\\A()"},
+        {"name": "sf_days", "from": "content", "re": "\\A()"},
+        {"name": "sf_pkg", "from": "content", "re": "\\A()"},
+        {"name": "sf_already", "from": "content", "re": "\\A()"},
+        {"name": "sf_honey", "from": "content", "re": "\\A()"},
+        {"name": "sf_points", "from": "json:obj.totalPoint", "re": "^([0-9]+)$"},
+        {"name": "sf_signed_pre", "from": "content", "re": "\"hasFinishSign\"\\s*:\\s*(1|true)\\b"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if sf_signed_pre not in ['1', 'true'] %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "提交顺丰会员自动签到领包接口（automaticSignFetchPackage）。",
+    "request": {
+      "method": "POST",
+      "url": "https://mcs-mimp-web.sf-express.com/mcs-mimp/commonPost/~memberNonactivity~integralTaskSignPlusService~automaticSignFetchPackage",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781 MiniProgramEnv/Windows"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json; charset=UTF-8"},
+        {"name": "platform", "value": "MINI_PROGRAM"},
+        {"name": "sysCode", "value": "MCS-MIMP-CORE"},
+        {"name": "timestamp", "value": "{{ timestamp() }}000"},
+        {"name": "signature", "value": "{{ ('token=wwesldfs29aniversaryvdld29&timestamp=' ~ (timestamp()|string) ~ '000&sysCode=MCS-MIMP-CORE')|md5 }}"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json; charset=UTF-8",
+      "data": "{\"comeFrom\":\"vioin\",\"channelFrom\":\"WEIXIN\"}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:obj.countDay", "re": "^[0-9]+$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:success", "re": "^(?!true$)"},
+        {"from": "json:obj.countDay", "re": "^(?![0-9]+$)"},
+        {"from": "content", "re": "(?i:未登录|请先登录|登录已失效|签名错误)"}
+      ],
+      "extract_variables": [
+        {"name": "sf_days", "from": "json:obj.countDay", "re": "^([0-9]+)$"},
+        {"name": "sf_pkg", "from": "content", "re": "\"packetName\"\\s*:\\s*\"([^\"]+)\""},
+        {"name": "sf_already", "from": "json:obj.hasFinishSign", "re": "^(0|1)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if sf_already != '1' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "首次签到提交后回查 automaticSignFetchPackage，强制确认 hasFinishSign 已变为 1。",
+    "request": {
+      "method": "POST",
+      "url": "https://mcs-mimp-web.sf-express.com/mcs-mimp/commonPost/~memberNonactivity~integralTaskSignPlusService~automaticSignFetchPackage",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781 MiniProgramEnv/Windows"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json; charset=UTF-8"},
+        {"name": "platform", "value": "MINI_PROGRAM"},
+        {"name": "sysCode", "value": "MCS-MIMP-CORE"},
+        {"name": "timestamp", "value": "{{ timestamp() }}000"},
+        {"name": "signature", "value": "{{ ('token=wwesldfs29aniversaryvdld29&timestamp=' ~ (timestamp()|string) ~ '000&sysCode=MCS-MIMP-CORE')|md5 }}"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json; charset=UTF-8",
+      "data": "{\"comeFrom\":\"vioin\",\"channelFrom\":\"WEIXIN\"}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:obj.hasFinishSign", "re": "^1$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:success", "re": "^(?!true$)"},
+        {"from": "json:obj.hasFinishSign", "re": "^(?!1$)"}
+      ],
+      "extract_variables": [
+        {"name": "sf_days", "from": "json:obj.countDay", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "查询本人当前可用丰蜜余额（严格置空 inviteUserId，不注入第三方邀请码）。",
+    "request": {
+      "method": "POST",
+      "url": "https://mcs-mimp-web.sf-express.com/mcs-mimp/commonPost/~memberNonactivity~receiveExchangeIndexService~indexData",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781 MiniProgramEnv/Windows"},
+        {"name": "Accept", "value": "application/json, text/plain, */*"},
+        {"name": "Content-Type", "value": "application/json; charset=UTF-8"},
+        {"name": "platform", "value": "MINI_PROGRAM"},
+        {"name": "sysCode", "value": "MCS-MIMP-CORE"},
+        {"name": "timestamp", "value": "{{ timestamp() }}000"},
+        {"name": "signature", "value": "{{ ('token=wwesldfs29aniversaryvdld29&timestamp=' ~ (timestamp()|string) ~ '000&sysCode=MCS-MIMP-CORE')|md5 }}"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": [],
+      "mimeType": "application/json; charset=UTF-8",
+      "data": "{\"inviteUserId\":\"\"}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "json:obj.usableHoney", "re": "^[0-9]+$"}
+      ],
+      "failed_asserts": [
+        {"from": "json:success", "re": "^(?!true$)"},
+        {"from": "json:obj.usableHoney", "re": "^(?![0-9]+$)"}
+      ],
+      "extract_variables": [
+        {"name": "sf_honey", "from": "json:obj.usableHoney", "re": "^([0-9]+)$"}
+      ]
+    }
+  },
+  {
+    "comment": "输出不含 Cookie/手机号的顺丰速运签到与丰蜜战报。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=顺丰速运：今日已签{% if sf_days %}（周累 {{ sf_days }} 天{% if sf_pkg %}，奖励 {{ sf_pkg|urlencode }}{% endif %}）{% endif %}，当前积分 {{ sf_points|default('-', true) }}，可用丰蜜 {{ sf_honey|default('-', true) }}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]

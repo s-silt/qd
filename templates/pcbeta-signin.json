@@ -1,0 +1,268 @@
+[
+  {
+    "comment": "远景论坛（i.pcbeta.com）每日打卡任务纯协议签到，对齐 libs/signin_pcbeta.py 规范。先查新任务列表判断「每日打卡」是否待申请；若已不在新任务列表则核验已完成列表的北京时间当日记录（零写请求），待签时先访问详情页再申请并在已完成列表回查当日时间戳与 PB 奖励。",
+    "request": {
+      "method": "GET",
+      "url": "https://i.pcbeta.com/home.php?mod=task",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Referer", "value": "https://i.pcbeta.com/"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "home\\.php\\?mod=task&(?:amp;)?item=done[\"'][^<>]*>\\s*已完成的任务\\s*</a>"}
+      ],
+      "failed_asserts": [
+        {"from": "status", "re": "{% if not (cookie|default('', true)|trim) %}(?#必须填写远景论坛登录态cookie).*{% else %}$^{% endif %}"},
+        {"from": "content", "re": "(?s)\\A(?!.*?home\\.php\\?mod=task&(?:amp;)?item=done[\"'][^<>]*>\\s*已完成的任务\\s*</a>)"},
+        {"from": "content", "re": "(?i)\\bdiscuz_uid\\s*=\\s*[\"']?0[\"']?(?:\\b|[,;])|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|<form\\b[^<>]*action\\s*=\\s*[\"'][^\"']*mod=logging[^\"']*action=login|您需要先登录|请先登录|尚未登录|未登录|请完成人机验证|<title>\\s*(?:安全验证|验证码|用户登录|登录|just a moment)"}
+      ],
+      "extract_variables": [
+        {"name": "pcb_task_id", "from": "content", "re": "\\A()"},
+        {"name": "pcb_when", "from": "content", "re": "\\A()"},
+        {"name": "pcb_pb", "from": "content", "re": "\\A()"},
+        {"name": "pcb_draw", "from": "content", "re": "\\A()"},
+        {"name": "pcb_task_id", "from": "content", "re": "<a\\b[^<>]*href\\s*=\\s*[\"'][^\"']*home\\.php\\?mod=task&(?:amp;)?do=view&(?:amp;)?id=([1-9][0-9]{0,9})[\"'][^<>]*>\\s*每日打卡\\s*</a>"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if not pcb_task_id %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "新任务列表无「每日打卡」时，只读核验「已完成的任务」是否确有北京时间当日的「每日打卡」完成回执；无当日记录或仅昨日旧记录则失败（零写请求）。",
+    "request": {
+      "method": "GET",
+      "url": "https://i.pcbeta.com/home.php?mod=task&item=done",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Referer", "value": "https://i.pcbeta.com/home.php?mod=task"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?s){% set z = ((timestamp() + 28800) // 86400) + 719468 %}{% set era = z // 146097 %}{% set doe = z - era * 146097 %}{% set yoe = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365 %}{% set y = yoe + era * 400 %}{% set doy = doe - (365 * yoe + yoe // 4 - yoe // 100) %}{% set mp = (5 * doy + 2) // 153 %}{% set d = doy - (153 * mp + 2) // 5 + 1 %}{% set m = mp + (3 if mp < 10 else -9) %}{% set yr = y + (1 if m <= 2 else 0) %}<tr\\b(?:(?!</tr>).)*?href\\s*=\\s*[\"'][^\"']*home\\.php\\?mod=task&(?:amp;)?do=view&(?:amp;)?id=[1-9][0-9]{0,9}[\"'][^<>]*>\\s*每日打卡\\s*</a>(?:(?!</tr>).)*?完成[于於]\\s*[:：]?\\s*(?:<span\\b[^<>]*title\\s*=\\s*[\"'])?(?:今天\\s*|(?:{{ yr }}[-/]0?{{ m }}[-/]0?{{ d }})\\s+)(?:[01]?[0-9]|2[0-3]):[0-5][0-9]"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?i)\\bdiscuz_uid\\s*=\\s*[\"']?0[\"']?(?:\\b|[,;])|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|您需要先登录|请先登录|尚未登录|未登录|请完成人机验证|<title>\\s*(?:安全验证|验证码|用户登录|登录|just a moment)"}
+      ],
+      "extract_variables": [
+        {"name": "pcb_pb", "from": "content", "re": "(?is)<tr\\b(?:(?!</tr>).)*?>\\s*每日打卡\\s*</a>(?:(?!</tr>).)*?(?<![A-Z0-9])PB\\s*(?:币|幣)?\\s*[:：]?\\s*([0-9]{1,9})(?![0-9.,])"},
+        {"name": "pcb_when", "from": "content", "re": "(?s)<tr\\b(?:(?!</tr>).)*?>\\s*每日打卡\\s*</a>(?:(?!</tr>).)*?完成[于於]\\s*[:：]?\\s*(?:<span\\b[^<>]*title\\s*=\\s*[\"'])?((?:今天\\s*|[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}\\s+)(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?)"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if pcb_task_id %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "打开「每日打卡」任务详情页，确认存在同 ID 的「立即申请」入口。",
+    "request": {
+      "method": "GET",
+      "url": "https://i.pcbeta.com/home.php?mod=task&do=view&id={{ pcb_task_id }}",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Referer", "value": "https://i.pcbeta.com/home.php?mod=task"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?s)(?=.*?每日打卡).*?href\\s*=\\s*[\"'][^\"']*home\\.php\\?mod=task&(?:amp;)?do=apply&(?:amp;)?id={{ pcb_task_id }}[\"'][^<>]*>\\s*立即申请\\s*</a>"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?i)\\bdiscuz_uid\\s*=\\s*[\"']?0[\"']?(?:\\b|[,;])|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|您需要先登录|请先登录|尚未登录|未登录|请完成人机验证|<title>\\s*(?:安全验证|验证码|用户登录|登录|just a moment)"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "带详情页 Referer 提交一次「每日打卡」任务申请（最终结果以后续已完成列表当日回执为准）。",
+    "request": {
+      "method": "GET",
+      "url": "https://i.pcbeta.com/home.php?mod=task&do=apply&id={{ pcb_task_id }}",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Referer", "value": "https://i.pcbeta.com/home.php?mod=task&do=view&id={{ pcb_task_id }}"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:任务申请已提交|恭喜您|任务已完成|领取奖励|已申请|messagetext|mod=task)"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?i)\\bdiscuz_uid\\s*=\\s*[\"']?0[\"']?(?:\\b|[,;])|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|您需要先登录|请先登录|尚未登录|未登录|抱歉，您不能申请|申请失败|请完成人机验证|<title>\\s*(?:安全验证|验证码|用户登录|登录|just a moment)"}
+      ],
+      "extract_variables": [
+        {"name": "pcb_draw", "from": "content", "re": "home\\.php\\?mod=task&(?:amp;)?do=(draw)&(?:amp;)?id=[1-9][0-9]{0,9}"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% if pcb_draw == 'draw' %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "若申请页返回需手动领取奖励（do=draw），执行一次领奖请求。",
+    "request": {
+      "method": "GET",
+      "url": "https://i.pcbeta.com/home.php?mod=task&do=draw&id={{ pcb_task_id }}",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Referer", "value": "https://i.pcbeta.com/home.php?mod=task&do=apply&id={{ pcb_task_id }}"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?:恭喜您|任务已成功完成|获得奖励|已完成|messagetext|mod=task)"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?i)您需要先登录|请先登录|尚未登录|未登录|领取失败|请完成人机验证"}
+      ],
+      "extract_variables": []
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "申请后回查「已完成的任务」列表，强制校验同一任务 ID 且「每日打卡」完成时间为北京时间今日，绝不接受昨日记录或其他同名/近似任务。",
+    "request": {
+      "method": "GET",
+      "url": "https://i.pcbeta.com/home.php?mod=task&item=done",
+      "headers": [
+        {"name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"},
+        {"name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+        {"name": "Cache-Control", "value": "no-cache"},
+        {"name": "Referer", "value": "https://i.pcbeta.com/home.php?mod=task&do=view&id={{ pcb_task_id }}"},
+        {"name": "Cookie", "value": "{{ cookie }}"}
+      ],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "(?s){% set z = ((timestamp() + 28800) // 86400) + 719468 %}{% set era = z // 146097 %}{% set doe = z - era * 146097 %}{% set yoe = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365 %}{% set y = yoe + era * 400 %}{% set doy = doe - (365 * yoe + yoe // 4 - yoe // 100) %}{% set mp = (5 * doy + 2) // 153 %}{% set d = doy - (153 * mp + 2) // 5 + 1 %}{% set m = mp + (3 if mp < 10 else -9) %}{% set yr = y + (1 if m <= 2 else 0) %}<tr\\b(?:(?!</tr>).)*?href\\s*=\\s*[\"'][^\"']*home\\.php\\?mod=task&(?:amp;)?do=view&(?:amp;)?id={{ pcb_task_id }}[\"'][^<>]*>\\s*每日打卡\\s*</a>(?:(?!</tr>).)*?完成[于於]\\s*[:：]?\\s*(?:<span\\b[^<>]*title\\s*=\\s*[\"'])?(?:今天\\s*|(?:{{ yr }}[-/]0?{{ m }}[-/]0?{{ d }})\\s+)(?:[01]?[0-9]|2[0-3]):[0-5][0-9]"}
+      ],
+      "failed_asserts": [
+        {"from": "content", "re": "(?i)\\bdiscuz_uid\\s*=\\s*[\"']?0[\"']?(?:\\b|[,;])|<form\\b[^<>]*\\sid\\s*=\\s*[\"']lsform[\"']|您需要先登录|请先登录|尚未登录|未登录|请完成人机验证|<title>\\s*(?:安全验证|验证码|用户登录|登录|just a moment)"}
+      ],
+      "extract_variables": [
+        {"name": "pcb_pb", "from": "content", "re": "(?is)<tr\\b(?:(?!</tr>).)*?>\\s*每日打卡\\s*</a>(?:(?!</tr>).)*?(?<![A-Z0-9])PB\\s*(?:币|幣)?\\s*[:：]?\\s*([0-9]{1,9})(?![0-9.,])"},
+        {"name": "pcb_when", "from": "content", "re": "(?s)<tr\\b(?:(?!</tr>).)*?>\\s*每日打卡\\s*</a>(?:(?!</tr>).)*?完成[于於]\\s*[:：]?\\s*(?:<span\\b[^<>]*title\\s*=\\s*[\"'])?((?:今天\\s*|[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}\\s+)(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?)"}
+      ]
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "{% endif %}",
+      "headers": [],
+      "cookies": []
+    },
+    "rule": {
+      "success_asserts": [],
+      "failed_asserts": [],
+      "extract_variables": []
+    }
+  },
+  {
+    "comment": "输出不含 Cookie 的远景论坛每日打卡中文战报。",
+    "request": {
+      "method": "POST",
+      "url": "api://util/unicode",
+      "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"}
+      ],
+      "cookies": [],
+      "data": "html_unescape=false&content=远景论坛：每日打卡今日已完成{% if pcb_when %}（完成于 {{ pcb_when|urlencode }}）{% endif %}{% if pcb_pb %}，奖励 {{ pcb_pb }} PB币{% endif %}"
+    },
+    "rule": {
+      "success_asserts": [
+        {"from": "status", "re": "^200$"},
+        {"from": "content", "re": "\"状态\"\\s*:\\s*\"200\""}
+      ],
+      "failed_asserts": [],
+      "extract_variables": [
+        {"name": "__log__", "from": "content", "re": "\"转换后\"\\s*:\\s*\"(.*?)\"\\s*[,}]"}
+      ]
+    }
+  }
+]
