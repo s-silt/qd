@@ -105,6 +105,7 @@ class TPLDelHandler(BaseHandler):
 class TPLRunHandler(BaseHandler):
     async def post(self, tplid):
         user = self.current_user
+        self.set_header("X-QD-Result", "failed")
         json_result = self.get_query_argument("format", "") == "json"
         if json_result:
             if not user:
@@ -217,6 +218,7 @@ class TPLRunHandler(BaseHandler):
 
             if tpl:
                 await self.db.tpl.incr_success(tpl['id'], sql_session=sql_session)
+        self.set_header("X-QD-Result", "success")
         if trial:
             return await self.finish(trial.payload(
                 True, None, "实际执行的步骤已通过 QD 判定。",

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlencode
 
-from libs.signin_validation import AUTH_FIELD, WorkbenchError, is_public_signin_query, json_object as _json_object
+from libs.signin_validation import AUTH_FIELD, WorkbenchError, is_public_signin_query
+from libs.signin_validation import json_object as _json_object
 
 MAX_HAR_BYTES = 2 * 1024 * 1024
 MAX_HAR_ENTRIES = 400
@@ -21,14 +23,30 @@ _EXTRA_AUTH_PATH = re.compile(
     r"geetest|cf-chl|cdn-cgi|challenge-platform)(?:$|[/_.-])"
 )
 _PARAM_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
-_BUSINESS_FIELDS = frozenset({
-    "activity_id", "attendance_date", "attendance_id", "campaign_id", "checkin_date",
-    "event_id", "period_id", "round_id", "schedule_id",
-})
+_BUSINESS_FIELDS = frozenset(
+    {
+        "activity_id",
+        "attendance_date",
+        "attendance_id",
+        "campaign_id",
+        "checkin_date",
+        "event_id",
+        "period_id",
+        "round_id",
+        "schedule_id",
+    }
+)
 _BUSINESS_VALUE = r"[A-Za-z0-9_-]{1,40}"
-_CSRF_HEADER_NAMES = {name.lower(): name for name in (
-    "X-CSRF-Token", "X-XSRF-Token", "CSRF-Token", "XSRF-Token", "X-CSRFToken",
-)}
+_CSRF_HEADER_NAMES = {
+    name.lower(): name
+    for name in (
+        "X-CSRF-Token",
+        "X-XSRF-Token",
+        "CSRF-Token",
+        "XSRF-Token",
+        "X-CSRFToken",
+    )
+}
 
 
 def _sanitize_placeholder_name(prefix: str, key: str) -> str:
@@ -41,14 +59,14 @@ def _parse_har_input(har: Any) -> List[Dict[str, Any]]:
         if len(har) > MAX_HAR_BYTES:
             raise WorkbenchError("HAR 文件过大，请仅导出签到相关抓包")
         try:
-            har = har.decode("utf-8")
+            har = har.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
             raise WorkbenchError("HAR 文件编码无效，请使用 UTF-8 JSON") from exc
     if isinstance(har, str):
         if len(har.encode("utf-8")) > MAX_HAR_BYTES:
             raise WorkbenchError("HAR 内容过大，请仅导出签到相关抓包")
         try:
-            har = json.loads(har)
+            har = json.loads(har.removeprefix("\ufeff"))
         except (ValueError, RecursionError) as exc:
             raise WorkbenchError("HAR JSON 格式无效") from exc
 
@@ -72,14 +90,50 @@ def _parse_har_input(har: Any) -> List[Dict[str, Any]]:
     return entries
 
 
-def _add_business_slots(
-    observed: Dict[Tuple[str, str], str], slot: str, pairs: Sequence[Tuple[str, Any]]
-) -> None:
+def request_text(post_data):
+    """Recover form bodies from HAR exporters that only supply ordered params."""
+    text = post_data.get("text")
+    params = post_data.get("params")
+    mime = str(post_data.get("mimeType") or "").partition(";")[0].strip().lower()
+    if text is not None and not isinstance(text, str):
+        raise ValueError("HAR 请求正文格式无效")
+    if text or not params or mime != "application/x-www-form-urlencoded":
+        return text or ""
+    if not isinstance(params, list) or not all(
+        isinstance(pair, dict) and isinstance(pair.get("name"), str) for pair in params
+    ):
+        raise ValueError("HAR 表单参数缺少名称")
+    return urlencode([(pair["name"], pair["value"] if pair.get("value") is not None else "") for pair in params])
+
+
+def response_text(content, limit):
+    """Read embedded HAR text without interpreting binary resources as receipts."""
+    text = content.get("text")
+    if not isinstance(text, str):
+        return ""
+    encoding = content.get("encoding")
+    if not encoding:
+        return text
+    if encoding != "base64" or len(text) > 2 * limit:
+        return ""
+    mime = str(content.get("mimeType") or "").partition(";")[0].strip().lower()
+    if mime and not (mime.startswith("text/") or mime.endswith(("/json", "+json", "/xml", "+xml"))):
+        return ""
+    try:
+        data = base64.b64decode("".join(text.split()), validate=True)
+        return data.decode("utf-8-sig") if len(data) <= limit else ""
+    except ValueError:
+        return ""
+
+
+def _add_business_slots(observed: Dict[Tuple[str, str], str], slot: str, pairs: Sequence[Tuple[str, Any]]) -> None:
     names = [_sanitize_placeholder_name(slot, key) for key, _ in pairs]
     for (key, value), name in zip(pairs, names):
         if (
-            key in _BUSINESS_FIELDS and names.count(name) == 1
-            and isinstance(value, str) and re.fullmatch(_BUSINESS_VALUE, value)
+            key in _BUSINESS_FIELDS
+            and names.count(name) == 1
+            and isinstance(value, str)
+            and re.fullmatch(_BUSINESS_VALUE, value)
         ):
             observed[(slot, key)] = value
 
@@ -87,10 +141,23 @@ def _add_business_slots(
 def _field_template(slot, pairs, observed):
     """Render field names and placeholders. Only unambiguous allowlisted business values can become bindings."""
     fields = []
+    reserved = {_sanitize_placeholder_name(slot, key) for key, _ in pairs}
+    used = set()
     for key, value in pairs:
-        if not _PARAM_KEY_RE.fullmatch(key) or AUTH_FIELD.search(key) or (slot != "query" and _EXTRA_AUTH_PATH.search(key)):
+        if (
+            not _PARAM_KEY_RE.fullmatch(key)
+            or AUTH_FIELD.search(key)
+            or (slot != "query" and _EXTRA_AUTH_PATH.search(key))
+        ):
             return None
-        variable = "{{" + _sanitize_placeholder_name(slot, key)
+        base = _sanitize_placeholder_name(slot, key)
+        name = base
+        suffix = 2
+        while name in used or (name != base and name in reserved):
+            name = f"{base}_{suffix}"
+            suffix += 1
+        used.add(name)
+        variable = "{{" + name
         if slot == "body":
             if value is not None and not isinstance(value, (str, int, float, bool)):
                 return None
@@ -120,9 +187,7 @@ def _build_safe_query_url(
     return origin + path + ("?" + query if query else "")
 
 
-def _build_safe_body(
-    post_data: Any, observed: Dict[Tuple[str, str], str]
-) -> Tuple[Optional[str], Optional[str], bool]:
+def _build_safe_body(post_data: Any, observed: Dict[Tuple[str, str], str]) -> Tuple[Optional[str], Optional[str], bool]:
     invalid = (None, None, False)
     if not post_data:
         return None, None, True
@@ -173,8 +238,10 @@ def _extract_header_placeholders(
     has_cookie, has_auth = bool(cookies) or "cookie" in names, "authorization" in names
     csrf = next((_CSRF_HEADER_NAMES[name] for name in names if name in _CSRF_HEADER_NAMES), None)
     pairs = [
-        ("Content-Type", mime_type), ("Cookie", "{{cookie}}" if has_cookie else None),
-        ("Authorization", "{{authorization}}" if has_auth else None), (csrf, "{{csrf_token}}"),
+        ("Content-Type", mime_type),
+        ("Cookie", "{{cookie}}" if has_cookie else None),
+        ("Authorization", "{{authorization}}" if has_auth else None),
+        (csrf, "{{csrf_token}}"),
     ]
     return [{"name": k, "value": v} for k, v in pairs if k and v], has_cookie, has_auth, True
 
@@ -182,8 +249,11 @@ def _extract_header_placeholders(
 def _draft_request(req, origin, path, parsed, method):
     observed = {}
     public_route = is_public_signin_query(parsed.path, parsed.query)
-    url = (f"{origin}{path}?{parsed.query}" if public_route
-           else _build_safe_query_url(origin, path, parsed.query, observed))
+    url = (
+        f"{origin}{path}?{parsed.query}"
+        if public_route
+        else _build_safe_query_url(origin, path, parsed.query, observed)
+    )
     if url is None:
         return None
     body, mime, ok = _build_safe_body(req.get("postData"), observed)

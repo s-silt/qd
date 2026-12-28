@@ -1,10 +1,10 @@
 """Exercise the PCBeta task workflow in Chromium with intercepted, local HTML."""
 
+import json
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from html import escape
-import json
-import os
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -14,7 +14,6 @@ import pytest
 from libs import signin_pcbeta, signin_workbench
 from libs.signin_recording import record_workflow
 from libs.signin_workbench import VerificationNeeded
-
 
 DAILY_ID = "47"
 OTHER_ID = "81"
@@ -158,7 +157,8 @@ async def test_daily_clicks_exact_detail_once_and_reads_its_own_receipt(task_chr
     assert board.disallowed == []
     assert board.actions == [signin_pcbeta.ORIGIN + DETAIL]
     assert board.paths.index(DETAIL) < board.paths.index(APPLY)
-    assert COMPLETED in board.paths[board.paths.index(APPLY) + 1:]
+    after_apply = board.paths.index(APPLY) + 1
+    assert COMPLETED in board.paths[after_apply:]
     assert "每日打卡" in result and ("完成" in result or "成功" in result)
     assert board.today in result
     reward_text = "".join(result.split())
@@ -251,3 +251,14 @@ async def test_saved_recipe_replay_preserves_already_done_receipt(task_chromium,
     assert "已完成" in result and board.today in result and "PB" in result
     assert returned_state == state
     assert not board.actions and not board.disallowed
+
+
+async def test_yesterdays_receipt_does_not_skip_today(task_chromium):
+    page = await task_chromium.new_page()
+    try:
+        await page.set_content("<p>昨日<span>已签到</span>，今日待打卡</p>")
+        assert not await signin_workbench.success_signal(page)
+        await page.set_content("<p>今日已签到</p>")
+        assert signin_workbench.already_checked(await signin_workbench.success_signal(page))
+    finally:
+        await page.close()

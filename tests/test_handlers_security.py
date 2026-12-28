@@ -104,10 +104,15 @@ class FakeTaskLogTable:
             return [{k: r.get(k) for k in fields} for r in rows]
         return [dict(r) for r in rows]
 
-    async def delete(self, logid, sql_session=None):
-        self.delete_calls.append(logid)
-        for rows in self.logs.values():
-            rows[:] = [r for r in rows if r.get("id") != logid]
+    async def delete_for_task(self, taskid, *, before=None, success=None, sql_session=None):
+        rows = self.logs.get(int(taskid), [])
+        for row in rows.copy():
+            if before is not None and row["ctime"] >= before:
+                continue
+            if success is not None and row["success"] != success:
+                continue
+            self.delete_calls.append(row["id"])
+            rows.remove(row)
 
 
 class FakeUserTable:
@@ -239,6 +244,20 @@ async def test_logdel_post_owner_clear_all():
     assert set(db.tasklog.delete_calls) == {1, 2}
     reset = [kw for tid, kw in db.task.mod_calls if tid == 5]
     assert reset and reset[0].get("success_count") == 0 and reset[0].get("failed_count") == 0
+
+
+@pytest.mark.parametrize("cls, log_id, counter", [
+    (TaskLogSuccessDelHandler, 1, "success_count"),
+    (TaskLogFailDelHandler, 2, "failed_count"),
+])
+async def test_filtered_clear_resets_only_matching_counter(cls, log_id, counter):
+    db = FakeDB(
+        tasks={5: {"id": 5, "userid": OWNER["id"]}},
+        tasklogs={5: [{"id": 1, "success": 1}, {"id": 2, "success": 0}]},
+    )
+    await make_handler(cls, db, OWNER, FakeRequest(body_arguments={})).post("5")
+    assert db.tasklog.delete_calls == [log_id]
+    assert db.task.mod_calls == [(5, {counter: 0})]
 
 
 async def test_logdel_get_is_not_destructive():

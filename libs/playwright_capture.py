@@ -486,16 +486,17 @@ async def capture_har(
         async with _semaphore:
             _active_contexts += 1
             _touch_browser_activity()
-            context = await _browser.new_context(
-                user_agent=user_agent or DEFAULT_UA,
-                viewport=viewport or {"width": 1280, "height": 800},
-                locale="zh-CN",
-                timezone_id="Asia/Shanghai",
-                storage_state=storage_state,
-                record_har_path=har_path,
-                record_har_content="embed",
-            )
+            context = None
             try:
+                context = await _browser.new_context(
+                    user_agent=user_agent or DEFAULT_UA,
+                    viewport=viewport or {"width": 1280, "height": 800},
+                    locale="zh-CN",
+                    timezone_id="Asia/Shanghai",
+                    storage_state=storage_state,
+                    record_har_path=har_path,
+                    record_har_content="embed",
+                )
                 # 每一跳(导航 / 重定向 Location / 子资源)都过 SSRF 白名单 + IP 段
                 await context.route("**/*", _route_guard)
                 await context.add_init_script(STEALTH_INIT_JS)
@@ -594,10 +595,6 @@ async def capture_har(
                         await context.close()
                     except Exception:
                         pass
-                try:
-                    os.unlink(har_path)
-                except OSError:
-                    pass
 
     except Exception as e:
         logger.exception("抓包初始化失败: %s", e)
@@ -607,6 +604,11 @@ async def capture_har(
             "actions": actions,
             "elapsed_ms": int((time.time() - started) * 1000),
         }
+    finally:
+        try:
+            os.unlink(har_path)
+        except OSError:
+            pass
 
 
 async def capture_cookies(

@@ -8,26 +8,41 @@ import secrets
 import time
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass, field
-from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 import config
 from libs import playwright_capture, signin_pcbeta
 from libs.browser_egress import BrowserEgress, public_addresses
 from libs.button_finder import JS_FIND_CANDIDATES
-from libs.signin_validation import (
-    AUTH_FIELD, AUTH_PATH, CHALLENGE, CLOUDFLARE_VERIFICATION, MAX_STEPS, SENSITIVE_VALUE, SIGNIN_PATH,
-    VerificationNeeded, WorkbenchError, WorkbenchPermissionError, _recording_url_error, can_record,
-    capture_summary, clean_chat, credentials_in_chat, is_public_signin_query, page_label, pcbeta_daily_script, validate_script,
-    validate_steps, web_origin,
+from libs.signin_validation import (  # noqa: F401 - public re-exports for handlers and recording clients
+    AUTH_FIELD,
+    AUTH_PATH,
+    CHALLENGE,
+    CLOUDFLARE_VERIFICATION,
+    MAX_STEPS,
+    SENSITIVE_VALUE,
+    SIGNIN_PATH,
+    VerificationNeeded,
+    WorkbenchError,
+    WorkbenchPermissionError,
+    _recording_url_error,
+    can_record,
+    capture_summary,
+    clean_chat,
+    credentials_in_chat,
+    is_public_signin_query,
+    page_label,
+    pcbeta_daily_script,
+    validate_script,
+    validate_steps,
+    web_origin,
 )
 
 VIEWPORT = {"width": 1100, "height": 740}
 SESSION_SECONDS = 600
 MAX_RECORDS = 60
 MAX_SESSION_BYTES = 2 * 1024 * 1024
-EXAMPLE_KEYS = {
-    hashlib.sha256(value).digest() for value in (b"binux", b"please-change-to-a-long-random-string")
-}
+EXAMPLE_KEYS = {hashlib.sha256(value).digest() for value in (b"binux", b"please-change-to-a-long-random-string")}
 VERIFICATION_FRAME = re.compile(r"(?i)captcha|challenge|qrconnect|open\.weixin\.qq\.com|recaptcha|turnstile")
 SUCCESS = re.compile(
     r"签到成功|(?<!未)(?:已签到|已经签到)|重复签到|打卡成功|(?<!未)已打卡|checked\s*in|already\s+checked",
@@ -88,9 +103,7 @@ class PageVerification(VerificationNeeded):
 async def challenge_visible(page):
     if AUTH_PATH.search(urlsplit(page.url).path):
         return True
-    if await page.locator(
-        'input[type="password"]:visible, input[autocomplete="one-time-code"]:visible'
-    ).count():
+    if await page.locator('input[type="password"]:visible, input[autocomplete="one-time-code"]:visible').count():
         return True
     from playwright.async_api import Error as BrowserError
 
@@ -116,6 +129,10 @@ async def success_signal(page):
         for (let node, i = 0; i < 3000 && result.length < 8 && (node = reader.nextNode()); i++) {
           const text = node.textContent.trim();
           if (!text || text.length > 240 || /尚未|还未|未签到|not (?:yet )?checked/i.test(text)) continue;
+          const container = node.parentElement?.closest('p, li, tr, button, div');
+          const context = container?.innerText || node.parentElement?.innerText || text;
+          const label = context.length <= 120 ? context : text;
+          if (/昨日|昨天|前天|上次|历史|待打卡|待签到|尚未|还未|未签到|未打卡|yesterday|last check|not (?:yet )?checked/i.test(label)) continue;
           const match = text.match(matcher);
           if (!match || !node.parentElement?.getClientRects().length || getComputedStyle(node.parentElement).visibility === 'hidden') continue;
           result.push(match[0].toLowerCase());
@@ -196,6 +213,7 @@ def _record_response(recording, response):
 
 def _navigation_guard(origin, *, recording=None, terminal=False):
     """Guard top-level navigation and writes while allowing cross-site passive resources."""
+
     async def guard(route):
         request = route.request
         if request.is_navigation_request() or request.method not in ("GET", "HEAD", "OPTIONS"):
@@ -430,7 +448,9 @@ class BrowserSession:
             # A document can already be network-idle while a SPA changes its next control.
             with suppress(BrowserError):
                 await page.wait_for_function(
-                    _AUTO_PROGRESS, arg={"selector": selector, "text": text, "url": before}, timeout=2000,
+                    _AUTO_PROGRESS,
+                    arg={"selector": selector, "text": text, "url": before},
+                    timeout=2000,
                 )
         return ""
 

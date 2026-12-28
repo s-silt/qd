@@ -18,9 +18,9 @@
       <span id="as-apk-badge" class="as-status-chip as-mono">未挂载容器</span>
     </div>
     <div class="as-top-actions">
-      <span class="as-status-chip" title="真实设备仅运行管理员批准的安装包；演示和 HAR 导入不启动设备">
+      <span class="as-status-chip" title="Android 仿真环境仅运行管理员批准的安装包。演示和 HAR 导入无需启动模拟器。">
         <span class="as-guard-dot" aria-hidden="true"></span>
-        授权设备 / HAR
+        Android 仿真 / HAR
       </span>
       <button type="button" id="as-demo-btn" class="as-btn as-btn-brand">加载示例 App</button>
       <button type="button" id="as-upload-trigger" class="as-btn">上传 APK / HAR</button>
@@ -44,8 +44,8 @@
           </div>
           <div class="as-phone-screen">
             <canvas id="as-phone-canvas" width="320" height="640" aria-label="云手机交互画布"></canvas>
-            <img id="as-device-frame" alt="专用 Android 设备的实际画面" draggable="false" hidden>
-            <p id="as-har-only" class="as-empty" hidden>已导入 HAR。此模式不连接 Android 设备。</p>
+            <img id="as-device-frame" alt="Android 模拟器画面" draggable="false" hidden>
+            <p id="as-har-only" class="as-empty" hidden>已导入 HAR。此模式不连接 Android 模拟器。</p>
 
             <div id="as-dropzone" class="as-dropzone">
               <div class="as-drop-icon" aria-hidden="true">
@@ -55,7 +55,7 @@
                 </svg>
               </div>
               <div class="as-drop-title">上传已批准的安装包或 HAR</div>
-              <div class="as-drop-sub">APK / APKS / XAPK 上限 {{ max_apk_mb }} MiB，需管理员和专用设备；HAR 无需设备。</div>
+              <div class="as-drop-sub">APK / APKS / XAPK 上限 {{ max_apk_mb }} MiB，需管理员权限和隔离的 Android 仿真环境。导入 HAR 无需模拟器。</div>
               <input id="as-apk-input" type="file" accept=".apk,.apks,.xapk,.har,.json" hidden>
               <div class="as-row-actions">
                 <button type="button" id="as-drop-demo" class="as-btn as-btn-brand">启动演示 App</button>
@@ -151,6 +151,16 @@
         <input id="as-sitename" class="as-input" type="text" value="DailyCheckin App 签到">
       </div>
 
+      <details id="as-presets" class="as-muted">
+        <summary>APK 签到模板（实验版）</summary>
+        上传已批准的安装包，启用安装包留存后可试跑。重装会清除登录态，遇到登录或验证时停止。
+        {% for package, preset in presets.items() %}
+        <div data-package="{{ package }}">
+          {{ preset["name"] }} · {{ preset["steps"] | join(" → ", attribute="label") }}
+          <button type="button" class="as-btn" hidden>试跑并保存</button>
+        </div>
+        {% endfor %}
+      </details>
       <div id="as-pipeline-cards" class="as-cards-scroll as-scroll">
         <div class="as-empty">勾选关键登录/签到请求或直接点击「AI 合成签到模板」，将自动提炼 Jinja2 签名变量与滚动凭证回写规则。</div>
       </div>

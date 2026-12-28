@@ -1,3 +1,4 @@
+import base64
 import json
 import re
 
@@ -199,3 +200,50 @@ async def test_business_binding_skips_repeated_and_case_colliding_slots():
         ), "https://capture.example", model)
         assert not draft["bindings"]
         assert len(draft["steps"]) == 1
+
+
+async def test_local_draft_reads_embedded_receipt_without_copying_credentials():
+    model = Model(None)
+    model.enabled = False
+    capture = entry("https://capture.example/api/checkin", {"message": "签到成功", "private": "hidden-value"},
+                    headers=[{"name": "Cookie", "value": "private=hidden-value"}])
+    content = capture["response"]["content"]
+    content["encoding"] = "base64"
+    content["text"] = base64.b64encode(content["text"].encode()).decode()
+    draft = await author_template(har(capture), "https://capture.example", model)
+    assert not model.messages
+    assert "hidden-value" not in json.dumps(draft)
+    step = draft["steps"][0]
+    assert step["request"]["headers"] == [{"name": "Cookie", "value": "{{cookie}}"}]
+    assert re.search(step["rule"]["success_asserts"][0]["re"], '{"message":"签到成功"}')
+    assert step["rule"]["signin_receipt"] is True
+
+
+async def test_local_draft_rejects_ambiguous_posts_and_requires_receipt():
+    model = Model(None)
+    model.enabled = False
+    capture = entry("https://capture.example/api/checkin", {"code": 0})
+    with pytest.raises(WorkbenchError, match="多个"):
+        await author_template(har(capture, capture), "https://capture.example", model)
+    for content in (capture["response"]["content"], {"encoding": "base64", "text": "invalid!"}):
+        capture["response"]["content"] = content
+        draft = await author_template(har(capture), "https://capture.example", model)
+        assert draft["steps"][0]["rule"]["success_asserts"] == [{"from": "content", "re": "(?!)"}]
+
+
+@pytest.mark.asyncio
+async def test_form_values_stay_out_of_model_and_template():
+    model = Model({"steps": [{"id": 1, "condition_indices": [0]}]})
+    capture = entry("https://capture.example/checkin", {"message": "签到成功"})
+    capture["request"]["postData"] = {
+        "mimeType": "application/x-www-form-urlencoded",
+        "params": [{"name": "area", "value": "private-form-value"}],
+    }
+    draft = await author_template(har(capture), "https://capture.example", model)
+    assert "private-form-value" not in json.dumps([draft, model.messages])
+    assert "area={{" in draft["steps"][0]["request"]["data"]
+    capture["request"]["postData"]["params"][0]["name"] = "password"
+    model.messages.clear()
+    with pytest.raises(WorkbenchError):
+        await author_template(har(capture), "https://capture.example", model)
+    assert not model.messages

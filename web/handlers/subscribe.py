@@ -12,12 +12,15 @@ import json
 import random
 import time
 from typing import Dict
-from urllib.parse import quote, urlparse
+from urllib.parse import urlparse
 
+import aiohttp
 from tornado.web import addslash, authenticated
 
 import config
 from config import domain, proxies
+from libs.fetcher_har import subscription_har
+from libs.subscription_http import repository_reader
 from web.handlers.base import BaseHandler, BaseWebSocketHandler, logger_web_handler
 
 
@@ -31,24 +34,13 @@ class SubscribeHandler(BaseHandler):
         if (user["id"] == int(userid)) and (user["role"] == "admin"):
             adminflg = True
         repos = json.loads((await self.db.site.get(1, fields=("repos",)))["repos"])
-        try:
-            # 如果上次更新时间大于1天则更新模板仓库
-            if int(time.time()) - int(repos["lastupdate"]) > 24 * 3600:
-                tpls = await self.db.pubtpl.list()
-                await self.render(
-                    "pubtpl_wait.html",
-                    tpls=tpls,
-                    user=user,
-                    userid=user["id"],
-                    adminflg=adminflg,
-                    repos=repos["repos"],
-                    msg=msg,
-                )
-                return
-
-            tpls = await self.db.pubtpl.list()
+        tpls = await self.db.pubtpl.latest(
+            fields=("name", "author", "date", "comments", "reponame", "filename", "commenturl")
+        )
+        stale = int(time.time()) - int(repos["lastupdate"]) > 86400
+        if stale and self.get_argument("cached", "") != "1":
             await self.render(
-                "pubtpl_subscribe.html",
+                "pubtpl_wait.html",
                 tpls=tpls,
                 user=user,
                 userid=user["id"],
@@ -56,32 +48,23 @@ class SubscribeHandler(BaseHandler):
                 repos=repos["repos"],
                 msg=msg,
             )
-
-        except Exception as e:
-            user = self.current_user
-            tpls = await self.db.pubtpl.list()
-            await self.render(
-                "pubtpl_subscribe.html",
-                tpls=tpls,
-                user=user,
-                userid=user["id"],
-                adminflg=adminflg,
-                repos=repos["repos"],
-                msg=str(e),
-            )
-            logger_web_handler.error(
-                "UserID: %s browse Subscribe failed! Reason: %s",
-                userid,
-                str(e).replace("\\r\\n", "\r\n"),
-                exc_info=config.traceback_print,
-            )
             return
+        if stale:
+            msg = "当前显示本地缓存，重新打开公共市场可重试同步。"
+        await self.render(
+            "pubtpl_subscribe.html",
+            tpls=tpls,
+            user=user,
+            userid=user["id"],
+            adminflg=adminflg,
+            repos=repos["repos"],
+            msg=msg,
+        )
 
 
 class SubscribeUpdatingHandler(BaseWebSocketHandler):
     users: Dict[int, BaseWebSocketHandler] = {}
     updating = False
-    updating_start_time = 0
 
     def check_origin(self, origin: str) -> bool:
         parsed_origin = urlparse(origin)
@@ -91,285 +74,123 @@ class SubscribeUpdatingHandler(BaseWebSocketHandler):
 
         return origin.endswith(domain) or host.lower() == origin
 
+    @staticmethod
+    def repository_url(repo):
+        if repo["repoacc"]:
+            if config.subscribe_accelerate_url == "jsdelivr_cdn":
+                url = f"{repo['repourl'].replace('https://github.com/', 'https://cdn.jsdelivr.net/gh/')}@{repo['repobranch']}"
+            elif config.subscribe_accelerate_url == "jsdelivr_fastly":
+                url = f"{repo['repourl'].replace('https://github.com/', 'https://fastly.jsdelivr.net/gh/')}@{repo['repobranch']}"
+            elif config.subscribe_accelerate_url == "ghproxy":
+                url = f"{repo['repourl'].replace('https://github.com/', 'https://ghfast.top/https://raw.githubusercontent.com/')}/{repo['repobranch']}"
+            elif config.subscribe_accelerate_url == "gh-proxy":
+                url = f"{repo['repourl'].replace('https://github.com/', 'https://gh-proxy.com/https://raw.githubusercontent.com/')}/{repo['repobranch']}"
+            else:
+                if config.subscribe_accelerate_url.endswith("/"):
+                    url = f"{repo['repourl'].replace('https://github.com/', config.subscribe_accelerate_url)}/{repo['repobranch']}"
+                else:
+                    url = f"{repo['repourl'].replace('https://github.com', config.subscribe_accelerate_url)}/{repo['repobranch']}"
+        else:
+            if repo["repourl"].find("https://github.com/") > -1:
+                url = f"{repo['repourl'].replace('https://github.com/', 'https://raw.githubusercontent.com/')}/{repo['repobranch']}"
+            else:
+                url = repo["repourl"]
+        return url
+
+    async def sync_repository(self, read, repo):
+        index = json.loads(await read("tpls_history.json"))["har"]
+        if not isinstance(index, dict):
+            raise ValueError("仓库索引格式错误")
+        source = {key: repo[key] for key in ("reponame", "repourl", "repobranch")}
+        fields = ("id", "name", "version")
+        existing = await self.db.pubtpl.list(**source, fields=fields, limit=None)
+        versions = {row["name"]: int(row["version"] or 0) for row in existing}
+        changes = []
+        for item in index.values():
+            if not item["name"] or not item["filename"]:
+                raise ValueError("缺少模板名或文件名")
+            version = int(item["version"])
+            if item["name"] in versions and version <= versions[item["name"]]:
+                continue
+            if not item.get("content"):
+                item["content"] = base64.b64encode(await read(item["filename"])).decode()
+            subscription_har(item["content"])
+            fields_to_save = (
+                "name",
+                "author",
+                "comments",
+                "content",
+                "filename",
+                "date",
+                "version",
+                "url",
+                "update",
+                "commenturl",
+            )
+            change = {key: item[key] for key in fields_to_save if key in item}
+            changes.append({**change, **source, "repoacc": repo["repoacc"]})
+        if not changes:
+            return 0
+
+        # Recheck configuration and versions after network I/O, before writing this repository.
+        async with self.db.transaction() as sql_session:
+            site = await self.db.site.get(1, fields=("repos",), sql_session=sql_session, to_dict=False)
+            if repo not in json.loads(site.repos)["repos"]:
+                raise ValueError("仓库配置已变化")
+            rows = await self.db.pubtpl.list(**source, fields=fields, limit=None, sql_session=sql_session)
+            current = {row["name"]: row for row in rows}
+            for item in changes:
+                row = current.get(item["name"])
+                if row is None:
+                    await self.db.pubtpl.add(item, sql_session=sql_session)
+                elif int(item["version"]) > int(row["version"] or 0):
+                    item["update"] = True
+                    await self.db.pubtpl.mod(row["id"], sql_session=sql_session, **item)
+        return len(changes)
+
     async def update(self, userid):
         SubscribeUpdatingHandler.updating = True
-        SubscribeUpdatingHandler.updating_start_time = int(time.time())
-        success = False
-        fail_count = 0
         try:
-            async with self.db.transaction() as sql_session:
-                repos = json.loads(
-                    (
-                        await self.db.site.get(
-                            1, fields=("repos",), sql_session=sql_session
+            site = await self.db.site.get(1, fields=("repos",))
+            repos = json.loads(site["repos"])
+            if int(time.time()) - int(repos["lastupdate"]) > 86400:
+                failures = 0
+                proxy = (random.choice(proxies) or {}).get("href") if proxies else None
+                for repo in repos["repos"]:
+                    name = repo["reponame"]
+                    try:
+                        async with repository_reader(
+                            self.repository_url(repo), timeout=config.request_timeout, proxy=proxy
+                        ) as read:
+                            count = await self.sync_repository(read, repo)
+                    except Exception as exc:
+                        failures += 1
+                        reason = (
+                            f"HTTP {exc.status}"
+                            if isinstance(exc, aiohttp.ClientResponseError)
+                            else type(exc).__name__
                         )
-                    )["repos"]
-                )
-                if proxies:
-                    proxy = random.choice(proxies)
-                    if proxy and proxy.get("href"):
-                        proxy = proxy["href"]
+                        logger_web_handler.error("Subscription %s failed (%s)", name, reason)
+                        await self.send_global_message(
+                            {"code": 0, "message": f"{name} 同步失败（{reason}），保留原缓存。"}
+                        )
                     else:
-                        proxy = None
-                else:
-                    proxy = None
-                # 如果上次更新时间大于1天则更新模板仓库
-                if int(time.time()) - int(repos["lastupdate"]) > 24 * 3600:
-                    for repo in repos["repos"]:
-                        await self.send_global_message(
-                            {
-                                "code": 1000,
-                                "message": f"-----开始更新 {repo['reponame']} 模板仓库-----",
-                            }
-                        )
-                        if repo["repoacc"]:
-                            if config.subscribe_accelerate_url == "jsdelivr_cdn":
-                                url = f"{repo['repourl'].replace('https://github.com/', 'https://cdn.jsdelivr.net/gh/')}@{repo['repobranch']}"
-                            elif config.subscribe_accelerate_url == "jsdelivr_fastly":
-                                url = f"{repo['repourl'].replace('https://github.com/', 'https://fastly.jsdelivr.net/gh/')}@{repo['repobranch']}"
-                            elif config.subscribe_accelerate_url == "ghproxy":
-                                url = f"{repo['repourl'].replace('https://github.com/', 'https://ghfast.top/https://raw.githubusercontent.com/')}/{repo['repobranch']}"
-                            elif config.subscribe_accelerate_url == "gh-proxy":
-                                url = f"{repo['repourl'].replace('https://github.com/', 'https://gh-proxy.com/https://raw.githubusercontent.com/')}/{repo['repobranch']}"
-                            else:
-                                if config.subscribe_accelerate_url.endswith("/"):
-                                    url = f"{repo['repourl'].replace('https://github.com/', config.subscribe_accelerate_url)}/{repo['repobranch']}"
-                                else:
-                                    url = f"{repo['repourl'].replace('https://github.com', config.subscribe_accelerate_url)}/{repo['repobranch']}"
-                        else:
-                            if repo["repourl"].find("https://github.com/") > -1:
-                                url = f"{repo['repourl'].replace('https://github.com/', 'https://raw.githubusercontent.com/')}/{repo['repobranch']}"
-                            else:
-                                url = repo["repourl"]
-                        await self.send_global_message(
-                            {"code": 1000, "message": f"仓库地址: {url}"}
-                        )
-
-                        hfile_link = url + "/tpls_history.json"
-                        hfile = {"har": {}}
-                        import aiohttp
-                        async with aiohttp.ClientSession(
-                            timeout=aiohttp.ClientTimeout(
-                                total=config.connect_timeout * 10,
-                                connect=config.connect_timeout * 5,
-                            )
-                        ) as session:
-                            await asyncio.sleep(0.001)
-                            async with session.get(
-                                hfile_link,
-                                verify_ssl=False,
-                                timeout=config.request_timeout,
-                                proxy=proxy,
-                            ) as res:
-                                if res.status == 200:
-                                    hfile = await res.json(content_type="")
-                                    logger_web_handler.info(
-                                        "200 Get repo %s history file success!",
-                                        repo["reponame"],
-                                    )
-                                    await self.send_global_message(
-                                        {
-                                            "code": 1000,
-                                            "message": "tpls_history.json 文件获取成功",
-                                        }
-                                    )
-
-                                else:
-                                    logger_web_handler.error(
-                                        "Get repo %s history file failed! Reason: %s open error!",
-                                        repo["reponame"],
-                                        hfile_link,
-                                    )
-                                    await self.send_global_message(
-                                        {
-                                            "code": 0,
-                                            "message": f"tpls_history.json 文件获取失败, 原因: 打开链接 {hfile_link} 出错!",
-                                        }
-                                    )
-                                    await self.send_global_message(
-                                        {
-                                            "code": 0,
-                                            "message": f"HTTP 代码: {res.status}, 错误信息: {res.reason if res.reason else 'Unknown'}",
-                                        }
-                                    )
-                                    fail_count += 1
-                                    continue
-                            for har in hfile["har"].values():
-                                for k, v in repo.items():
-                                    har[k] = v
-                                tpl = await self.db.pubtpl.list(
-                                    name=har["name"],
-                                    reponame=har["reponame"],
-                                    repourl=har["repourl"],
-                                    repobranch=har["repobranch"],
-                                    fields=("id", "name", "version"),
-                                    sql_session=sql_session,
-                                )
-
-                                if len(tpl) > 0:
-                                    if int(tpl[0]["version"]) < int(har["version"]):
-                                        if har["content"] == "":
-                                            har_url = f"{url}/{quote(har['filename'])}"
-                                            await asyncio.sleep(0.001)
-                                            async with session.get(
-                                                har_url,
-                                                verify_ssl=False,
-                                                timeout=config.request_timeout,
-                                                proxy=proxy,
-                                            ) as har_res:
-                                                if har_res.status == 200:
-                                                    har["content"] = base64.b64encode(
-                                                        await har_res.read()
-                                                    ).decode()
-                                                else:
-                                                    logger_web_handler.error(
-                                                        "Update %s public template %s failed! Reason: %s open error!",
-                                                        repo["reponame"],
-                                                        har["name"],
-                                                        har_url,
-                                                    )
-                                                    await self.send_global_message(
-                                                        {
-                                                            "code": 0,
-                                                            "message": f"模板: {har['name']} 更新失败, 原因: 打开链接 {har_url} 出错!",
-                                                        }
-                                                    )
-                                                    await self.send_global_message(
-                                                        {
-                                                            "code": 0,
-                                                            "message": f"HTTP 代码: {har_res.status}, 错误信息: {har_res.reason if har_res.reason else 'Unknown'}",
-                                                        }
-                                                    )
-                                                    fail_count += 1
-                                                    continue
-                                        har["update"] = True
-                                        await self.db.pubtpl.mod(
-                                            tpl[0]["id"], **har, sql_session=sql_session
-                                        )
-                                        logger_web_handler.info(
-                                            "Update %s public template %s success!",
-                                            repo["reponame"],
-                                            har["name"],
-                                        )
-                                        await self.send_global_message(
-                                            {
-                                                "code": 1000,
-                                                "message": f"模板: {har['name']} 更新成功",
-                                            }
-                                        )
-                                else:
-                                    if har["content"] == "":
-                                        har_url = f"{url}/{quote(har['filename'])}"
-                                        await asyncio.sleep(0.001)
-                                        async with session.get(
-                                            har_url,
-                                            verify_ssl=False,
-                                            timeout=config.request_timeout,
-                                            proxy=proxy,
-                                        ) as har_res:
-                                            if har_res.status == 200:
-                                                har["content"] = base64.b64encode(
-                                                    await har_res.read()
-                                                ).decode()
-                                            else:
-                                                logger_web_handler.error(
-                                                    "Add %s public template %s failed! Reason: %s open error!",
-                                                    repo["reponame"],
-                                                    har["name"],
-                                                    har_url,
-                                                )
-                                                await self.send_global_message(
-                                                    {
-                                                        "code": 0,
-                                                        "message": f"模板: {har['name']} 添加失败, 原因: 打开链接 {har_url} 出错!",
-                                                    }
-                                                )
-                                                await self.send_global_message(
-                                                    {
-                                                        "code": 0,
-                                                        "message": f"HTTP 代码: {har_res.status}, 错误信息: {har_res.reason if har_res.reason else 'Unknown'}",
-                                                    }
-                                                )
-                                                fail_count += 1
-                                                continue
-                                    await self.db.pubtpl.add(
-                                        har, sql_session=sql_session
-                                    )
-                                    logger_web_handler.info(
-                                        "Add %s public template %s success!",
-                                        repo["reponame"],
-                                        har["name"],
-                                    )
-                                    await self.send_global_message(
-                                        {
-                                            "code": 1000,
-                                            "message": f"模板: {har['name']} 添加成功",
-                                        }
-                                    )
-                        await self.send_global_message(
-                            {
-                                "code": 1000,
-                                "message": f"-----更新 {repo['reponame']} 模板仓库结束-----",
-                            }
-                        )
-            success = True
-        except Exception as e:
-            msg = str(e).replace("\\r\\n", "\r\n")
-            if msg == "":
-                msg = e.__class__.__name__
-            if msg.endswith("\r\n"):
-                msg = msg[:-2]
-            logger_web_handler.error(
-                "UserID: %s update Subscribe failed! Reason: %s",
-                userid,
-                msg,
-                exc_info=config.traceback_print,
-            )
-            await self.send_global_message(
-                {"code": 0, "message": f"更新失败, 原因: {msg}"}
-            )
-
-        try:
-            async with self.db.transaction() as sql_session:
-                repos = json.loads(
-                    (
-                        await self.db.site.get(
-                            1, fields=("repos",), sql_session=sql_session
-                        )
-                    )["repos"]
-                )
-                repos["lastupdate"] = int(time.time())
-                await self.db.site.mod(
-                    1,
-                    repos=json.dumps(repos, ensure_ascii=False, indent=4),
-                    sql_session=sql_session,
-                )
-
-            if success:
-                if fail_count == 0:
-                    await self.close_all(
-                        1000, "Update success, please refresh your browser."
-                    )
-                else:
-                    await self.close_all(
-                        4001,
-                        f"Update success, but {fail_count} templates update failed.",
-                    )
-            else:
-                await self.close_all(
-                    4006, "Update failed, please check failure reason."
-                )
-        except Exception as e:
-            logger_web_handler.error(
-                "UserID: %s update Subscribe or close connection failed! Reason: %s",
-                userid,
-                e,
-                exc_info=config.traceback_print,
-            )
-
-        SubscribeUpdatingHandler.updating = False
-        SubscribeUpdatingHandler.updating_start_time = 0
-        SubscribeUpdatingHandler.users = {}
+                        await self.send_global_message({"code": 1000, "message": f"{name} 更新了 {count} 个模板。"})
+                if failures:
+                    await self.close_all(4001, f"{failures} repositories failed")
+                    return
+                async with self.db.transaction() as sql_session:
+                    current = await self.db.site.get(1, fields=("repos",), to_dict=False, sql_session=sql_session)
+                    if current.repos != site["repos"]:
+                        raise ValueError("仓库配置已变化")
+                    repos["lastupdate"] = int(time.time())
+                    await self.db.site.mod(1, repos=json.dumps(repos, ensure_ascii=False), sql_session=sql_session)
+            await self.close_all(1000, "Update success")
+        except Exception as exc:
+            logger_web_handler.error("Subscription update failed for %s (%s)", userid, type(exc).__name__)
+            await self.close_all(4006, "Update failed")
+        finally:
+            SubscribeUpdatingHandler.updating = False
 
     def on_message(self, message):
         return
@@ -377,9 +198,7 @@ class SubscribeUpdatingHandler(BaseWebSocketHandler):
     def on_close(self):
         for userid, ws in list(SubscribeUpdatingHandler.users.items()):
             if ws == self:
-                SubscribeUpdatingHandler.users[userid].close(
-                    1000, "client close connection"
-                )
+                SubscribeUpdatingHandler.users[userid].close(1000, "client close connection")
                 SubscribeUpdatingHandler.users.pop(userid)
                 break
 
@@ -414,24 +233,13 @@ class SubscribeUpdatingHandler(BaseWebSocketHandler):
         if (user["id"] == int(userid)) and (user["role"] == "admin"):
             adminflg = True
 
-        if (
-            not adminflg
-            and len(SubscribeUpdatingHandler.users)
-            >= config.websocket.max_connections_subscribe
-        ):
+        if not adminflg and len(SubscribeUpdatingHandler.users) >= config.websocket.max_connections_subscribe:
             self.close(4429, "Too many connections, please wait for a moment")
             return
 
         # 判断用户是否已经在列表中
-        if len(SubscribeUpdatingHandler.users) == 0:
-            if SubscribeUpdatingHandler.updating and (
-                int(time.time()) - SubscribeUpdatingHandler.updating_start_time > 60
-            ):
-                SubscribeUpdatingHandler.updating = False
-        elif userid in SubscribeUpdatingHandler.users:
-            SubscribeUpdatingHandler.users[userid].close(
-                1001, "Another client login, close this connection"
-            )
+        if userid in SubscribeUpdatingHandler.users:
+            SubscribeUpdatingHandler.users[userid].close(1001, "Another client login, close this connection")
             SubscribeUpdatingHandler.users.pop(userid)
         SubscribeUpdatingHandler.users[userid] = self
 
@@ -470,13 +278,7 @@ class SubscribeRefreshHandler(BaseHandler):
 
             async with self.db.transaction() as sql_session:
                 if (user["id"] == int(userid)) and (user["role"] == "admin"):
-                    repos = json.loads(
-                        (
-                            await self.db.site.get(
-                                1, fields=("repos",), sql_session=sql_session
-                            )
-                        )["repos"]
-                    )
+                    repos = json.loads((await self.db.site.get(1, fields=("repos",), sql_session=sql_session))["repos"])
                     repos["lastupdate"] = 0
                     await self.db.site.mod(
                         1,
@@ -484,12 +286,7 @@ class SubscribeRefreshHandler(BaseHandler):
                         sql_session=sql_session,
                     )
                     if op == "clear":
-                        for pubtpl in await self.db.pubtpl.list(
-                            fields=("id",), sql_session=sql_session
-                        ):
-                            await self.db.pubtpl.delete(
-                                pubtpl["id"], sql_session=sql_session
-                            )
+                        await self.db.pubtpl.clear(sql_session=sql_session)
                 else:
                     raise Exception("没有权限操作")
         except Exception as e:
@@ -499,9 +296,7 @@ class SubscribeRefreshHandler(BaseHandler):
                 str(e).replace("\\r\\n", "\r\n"),
                 exc_info=config.traceback_print,
             )
-            await self.render(
-                "utils_run_result.html", log=str(e), title="设置失败", flg="danger"
-            )
+            await self.render("utils_run_result.html", log=str(e), title="设置失败", flg="danger")
             return
 
         self.redirect(f"/subscribe/{int(userid)}/")
@@ -542,14 +337,8 @@ class SubscribSignupReposHandler(BaseHandler):
                     else:
                         env[k] = v[0]
 
-                if (
-                    (env["reponame"] != "")
-                    and (env["repourl"] != "")
-                    and (env["repobranch"] != "")
-                ):
-                    repos = json.loads(
-                        (await self.db.site.get(1, fields=("repos",)))["repos"]
-                    )
+                if (env["reponame"] != "") and (env["repourl"] != "") and (env["repobranch"] != ""):
+                    repos = json.loads((await self.db.site.get(1, fields=("repos",)))["repos"])
                     tmp = repos["repos"]
                     inflg = False
 
@@ -565,9 +354,7 @@ class SubscribSignupReposHandler(BaseHandler):
                         tmp.append(env)
                         repos["repos"] = tmp
                         repos["lastupdate"] = 0
-                        await self.db.site.mod(
-                            1, repos=json.dumps(repos, ensure_ascii=False, indent=4)
-                        )
+                        await self.db.site.mod(1, repos=json.dumps(repos, ensure_ascii=False, indent=4))
                 else:
                     raise Exception("仓库名/url/分支不能为空")
             else:
@@ -580,9 +367,7 @@ class SubscribSignupReposHandler(BaseHandler):
                 str(e).replace("\\r\\n", "\r\n"),
                 exc_info=config.traceback_print,
             )
-            await self.render(
-                "utils_run_result.html", log=str(e), title="设置失败", flg="danger"
-            )
+            await self.render("utils_run_result.html", log=str(e), title="设置失败", flg="danger")
             return
 
         await self.render(
@@ -603,9 +388,7 @@ class GetReposInfoHandler(BaseHandler):
                 envs = {}
                 for key in self.request.body_arguments:
                     envs[key] = self.get_body_arguments(key)
-                tmp = json.loads(
-                    (await self.db.site.get(1, fields=("repos",)))["repos"]
-                )["repos"]
+                tmp = json.loads((await self.db.site.get(1, fields=("repos",)))["repos"])["repos"]
                 repos = []
                 for repoid, selected in envs.items():
                     if isinstance(selected[0], bytes):
@@ -621,9 +404,7 @@ class GetReposInfoHandler(BaseHandler):
                 str(e).replace("\\r\\n", "\r\n"),
                 exc_info=config.traceback_print,
             )
-            await self.render(
-                "utils_run_result.html", log=str(e), title="获取信息失败", flg="danger"
-            )
+            await self.render("utils_run_result.html", log=str(e), title="获取信息失败", flg="danger")
             return
 
         await self.render("pubtpl_reposinfo.html", repos=repos)
@@ -647,9 +428,7 @@ class UnsubscribeReposHandler(BaseHandler):
                 str(e).replace("\\r\\n", "\r\n"),
                 exc_info=config.traceback_print,
             )
-            await self.render(
-                "utils_run_result.html", log=str(e), title="打开失败", flg="danger"
-            )
+            await self.render("utils_run_result.html", log=str(e), title="打开失败", flg="danger")
             return
 
     @authenticated
@@ -671,13 +450,7 @@ class UnsubscribeReposHandler(BaseHandler):
                         )
                         env[k] = v[0]
                 async with self.db.transaction() as sql_session:
-                    repos = json.loads(
-                        (
-                            await self.db.site.get(
-                                1, fields=("repos",), sql_session=sql_session
-                            )
-                        )["repos"]
-                    )
+                    repos = json.loads((await self.db.site.get(1, fields=("repos",), sql_session=sql_session))["repos"])
                     tmp = repos["repos"]
                     result = []
                     for i, j in enumerate(tmp):
@@ -685,15 +458,7 @@ class UnsubscribeReposHandler(BaseHandler):
                         if not env["selectedrepos"].get(str(i), False):
                             result.append(j)
                         else:
-                            pubtpls = await self.db.pubtpl.list(
-                                reponame=j["reponame"],
-                                fields=("id",),
-                                sql_session=sql_session,
-                            )
-                            for pubtpl in pubtpls:
-                                await self.db.pubtpl.delete(
-                                    pubtpl["id"], sql_session=sql_session
-                                )
+                            await self.db.pubtpl.clear(reponame=j["reponame"], sql_session=sql_session)
                     repos["repos"] = result
                     await self.db.site.mod(
                         1,
@@ -710,9 +475,7 @@ class UnsubscribeReposHandler(BaseHandler):
                 str(e).replace("\\r\\n", "\r\n"),
                 exc_info=config.traceback_print,
             )
-            await self.render(
-                "utils_run_result.html", log=str(e), title="设置失败", flg="danger"
-            )
+            await self.render("utils_run_result.html", log=str(e), title="设置失败", flg="danger")
             return
 
         await self.render(
@@ -737,13 +500,7 @@ class ToggleRepoAccHandler(BaseHandler):
                     raise Exception("仓库ID为空")
 
                 async with self.db.transaction() as sql_session:
-                    repos = json.loads(
-                        (
-                            await self.db.site.get(
-                                1, fields=("repos",), sql_session=sql_session
-                            )
-                        )["repos"]
-                    )
+                    repos = json.loads((await self.db.site.get(1, fields=("repos",), sql_session=sql_session))["repos"])
 
                     try:
                         repo_id = int(repo_id)
@@ -788,9 +545,7 @@ class ToggleRepoAccHandler(BaseHandler):
                 str(e).replace("\\r\\n", "\r\n"),
                 exc_info=config.traceback_print,
             )
-            await self.render(
-                "utils_run_result.html", log=str(e), title="设置失败", flg="danger"
-            )
+            await self.render("utils_run_result.html", log=str(e), title="设置失败", flg="danger")
             return
 
 

@@ -84,9 +84,6 @@ class TaskMultiOperateHandler(BaseHandler):
                                 if tasktype == 'enable' and not paused_verify:
                                     await self.db.task.mod(taskid, disabled=False, sql_session=sql_session)
                                 if tasktype == 'delete':
-                                    logs = await self.db.tasklog.list(taskid=taskid, fields=('id',), sql_session=sql_session)
-                                    for log in logs:
-                                        await self.db.tasklog.delete(log['id'], sql_session=sql_session)
                                     await self.db.task.delete(taskid, sql_session=sql_session)
                                 if tasktype == 'setgroup':
                                     group_env = env['setgroup']

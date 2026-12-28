@@ -250,9 +250,6 @@ class UserManagerHandler(BaseHandler):
                                 if 'delbtn' in envs:
                                     for task in await self.db.task.list(sub_user, fields=('id',), limit=None, sql_session=sql_session):
                                         await self.db.task.delete(task['id'], sql_session=sql_session)
-                                        logs = await self.db.tasklog.list(taskid=task['id'], fields=('id',), sql_session=sql_session)
-                                        for log in logs:
-                                            await self.db.tasklog.delete(log['id'], sql_session=sql_session)
 
                                     for tpl in await self.db.tpl.list(fields=('id', 'userid'), limit=None, sql_session=sql_session):
                                         if tpl['userid'] == int(sub_user):

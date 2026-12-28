@@ -79,13 +79,9 @@ class _FakeTaskLog:
     async def add(self, taskid, success=None, msg=None, sql_session=None):
         self.db.tasklog_add_calls.append({"success": success, "msg": msg})
 
-    async def list(self, taskid=None, fields=None, sql_session=None, limit=None):
+    async def delete_for_task(self, taskid, *, before, sql_session=None):
         if self.db.clear_log_should_fail:
-            raise RuntimeError("clear_log list boom")
-        return []
-
-    async def delete(self, ids, sql_session=None):
-        return None
+            raise RuntimeError("clear_log delete boom")
 
 
 class _FakeSite:

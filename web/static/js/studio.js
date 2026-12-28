@@ -182,6 +182,25 @@
     ))) {
       throw new Error('该文件缺少可用的 HAR 请求列表。');
     }
+    for (const entry of input.log.entries) {
+      const body = entry.request.postData;
+      if (!body || body.text || !Array.isArray(body.params) || !body.params.length) continue;
+      const mime = String(body.mimeType || '').split(';')[0].trim().toLowerCase();
+      if (mime !== 'application/x-www-form-urlencoded') continue;
+      const params = new URLSearchParams();
+      for (const param of body.params) {
+        if (typeof param?.name !== 'string') throw new Error('HAR 表单缺少参数名称。');
+        params.append(param.name, param.value ?? '');
+      }
+      body.text = params.toString();
+      const headers = entry.request.headers ??= [];
+      const contentType = headers.find((header) => /^content-type$/i.test(header.name));
+      if (contentType) {
+        contentType.checked ??= true;
+      } else {
+        headers.push({ name: 'Content-Type', value: mime, checked: true });
+      }
+    }
     return input;
   }
 
@@ -458,14 +477,14 @@
         for (const match of expressions) {
           const expr = match[1] ?? match[2];
           const uncommented = expr.replace(/"[^"]*"|'[^']*'/g, '');
-          const first = expr.match(/^\s*([A-Za-z_]\w*)/);
+          const first = expr.match(/^[\s(]*([\p{L}_][\p{L}\p{N}_]*)/u);
           const optional = first && /^\s*\|\s*default\s*\(/.test(expr.slice(first[0].length)) ? first[1] : null;
           if (match[1] !== undefined && first && first[1] !== optional && !available.has(first[1])) {
             needed.add(first[1]);
           }
           // Exact saved names also cover references inside more complex Jinja expressions.
-          for (const [, name] of uncommented.matchAll(/(?<![.\w])([A-Za-z_]\w*)/g)) {
-            if (name !== optional && knownVars.has(name) && !available.has(name)) needed.add(name);
+          for (const [, name] of uncommented.matchAll(/(?<![.\p{L}\p{N}_])([\p{L}_][\p{L}\p{N}_]*)/gu)) {
+            if (knownVars.has(name) && !available.has(name)) needed.add(name);
           }
         }
       }
@@ -630,7 +649,8 @@
     if (response.status === 413) throw new Error('模板超过服务允许的大小。');
     const data = await response.json().catch(() => undefined);
     if (!response.ok || !isObject(data)) {
-      throw new Error(data?.message || 'QD 未能完成请求，请重试。');
+      if (response.status >= 500) throw new Error(`QD 服务处理请求失败（HTTP ${response.status}），请重试或查看服务日志。`);
+      throw new Error(data?.message || `QD 返回了无效响应（HTTP ${response.status}）。`);
     }
     return data;
   }
@@ -820,7 +840,7 @@
     try {
       const steps = checkedSteps();
       const activeEntries = entries().filter(enabled);
-      const variables = Object.fromEntries(neededVariables().map((name) => [name, vars.get(name) ?? '']));
+      const variables = Object.fromEntries(neededVariables().filter((name) => vars.has(name)).map((name) => [name, vars.get(name)]));
       trialResult.textContent = '正在试跑…';
       trialResult.dataset.outcome = 'pending';
       trialResult.hidden = false;
@@ -882,9 +902,14 @@
         readonly = !!data.readonly;
         extraSettings = data.setting || {};
         har = normalizeHar(data.har);
+        if (!templateId && !extraSettings.siteurl) {
+          const first = entries().find((step) => enabled(step) && /^https?:\/\//i.test(step.request.url));
+          const url = first && parseUrl(first.request.url);
+          if (url && !url.hostname.includes('{')) extraSettings.siteurl = url.origin;
+        }
         for (const [name, value] of Object.entries(data.env || {})) {
           knownVars.add(name);
-          vars.set(name, value ?? '');
+          if (value !== '' && value != null) vars.set(name, value);
         }
       } else if (app.dataset.workbench === '1') {
         const serialized = sessionStorage.getItem('qd-authoring-draft');
@@ -922,7 +947,10 @@
         : (app.dataset.workbench === '1' ? '已带入 AI 草稿，请检查请求和成功条件后试跑。' : '');
     } catch (cause) {
       showActionError(cause);
-      if (hasRemoteSource) return;
+      if (hasRemoteSource) {
+        byId('te-recovery').hidden = false;
+        return;
+      }
     }
     for (const name of ['sitename', 'siteurl', 'interval', 'note']) {
       form.elements[name].value = extraSettings[name] ?? '';
@@ -931,5 +959,6 @@
     updateReady();
   }
 
+  byId('te-retry').addEventListener('click', () => window.location.reload());
   initialize();
 })();

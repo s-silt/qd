@@ -347,14 +347,28 @@ docker compose -f docker-compose.local.yml up -d --build
 
 ### 备份数据
 
+SQLite 默认部署可在运行中通过 SQLite 备份接口导出已提交数据。请在 Compose 项目目录执行，保存生成的快照并单独备份配置、上传文件和所需的 Redis 持久化数据。直接打包运行中的数据库和 WAL 文件可能漏掉已提交的任务。
+
 ```bash
-# SQLite + 上传文件 + Redis（如启用持久化）
-tar -czf qd-backup-$(date +%F).tar.gz config redis/data
-# 如果用 MySQL
-docker exec qd-mysql mysqldump -u qd -p qd | gzip > qd-mysql-$(date +%F).sql.gz
+snapshot="qd-$(date +%Y%m%d-%H%M%S).db"
+docker compose exec -T qd python backup.py export config/database.db "config/$snapshot" &&
+  mv "config/$snapshot" .
 ```
 
-> 建议直接打包 `./config` 与 `./redis/data` 做全量快照备份。
+使用 MySQL 时，先将含有客户端连接信息的配置文件只读挂载到数据库容器的 /run/secrets/qd-client.cnf。以下示例适用于 InnoDB，导出期间应避免修改表结构。
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  tmp=$(mktemp ./qd-mysql.XXXXXX)
+  trap 'rm -f "$tmp"' EXIT
+  docker exec qd-mysql mysqldump --defaults-extra-file=/run/secrets/qd-client.cnf \
+    --single-transaction --no-tablespaces qd | gzip > "$tmp"
+  gzip -t "$tmp"
+  mv "$tmp" "qd-mysql-$(date +%Y%m%d-%H%M%S).sql.gz"
+)
+```
 
 ### 与上游同步
 

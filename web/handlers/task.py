@@ -10,6 +10,7 @@ import datetime
 import json
 import time
 from codecs import escape_decode
+from html import escape
 
 from tornado.iostream import StreamClosedError
 from tornado.web import HTTPError, authenticated
@@ -339,10 +340,12 @@ class TaskRunHandler(BaseHandler):
         task = self.check_permission(
             await self.db.task.get(taskid, fields=("id", "userid", "browser_state")), "w"
         )
+        self.set_header("X-QD-Result", "failed")
         if task["browser_state"]:
             taskid = int(task["id"])
             if task["browser_state"] == Task.BROWSER_VERIFY:
                 if self.request.headers.get("X-Requested-With") == "XMLHttpRequest":
+                    self.set_header("X-QD-Result", "verify")
                     return await self.render("task_browser_result.html", title="需要重新验证", taskid=taskid, verify=True)
                 self.redirect(f"/ai-workbench/?task={taskid}")
                 return
@@ -355,8 +358,11 @@ class TaskRunHandler(BaseHandler):
                 return
             current = await self.db.task.get(taskid, fields=("id", "userid", "browser_state"))
             if current and current["browser_state"] == Task.BROWSER_VERIFY:
+                self.set_header("X-QD-Result", "verify")
                 return await self.render("task_browser_result.html", title="需要重新验证", taskid=taskid, verify=True)
             result = worker.last_result
+            if result and result.success:
+                self.set_header("X-QD-Result", "success")
             return await self.render("task_browser_result.html",
                                      title="签到成功" if result and result.success else "签到未完成",
                                      log=result.reason if result is not None else "任务已在执行或状态已更新",
@@ -489,7 +495,7 @@ class TaskRunHandler(BaseHandler):
                         raise HTTPError(409, '任务已变更，本次旧凭据的失败结果未写入')
                 response_html = (
                     '<h1 class="alert alert-danger text-center">运行失败</h1><div class="showbut well autowrap" id="errmsg">%s<button class="btn hljs-button" data-clipboard-target="#errmsg" >复制</button></div>'
-                    % logtmp.replace("\\r\\n", "<br>")
+                    % escape(logtmp).replace("\\r\\n", "<br>")
                 )
                 push_code = 0x4
             else:
@@ -556,11 +562,9 @@ class TaskRunHandler(BaseHandler):
                             )
                         )["logDay"]
                     )
-                    for log in await self.db.tasklog.list(
-                        taskid=taskid, fields=("id", "ctime"), sql_session=sql_session
-                    ):
-                        if (time.time() - log["ctime"]) > (log_day * 24 * 60 * 60):
-                            await self.db.tasklog.delete(log["id"], sql_session=sql_session)
+                    await self.db.tasklog.delete_for_task(
+                        taskid, before=time.time() - log_day * 86400, sql_session=sql_session
+                    )
 
                 t = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 title = f"QD任务 {tpl['sitename']}-{task['note']} 成功"
@@ -568,8 +572,9 @@ class TaskRunHandler(BaseHandler):
                 logtmp = f"{t} \\r\\n日志：{logtmp}"
                 response_html = (
                     '<h1 class="alert alert-success text-center">运行成功</h1><div class="showbut well autowrap" id="errmsg"><pre>%s</pre><button class="btn hljs-button" data-clipboard-target="#errmsg" >复制</button></div>'
-                    % logtmp.replace("\\r\\n", "<br>")
+                    % escape(logtmp).replace("\\r\\n", "<br>")
                 )
+                self.set_header("X-QD-Result", "success")
                 push_code = 0x8
 
         try:
@@ -654,21 +659,12 @@ class TaskLogDelHandler(BaseHandler):
             if "day" in body_arguments:
                 # 仅保留最近 N 天日志。
                 day = int(json.loads(body_arguments["day"][0]))
-                tasklog = await self.db.tasklog.list(
-                    taskid=taskid,
-                    fields=("id", "success", "ctime", "msg"),
-                    sql_session=sql_session,
+                await self.db.tasklog.delete_for_task(
+                    taskid, before=time.time() - day * 86400, sql_session=sql_session
                 )
-                for log in tasklog:
-                    if (time.time() - log["ctime"]) > (day * 24 * 60 * 60):
-                        await self.db.tasklog.delete(log["id"], sql_session=sql_session)
             else:
                 # 清空全部日志并重置计数 (原 GET "清空" 行为)。
-                tasklog = await self.db.tasklog.list(
-                    taskid=taskid, fields=("id",), sql_session=sql_session
-                )
-                for log in tasklog:
-                    await self.db.tasklog.delete(log["id"], sql_session=sql_session)
+                await self.db.tasklog.delete_for_task(taskid, sql_session=sql_session)
                 await self.db.task.mod(
                     taskid, success_count=0, failed_count=0, sql_session=sql_session
                 )
@@ -682,12 +678,9 @@ async def _clear_filtered_logs(handler, taskid, success_val: int, count_field: s
         handler.check_permission(
             await handler.db.task.get(taskid, fields=("userid",), sql_session=sql_session)
         )
-        tasklog = await handler.db.tasklog.list(
-            taskid=taskid, fields=("id", "success"), sql_session=sql_session
+        await handler.db.tasklog.delete_for_task(
+            taskid, success=success_val, sql_session=sql_session
         )
-        for log in tasklog:
-            if log["success"] == success_val:
-                await handler.db.tasklog.delete(log["id"], sql_session=sql_session)
         await handler.db.task.mod(taskid, **{count_field: 0, "sql_session": sql_session})
     handler.redirect("/my/")
 
@@ -716,11 +709,6 @@ class TaskDelHandler(BaseHandler):
                 ),
                 "w",
             )
-            logs = await self.db.tasklog.list(
-                taskid=taskid, fields=("id",), sql_session=sql_session
-            )
-            for log in logs:
-                await self.db.tasklog.delete(log["id"], sql_session=sql_session)
             await self.db.task.delete(taskid, sql_session=sql_session)
 
         self.redirect("/my/")
@@ -918,13 +906,6 @@ class TasksDelHandler(BaseHandler):
                                 ),
                                 "w",
                             )
-                            logs = await self.db.tasklog.list(
-                                taskid=taskid, fields=("id",), sql_session=sql_session
-                            )
-                            for log in logs:
-                                await self.db.tasklog.delete(
-                                    log["id"], sql_session=sql_session
-                                )
                             await self.db.task.delete(taskid, sql_session=sql_session)
                     elif body_arguments["func"][0] == "setGroup":
                         new_group = body_arguments["groupValue"][0].strip()

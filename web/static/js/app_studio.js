@@ -378,6 +378,28 @@
     state.checkedIds = new Set(state.entries.filter((e) => !e.noise && e.ai_tag).map((e) => e.id));
     state.activeFlowId = state.entries[0]?.id || null;
     const meta = data.meta || {};
+    const presets = $('#as-presets');
+    presets.open = false;
+    presets.querySelectorAll('[data-package]').forEach((row) => {
+      const matches = live && row.dataset.package === meta.package;
+      if (matches) presets.open = true;
+      const button = row.querySelector('button');
+      button.hidden = !matches;
+      button.disabled = !state.canReplay;
+      button.onclick = async () => {
+        if (data.session !== state.sessionId || button.disabled) return;
+        button.disabled = true;
+        setTrialState('', '正在试跑', '按控件定位签到，核对回执后保存为私有模板。');
+        try {
+          await saveMacro({ preset: true });
+        } finally {
+          if (data.session === state.sessionId) {
+            button.disabled = false;
+            refreshDeviceFrame(data.session);
+          }
+        }
+      };
+    });
     const abis = Array.isArray(meta.abis) && meta.abis.length ? ` · ${meta.abis.join(',')}` : '';
     const splits = Number(meta.split_count || 1) > 1 ? ` (${meta.split_count} splits)` : '';
     el.apkBadge.textContent = `${meta.filename || 'Demo App'}${abis}${splits}`;
@@ -467,6 +489,8 @@
     state.frameUrl = null;
     el.frame.removeAttribute('src');
     el.frame.hidden = el.refreshFrame.hidden = el.closeDevice.hidden = $('#as-receipt-field').hidden = true;
+    $('#as-presets').open = false;
+    document.querySelectorAll('#as-presets button').forEach((button) => { button.hidden = true; });
     state.ws?.close();
     state.entries = []; state.synthesized = null; state.activeFlowId = null; state.checkedIds.clear();
     el.pipelineCards.replaceChildren(); updateMacroUi(0); renderFlowList(); renderInspector();
@@ -507,7 +531,7 @@
       el.uploadTrigger.textContent = '正在导入…';
       if (name.endsWith('.har') || name.endsWith('.json')) {
         phase = 'har';
-        const parsed = JSON.parse(await file.text());
+        const parsed = JSON.parse((await file.text()).replace(/^\ufeff/, ''));
         const res = await apiJson('/app-studio/session', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1015,19 +1039,24 @@
     }
   });
 
-  el.saveMacroBtn.addEventListener('click', async () => {
+  el.saveMacroBtn.addEventListener('click', () => saveMacro({
+    sitename: el.sitename.value.trim() || 'App UI 兜底任务',
+    expected_text: el.receiptText.value.trim(),
+  }));
+
+  async function saveMacro(payload) {
     if (!state.sessionId) return;
     try {
       const res = await apiJson(`/app-studio/session/${encodeURIComponent(state.sessionId)}/save-macro`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sitename: el.sitename.value.trim() || 'App UI 兜底任务', expected_text: el.receiptText.value.trim() }),
+        body: JSON.stringify(payload),
       });
       setTrialState('pass', 'SAVED', `UI 兜底宏已加密入库 (ID: ${res.id}, 共 ${res.step_count} 步 · 按需唤醒/用完销毁)。`);
     } catch (err) {
       setTrialState('fail', 'MACRO_ERR', err.message);
     }
-  });
+  }
 
   function wireSplitter(splitter, side) {
     splitter.addEventListener('dblclick', () => {
