@@ -19,6 +19,8 @@ from tornado import httpclient
 
 import config
 from libs import utils
+from libs.fetcher_har import subscription_har
+from libs.template_inputs import template_inputs
 from libs.parse_url import parse_url
 from web.handlers.base import BaseHandler, logger_web_handler
 
@@ -66,36 +68,7 @@ class HAREditor(BaseHandler):
     async def post(self, id=None):
         self.set_header("Cache-Control", "no-store")
         if not id:
-            reponame = self.get_argument("reponame", "")
-            harname = self.get_argument("name", "")
-            if not (reponame and harname):
-                await self.finish(dict(filename="", har={}, env={}, setting={}, readonly=False))
-                return
-            rows = await self.db.pubtpl.list(
-                filename=harname,
-                reponame=reponame,
-                fields=("id", "name", "content", "comments"),
-            )
-            if not rows:
-                raise tornado.web.HTTPError(404, reason="此模板不存在")
-            raw = json.loads(rows[0]["content"])
-            if isinstance(raw, list):
-                raw = self.fetcher.tpl2har(raw)
-            await self.finish(
-                dict(
-                    filename=rows[0]["name"] or "未命名模板",
-                    har=raw,
-                    env={},
-                    setting=dict(
-                        sitename=rows[0]["name"] or "",
-                        siteurl="",
-                        note=rows[0]["comments"] or "",
-                        banner="",
-                        interval="",
-                    ),
-                    readonly=False,
-                )
-            )
+            await self.load_subscription(self.get_argument("name", ""), self.get_argument("reponame", ""))
             return
         user = self.current_user
         taskid = self.get_query_argument("taskid", "")
@@ -114,6 +87,7 @@ class HAREditor(BaseHandler):
                         "interval",
                         "browser",
                         "har",
+                        "tplurl",
                         "variables",
                         "lock",
                         "init_env",
@@ -124,6 +98,16 @@ class HAREditor(BaseHandler):
 
             if tpl.get("browser"):
                 raise tornado.web.HTTPError(400, reason="此模板使用浏览器签到脚本")
+            update_source = self.get_query_argument("tplurl", "")
+            if update_source:
+                self.check_permission(tpl, "w")
+                if tpl["lock"] or not tpl["userid"] or update_source != tpl["tplurl"]:
+                    raise tornado.web.HTTPError(403)
+                filename, _, repo = update_source.partition("|")
+                if not filename or not repo:
+                    raise tornado.web.HTTPError(400)
+                await self.load_subscription(filename, repo, sql_session=sql_session, settings=tpl)
+                return
             tpl["har"] = await self.db.user.decrypt(
                 tpl["userid"], tpl["har"], sql_session=sql_session
             )
@@ -166,6 +150,32 @@ class HAREditor(BaseHandler):
                 or tpl["lock"],
             )
         )
+
+    async def load_subscription(self, filename, repo, *, sql_session=None, settings=None):
+        if not (repo and filename):
+            await self.finish(dict(filename="", har={}, env={}, setting={}, readonly=False))
+            return
+        rows = await self.db.pubtpl.list(
+            filename=filename, reponame=repo, fields=("name", "content", "comments"),
+            limit=1, sql_session=sql_session,
+        )
+        if not rows:
+            raise tornado.web.HTTPError(404, reason="此模板不存在")
+        row = rows[0]
+        try:
+            har = subscription_har(row["content"])
+            variables, defaults = template_inputs(self.fetcher.jinja_env, har["log"]["entries"], har=True)
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            self.set_status(422)
+            await self.finish({"message": "仓库模板格式无效，请重新同步或检查源文件。"})
+            return
+        setting = dict(sitename=row["name"] or "", siteurl="", note=row["comments"] or "", banner="", interval="")
+        if settings:
+            setting.update({key: settings.get(key) for key in setting})
+        await self.finish(dict(
+            filename=setting["sitename"] or "未命名模板", har=har,
+            env={name: defaults.get(name, "") for name in sorted(variables)}, setting=setting, readonly=False,
+        ))
 
 
 class HARTest(BaseHandler):
@@ -414,58 +424,6 @@ class HARSave(BaseHandler):
     def env(self):
         return self.fetcher.jinja_env
 
-    @staticmethod
-    def get_variables(env, tpl):
-        from jinja2 import meta
-        variables = set()
-        extracted = set(utils.jinja_globals.keys())
-        loop_extracted = set(
-            (
-                "loop_index0",
-                "loop_index",
-                "loop_first",
-                "loop_last",
-                "loop_length",
-                "loop_revindex0",
-                "loop_revindex",
-                "loop_depth",
-                "loop_depth0",
-            )
-        )
-        for entry in tpl:
-            req = entry["request"]
-            rule = entry["rule"]
-            var = set()
-
-            def _get(obj, key):
-                if not obj.get(key):
-                    return
-                try:
-                    ast = env.parse(obj[key])
-                except Exception as e:
-                    logger_web_handler.debug(
-                        "Parse %s from env failed: %s",
-                        obj[key],
-                        e,
-                        exc_info=config.traceback_print,
-                    )
-                    return
-                var.update(meta.find_undeclared_variables(ast))  # pylint: disable=cell-var-from-loop
-
-            _get(req, "method")
-            _get(req, "url")
-            _get(req, "data")
-            for header in req["headers"]:
-                _get(header, "name")
-                _get(header, "value")
-            for cookie in req["cookies"]:
-                _get(cookie, "name")
-                _get(cookie, "value")
-
-            variables.update(var - extracted - loop_extracted)
-            extracted.update(set(x["name"] for x in rule.get("extract_variables", [])))
-        return variables
-
     @tornado.web.authenticated
     async def post(self, id):
         self.evil(+1)
@@ -488,33 +446,9 @@ class HARSave(BaseHandler):
             tpl = await self.db.user.encrypt(
                 userid, data["tpl"], sql_session=sql_session
             )
-            variables = list(self.get_variables(self.env, data["tpl"]))
-            init_env = {}
-            try:
-                from jinja2.nodes import Filter, Name
-                ast = self.env.parse(data["tpl"])
-                for x in ast.find_all(Filter):
-                    if (
-                        x.name == "default"
-                        and isinstance(x.node, Name)
-                        and len(x.args) > 0
-                        and x.node.name in variables
-                        and x.node.name not in init_env
-                    ):
-                        try:
-                            init_env[x.node.name] = x.args[0].as_const()
-                        except Exception as e:
-                            logger_web_handler.debug(
-                                "HARSave init_env error: %s",
-                                e,
-                                exc_info=config.traceback_print,
-                            )
-            except Exception as e:
-                logger_web_handler.debug(
-                    "HARSave ast error: %s", e, exc_info=config.traceback_print
-                )
-            variables = json.dumps(variables)
-            init_env = json.dumps(init_env)
+            variables, defaults = template_inputs(self.env, data["tpl"])
+            variables = json.dumps(sorted(variables))
+            init_env = json.dumps(defaults)
             group_name = "None"
             if id:
                 _tmp = self.check_permission(
@@ -565,19 +499,19 @@ class HARSave(BaseHandler):
                 if not id:
                     raise Exception("create tpl error")
 
-        setting = data.get("setting", {})
-        await self.db.tpl.mod(
-            id,
-            tplurl=f"{harname}|{reponame}",
-            sitename=setting.get("sitename"),
-            siteurl=setting.get("siteurl"),
-            note=setting.get("note"),
-            interval=setting.get("interval") or None,
-            mtime=time.time(),
-            updateable=0,
-            _groups=group_name,
-            sql_session=sql_session,
-        )
+            setting = data.get("setting", {})
+            await self.db.tpl.mod(
+                id,
+                tplurl=f"{harname}|{reponame}",
+                sitename=setting.get("sitename"),
+                siteurl=setting.get("siteurl"),
+                note=setting.get("note"),
+                interval=setting.get("interval") or None,
+                mtime=time.time(),
+                updateable=0,
+                _groups=group_name,
+                sql_session=sql_session,
+            )
         await self.finish({"id": id})
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -41,14 +42,14 @@ def _parse_har_input(har: Any) -> List[Dict[str, Any]]:
         if len(har) > MAX_HAR_BYTES:
             raise WorkbenchError("HAR 文件过大，请仅导出签到相关抓包")
         try:
-            har = har.decode("utf-8")
+            har = har.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
             raise WorkbenchError("HAR 文件编码无效，请使用 UTF-8 JSON") from exc
     if isinstance(har, str):
         if len(har.encode("utf-8")) > MAX_HAR_BYTES:
             raise WorkbenchError("HAR 内容过大，请仅导出签到相关抓包")
         try:
-            har = json.loads(har)
+            har = json.loads(har.removeprefix("\ufeff"))
         except (ValueError, RecursionError) as exc:
             raise WorkbenchError("HAR JSON 格式无效") from exc
 
@@ -70,6 +71,26 @@ def _parse_har_input(har: Any) -> List[Dict[str, Any]]:
     if not all(isinstance(item, dict) for item in entries):
         raise WorkbenchError("HAR 条目格式无效")
     return entries
+
+
+def response_text(content, limit):
+    """Read embedded HAR text without interpreting binary resources as receipts."""
+    text = content.get("text")
+    if not isinstance(text, str):
+        return ""
+    encoding = content.get("encoding")
+    if not encoding:
+        return text
+    if encoding != "base64" or len(text) > 2 * limit:
+        return ""
+    mime = str(content.get("mimeType") or "").partition(";")[0].strip().lower()
+    if mime and not (mime.startswith("text/") or mime.endswith(("/json", "+json", "/xml", "+xml"))):
+        return ""
+    try:
+        data = base64.b64decode("".join(text.split()), validate=True)
+        return data.decode("utf-8-sig") if len(data) <= limit else ""
+    except ValueError:
+        return ""
 
 
 def _add_business_slots(

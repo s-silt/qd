@@ -938,13 +938,14 @@
       }, 240);
       try {
         const { resp, text } = await postForm(runBtn.dataset.runTask, '');
-        if (resp.ok && (text.includes('alert-success') || text.includes('运行成功') || text.includes('签到成功'))) {
+        const result = resp.headers.get('X-QD-Result');
+        if (resp.ok && result === 'success') {
           runBtn.classList.remove('is-running');
           runBtn.classList.add('is-success');
           runBtn.innerHTML = '<span>✓ 成功</span>';
           QDToast.show('任务执行成功', 'success');
           setTimeout(() => window.location.reload(), 950);
-        } else if (text.includes('需要重新验证')) {
+        } else if (result === 'verify') {
           runBtn.classList.remove('is-running');
           runBtn.innerHTML = '<span>待验证</span>';
           QDToast.show('需要重新验证，请在工作台恢复', 'warning');
@@ -1096,9 +1097,10 @@
             box.innerHTML = text;
           }
         }
-        if (resp.ok && (text.includes('alert-success') || text.includes('运行成功'))) {
-          const testedInput = form.querySelector('input[name="_binux_tested"]');
-          if (testedInput) testedInput.checked = true;
+        const passed = resp.ok && resp.headers.get('X-QD-Result') === 'success';
+        const testedInput = form.querySelector('input[name="_binux_tested"]');
+        if (testedInput) testedInput.checked = passed;
+        if (passed) {
           QDToast.show('模板试跑成功', 'success');
         }
       } catch (err) {

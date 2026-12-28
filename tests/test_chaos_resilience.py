@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import gzip
 import json
 import logging
@@ -46,6 +47,66 @@ def isolated_sqlite_db(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch):
         ),
     )
     return engine
+
+
+@pytest.mark.asyncio
+async def test_subscription_import_save_update_and_trial(isolated_sqlite_db, monkeypatch):
+    database = await _init_database(logging.getLogger(__name__))
+    await DBconverter().convert_new_type(database)
+    await database.user.add("market@example.com", "market-test-pass", "127.0.0.1")
+    uid = (await database.user.get(email="market@example.com", fields=("id",)))["id"]
+    steps = [{
+        "comment": "签到",
+        "request": {"url": "https://example.test/checkin", "method": "GET", "headers": [], "cookies": []},
+        "rule": {"success_asserts": [{"re": "{{expected}}", "from": "content"}]},
+    }]
+    row = await database.pubtpl.add(dict(
+        name="签到", filename="签到.har", reponame="default",
+        content=base64.b64encode(json.dumps(steps).encode()).decode(),
+    ))
+    app = Application(database)
+    server = HTTPServer(app)
+    sockets = bind_sockets(0, address="127.0.0.1")
+    server.add_sockets(sockets)
+    base = f"http://127.0.0.1:{sockets[0].getsockname()[1]}"
+    cookie = create_signed_value(config.cookie_secret, "user", umsgpack.packb({"id": uid})).decode()
+    source = {"reponame": "default", "name": "签到.har"}
+    try:
+        async with aiohttp.ClientSession(cookies={"user": cookie}) as client:
+            page = await client.get(base + "/har/edit", params=source)
+            assert 'data-source-name="签到.har"' in await page.text()
+            response = await client.post(base + "/har/edit", params=source, json={})
+            draft = await response.json()
+            assert draft["har"]["log"]["entries"][0]["comment"] == "签到"
+            assert draft["env"] == {"expected": ""}
+            draft["setting"]["sitename"] = "自定义"
+            saved = await client.post(base + "/har/save", params=source, json={**draft, "tpl": steps})
+            tid = (await saved.json())["id"]
+            form = await client.get(base + "/task/new", params={"tplid": tid})
+            assert 'name="expected"' in await form.text()
+
+            async def failed(*args, **kwargs):
+                raise ValueError("未匹配到签到成功")
+
+            monkeypatch.setattr(app.fetcher, "do_fetch", failed)
+            trial = await client.post(base + "/tpl/run", data={"_binux_tplid": str(tid), "env": "{}"})
+            assert trial.headers["X-QD-Result"] == "failed"
+            assert "未匹配到签到成功" in await trial.text()
+            steps[0]["comment"] = "新版"
+            await database.pubtpl.mod(row, content=json.dumps(steps))
+            url = f"{base}/tpl/{tid}/edit"
+            params = {"tplurl": "签到.har|default"}
+            refreshed = await (await client.post(url, params=params, json={})).json()
+            assert refreshed["har"]["log"]["entries"][0]["comment"] == "新版"
+            assert refreshed["setting"]["sitename"] == "自定义"
+            original = await (await client.post(url, json={})).json()
+            assert original["har"]["log"]["entries"][0]["comment"] == "签到"
+            await database.pubtpl.mod(row, content="broken!")
+            assert (await client.post(url, params=params, json={})).status == 422
+    finally:
+        await app.fetcher.close()
+        server.stop()
+        await isolated_sqlite_db.dispose()
 
 
 @pytest.mark.asyncio

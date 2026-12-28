@@ -10,7 +10,7 @@
 {% block main %}
       <section class="panel qd-panel">
         <h2 id="author-heading">新建签到模板</h2>
-        <p>上传一次成功签到的网络记录。AI 会挑出相关请求，整理响应判定，并连接抓包中能确认的业务参数。</p>
+        <p>上传一次成功签到的网络记录。{% if model_enabled %}AI 会挑出相关请求，整理响应判定，并连接抓包中能确认的业务参数。{% else %}QD 会在本地识别单次签到请求，根据回执生成草稿。{% endif %}</p>
         <form id="author-form" method="post" aria-labelledby="author-heading" data-owner="{{ owner }}" data-limit="{{ max_upload }}">
           <div class="author-field">
             <label for="author-site">签到网站</label>
@@ -19,10 +19,9 @@
           <div class="author-field">
             <label for="author-file">签到记录（HAR）</label>
             <input id="author-file" name="har" type="file" accept=".har,.json,application/json" aria-describedby="author-file-help" required>
-            <small id="author-file-help">选择已清理敏感数据的 HAR，最大 {{ max_upload // (1024 * 1024) }} MB。</small>
+            <small id="author-file-help">选择已清理敏感数据的 HAR，浏览器可读取 50 MB，筛选同源请求后最多上传 {{ max_upload // (1024 * 1024) }} MB。</small>
           </div>
-          <button class="primary" type="submit" {% if not model_enabled %}disabled{% endif %}>分析记录</button>
-          {% if not model_enabled %}<p>模型未配置，请联系 QD 管理员。</p>{% endif %}
+          <button class="primary" type="submit">分析记录</button>
         </form>
         <div id="author-status" class="author-status" role="status"></div>
         <div id="author-error" class="author-error" role="alert"></div>
@@ -35,8 +34,8 @@
           <li>打开开发者工具的「网络」面板，清空之前的请求。</li>
           <li>点一次站点签到。看到签到结果后，导出不含敏感数据的 HAR。</li>
         </ol>
-        <p>QD 只把从记录中提取的请求和结果摘要交给模型。草稿需要你审核，涉及账号的参数在编辑器里单独填写。</p>
-        <p class="author-model">{{ model if model_enabled else '模型待配置' }}</p>
+        <p>{% if model_enabled %}QD 只把从记录中提取的请求和结果摘要交给模型。{% endif %}草稿需要你审核，涉及账号的参数在编辑器里单独填写。</p>
+        <p class="author-model">{{ model if model_enabled else '本地规则分析' }}</p>
         {% if browser_ready %}<a href="/ai-workbench/?mode=browser">使用 QD 在线录制</a>{% endif %}
       </aside>
       <section class="panel qd-panel author-draft" aria-labelledby="author-draft-title" id="author-draft" hidden>

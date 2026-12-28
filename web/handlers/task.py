@@ -10,6 +10,7 @@ import datetime
 import json
 import time
 from codecs import escape_decode
+from html import escape
 
 from tornado.iostream import StreamClosedError
 from tornado.web import HTTPError, authenticated
@@ -339,10 +340,12 @@ class TaskRunHandler(BaseHandler):
         task = self.check_permission(
             await self.db.task.get(taskid, fields=("id", "userid", "browser_state")), "w"
         )
+        self.set_header("X-QD-Result", "failed")
         if task["browser_state"]:
             taskid = int(task["id"])
             if task["browser_state"] == Task.BROWSER_VERIFY:
                 if self.request.headers.get("X-Requested-With") == "XMLHttpRequest":
+                    self.set_header("X-QD-Result", "verify")
                     return await self.render("task_browser_result.html", title="需要重新验证", taskid=taskid, verify=True)
                 self.redirect(f"/ai-workbench/?task={taskid}")
                 return
@@ -355,8 +358,11 @@ class TaskRunHandler(BaseHandler):
                 return
             current = await self.db.task.get(taskid, fields=("id", "userid", "browser_state"))
             if current and current["browser_state"] == Task.BROWSER_VERIFY:
+                self.set_header("X-QD-Result", "verify")
                 return await self.render("task_browser_result.html", title="需要重新验证", taskid=taskid, verify=True)
             result = worker.last_result
+            if result and result.success:
+                self.set_header("X-QD-Result", "success")
             return await self.render("task_browser_result.html",
                                      title="签到成功" if result and result.success else "签到未完成",
                                      log=result.reason if result is not None else "任务已在执行或状态已更新",
@@ -489,7 +495,7 @@ class TaskRunHandler(BaseHandler):
                         raise HTTPError(409, '任务已变更，本次旧凭据的失败结果未写入')
                 response_html = (
                     '<h1 class="alert alert-danger text-center">运行失败</h1><div class="showbut well autowrap" id="errmsg">%s<button class="btn hljs-button" data-clipboard-target="#errmsg" >复制</button></div>'
-                    % logtmp.replace("\\r\\n", "<br>")
+                    % escape(logtmp).replace("\\r\\n", "<br>")
                 )
                 push_code = 0x4
             else:
@@ -566,8 +572,9 @@ class TaskRunHandler(BaseHandler):
                 logtmp = f"{t} \\r\\n日志：{logtmp}"
                 response_html = (
                     '<h1 class="alert alert-success text-center">运行成功</h1><div class="showbut well autowrap" id="errmsg"><pre>%s</pre><button class="btn hljs-button" data-clipboard-target="#errmsg" >复制</button></div>'
-                    % logtmp.replace("\\r\\n", "<br>")
+                    % escape(logtmp).replace("\\r\\n", "<br>")
                 )
+                self.set_header("X-QD-Result", "success")
                 push_code = 0x8
 
         try:

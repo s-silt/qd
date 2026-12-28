@@ -113,6 +113,25 @@ def response2har(response):
     return entry
 
 
+def subscription_har(content):
+    """Read legacy plain JSON and the Base64 payload used by subscription indexes."""
+    if not isinstance(content, (str, bytes)):
+        raise ValueError("missing template content")
+    if isinstance(content, bytes):
+        content = content.decode("utf-8-sig")
+    content = content.strip().lstrip("\ufeff").strip()
+    if not content.startswith(("[", "{")):
+        content = base64.b64decode("".join(content.split()), validate=True).decode("utf-8-sig")
+    source = json.loads(content)
+    if isinstance(source, list):
+        return tpl2har(source)
+    if not isinstance(source, dict) or not isinstance(source.get("log"), dict):
+        raise ValueError("invalid template")
+    if not isinstance(source["log"].get("entries"), list):
+        raise ValueError("invalid HAR")
+    return source
+
+
 def tpl2har(tpl) -> dict[str, Any]:
     def build_request(en):
         url = urlparse.urlparse(en["request"]["url"])
@@ -166,6 +185,7 @@ def tpl2har(tpl) -> dict[str, Any]:
     for en in tpl:
         entry = dict(
             checked=True,
+            comment=en.get("comment", ""),
             startedDateTime=datetime.now().isoformat(),
             time=1,
             request=build_request(en),

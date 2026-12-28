@@ -12,6 +12,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from libs.ai_client import AIClient, AIClientError, parse_ai_response
 from libs.signin_har import (
     MAX_BODY_BYTES, MAX_BODY_FIELDS, MAX_HAR_BYTES, MAX_HAR_ENTRIES, MAX_HEADERS, MAX_QUERY_FIELDS,
+    response_text,
     _BUSINESS_FIELDS, _BUSINESS_VALUE, _EXTRA_AUTH_PATH, _add_business_slots, _build_safe_body,
     _build_safe_query_url, _draft_request, _extract_header_placeholders, _parse_har_input, _sanitize_placeholder_name,
 )
@@ -329,9 +330,7 @@ def _collect_candidates(
             for h in raw_resp_headers[:MAX_HEADERS]
             if isinstance(h, dict)
         ]
-        resp_text = content.get("text")
-        if not isinstance(resp_text, str) or content.get("encoding") == "base64":
-            resp_text = ""
+        resp_text = response_text(content, MAX_RESPONSE_BYTES)
 
         if _is_challenge_or_protection(status, resp_headers, resp_text):
             challenge_seen += 1
@@ -482,6 +481,17 @@ def _rule_regex(pattern, source="content", **fields):
     return {"re": pattern, "from": source, **fields}
 
 
+def _local_selection(candidates):
+    # A status query often follows the action. Prefer a single captured POST.
+    matches = [candidate for candidate in candidates if candidate.has_signin_evidence]
+    actions = [candidate for candidate in matches if candidate.method == "POST"] or matches
+    if len(actions) != 1:
+        raise WorkbenchError("发现多个可能的签到请求，请仅保留一次签到操作后再分析")
+    action = actions[0]
+    # Generic HTTP/API success cannot confirm a check-in.
+    return [(action, [condition for condition in action.conditions if condition.signin_specific])]
+
+
 async def author_template(har: Any, site: str, client: Optional[AIClient] = None) -> Dict[str, Any]:
     """Generate a credential-free QD sign-in draft template from a user-authorized HAR."""
     try:
@@ -497,18 +507,18 @@ async def author_template(har: Any, site: str, client: Optional[AIClient] = None
         raise WorkbenchError(scan.failure_message(challenge_seen))
 
     ai = client if client is not None else AIClient()
-    if not ai.enabled:
-        raise WorkbenchError("模型未配置，请联系 QD 管理员")
     bindings = _find_bindings(candidates)
-    messages = _build_model_messages(candidates, bindings)
-    try:
-        raw_content = await ai.chat(messages, response_format={"type": "json_object"}, temperature=0.1)
-        parsed_output = parse_ai_response(raw_content)
-    except AIClientError as exc:
-        raise WorkbenchError("模型未能返回有效的签到草稿，请重试") from exc
-
     by_id = {cand.id: cand for cand in candidates}
-    selections = _validate_model_selection(parsed_output, by_id)
+    if ai.enabled:
+        messages = _build_model_messages(candidates, bindings)
+        try:
+            raw_content = await ai.chat(messages, response_format={"type": "json_object"}, temperature=0.1)
+            parsed_output = parse_ai_response(raw_content)
+        except AIClientError as exc:
+            raise WorkbenchError("模型未能返回有效的签到草稿，请重试") from exc
+        selections = _validate_model_selection(parsed_output, by_id)
+    else:
+        selections = _local_selection(candidates)
 
     selected_ids = {cand.id for cand, _ in selections}
     applied_bindings = [binding for binding in bindings if binding.target in selected_ids]

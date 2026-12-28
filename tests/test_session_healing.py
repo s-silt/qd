@@ -849,6 +849,7 @@ async def test_httponly_set_cookie_multistep_and_trial_diagnostics(tmp_path, mon
         async with aiohttp.ClientSession(cookies={"user": cookie}) as client:
             manual_resp = await client.post(f"{qd_base}/task/{task_id}/run")
             assert manual_resp.status == 200
+            assert manual_resp.headers["X-QD-Result"] == "success"
             manual_html = await manual_resp.text()
             assert "运行成功" in manual_html
             assert "PHPSESSID=xyz2" in seen_login_cookies[2]

@@ -42,6 +42,40 @@
     byId('author-draft-title').focus();
   }
 
+  function scopedHar(entries, site) {
+    const origin = new URL(site).origin;
+    const selected = [];
+    for (const entry of entries) {
+      const request = entry?.request;
+      const response = entry?.response;
+      if (!response || typeof request?.method !== 'string' || !/^(GET|POST)$/i.test(request.method)) continue;
+      let url;
+      try {
+        url = new URL(request.url);
+      } catch {
+        continue;
+      }
+      if (url.origin !== origin || url.username || url.password) continue;
+      const mime = String(response.content?.mimeType || '');
+      if (/^(image|audio|video|font)\//i.test(mime)) continue;
+      if (!/json/i.test(mime) && /\.(css|m?js|map|woff2?|ttf|png|jpe?g|gif|svg|webp|ico)$/i.test(url.pathname)) continue;
+      // The draft builder needs header names and cookie presence, never their values.
+      const headers = Array.isArray(request.headers)
+        ? request.headers.map((header) => ({ name: header?.name })) : [];
+      const cookies = request.cookies?.length ? [{}] : [];
+      const responseHeaders = Array.isArray(response.headers)
+        ? response.headers.filter((header) => /^(server|cf-mitigated|cf-chl-bypass|x-vercel-mitigated|x-waf-event)$/i.test(header?.name))
+        : [];
+      selected.push({
+        _resourceType: entry._resourceType,
+        request: { url: request.url, method: request.method, postData: request.postData, headers, cookies },
+        response: { status: response.status, headers: responseHeaders, content: response.content },
+      });
+    }
+    if (!selected.length) throw new Error('未找到同源请求，请核对签到接口的网址和端口。');
+    return { log: { entries: selected } };
+  }
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (submit.disabled) return;
@@ -51,8 +85,8 @@
     status.textContent = '';
     draft = undefined;
     preview.hidden = true;
-    if (!file || file.size > limit) {
-      error.textContent = '请选择不超过 5 MB 的 HAR。';
+    if (!file || file.size > 50 * 1024 * 1024) {
+      error.textContent = '请选择不超过 50 MB 的 HAR。';
       fileInput.focus();
       return;
     }
@@ -62,12 +96,14 @@
     try {
       let har;
       try {
-        har = JSON.parse(await file.text());
+        har = JSON.parse((await file.text()).replace(/^\ufeff/, ''));
       } catch (_) {
         throw new Error('读取失败。请选择 JSON 格式的 HAR。');
       }
       if (!Array.isArray(har?.log?.entries)) throw new Error('文件缺少 HAR 请求列表。');
-      const body = JSON.stringify({ har, site: byId('author-site').value.trim() });
+      const site = byId('author-site').value.trim();
+      const scoped = scopedHar(har.log.entries, site);
+      const body = JSON.stringify({ har: scoped, site });
       if (new Blob([body]).size > limit) throw new Error('文件过大，请只保留这次签到的请求。');
       const response = await fetch('/ai-workbench/author', {
         method: 'POST',
@@ -82,7 +118,7 @@
         throw new Error(result.error || '这次没有生成草稿，请检查 HAR 后重试。');
       }
       showDraft(result);
-      status.textContent = '草稿已生成，可以进入编辑器审核和试跑。';
+      status.textContent = `共 ${har.log.entries.length} 条记录，已分析 ${scoped.log.entries.length} 条同源请求。请审核草稿后试跑。`;
     } catch (failure) {
       status.textContent = '';
       error.textContent = failure.message;

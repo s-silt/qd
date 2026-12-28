@@ -311,3 +311,20 @@ def test_capture_har_playwright_missing_returns_error(monkeypatch):
     res = asyncio.run(pc.capture_har("https://example.com/"))
     assert res["ok"] is False
     assert "playwright" in res["error"]
+
+
+async def test_har_context_failure_releases_slot_and_file(monkeypatch, tmp_path):
+    pytest.importorskip("playwright.async_api")
+    browser, _ = _install_fake_browser(monkeypatch, FakePage("https://example.com"))
+    monkeypatch.setattr(pc.tempfile, "tempdir", str(tmp_path))
+    previous = pc._active_contexts
+
+    async def failed_context(**options):
+        assert os.path.isfile(options["record_har_path"])
+        raise RuntimeError("browser closed")
+
+    monkeypatch.setattr(browser, "new_context", failed_context)
+    result = await pc.capture_har("https://example.com")
+    assert not result["ok"]
+    assert pc._active_contexts == previous
+    assert not list(tmp_path.glob("qd_capture_*.har"))
