@@ -8,7 +8,7 @@ import pytest
 from aiohttp import web
 
 from db.db_converter import DBconverter
-from libs import apk_artifacts, apk_device
+from libs import apk_artifacts, apk_device, subscription_http
 from libs.signin_har import _field_template
 from libs.worker_notifications import WorkerNotifications
 from run import _init_database
@@ -34,6 +34,13 @@ async def test_partial_repository_failure_can_retry(isolated_sqlite_db, monkeypa
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", 0).start()
+
+    # Allow only this test's local HTTP fixture in place of public DNS.
+    async def local_base(url, timeout):
+        assert url.raw_host == "127.0.0.1" and url.port == runner.addresses[0][1]
+        return url
+
+    monkeypatch.setattr(subscription_http, "_public_base", local_base)
     handler = object.__new__(subscribe.SubscribeUpdatingHandler)
     handler.application = SimpleNamespace(db=db)
     handler.close_all = AsyncMock()

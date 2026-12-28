@@ -12,7 +12,7 @@ import json
 import random
 import time
 from typing import Dict
-from urllib.parse import quote, urlparse
+from urllib.parse import urlparse
 
 import aiohttp
 from tornado.web import addslash, authenticated
@@ -20,6 +20,7 @@ from tornado.web import addslash, authenticated
 import config
 from config import domain, proxies
 from libs.fetcher_har import subscription_har
+from libs.subscription_http import repository_reader
 from web.handlers.base import BaseHandler, BaseWebSocketHandler, logger_web_handler
 
 
@@ -96,11 +97,8 @@ class SubscribeUpdatingHandler(BaseWebSocketHandler):
                 url = repo["repourl"]
         return url
 
-    async def sync_repository(self, session, repo, proxy):
-        url = self.repository_url(repo)
-        async with session.get(url + "/tpls_history.json", proxy=proxy) as response:
-            response.raise_for_status()
-            index = (await response.json(content_type=None))["har"]
+    async def sync_repository(self, read, repo):
+        index = json.loads(await read("tpls_history.json"))["har"]
         if not isinstance(index, dict):
             raise ValueError("仓库索引格式错误")
         source = {key: repo[key] for key in ("reponame", "repourl", "repobranch")}
@@ -115,9 +113,7 @@ class SubscribeUpdatingHandler(BaseWebSocketHandler):
             if item["name"] in versions and version <= versions[item["name"]]:
                 continue
             if not item.get("content"):
-                async with session.get(f"{url}/{quote(item['filename'])}", proxy=proxy) as response:
-                    response.raise_for_status()
-                    item["content"] = base64.b64encode(await response.read()).decode()
+                item["content"] = base64.b64encode(await read(item["filename"])).decode()
             subscription_har(item["content"])
             fields_to_save = (
                 "name",
@@ -160,25 +156,26 @@ class SubscribeUpdatingHandler(BaseWebSocketHandler):
             if int(time.time()) - int(repos["lastupdate"]) > 86400:
                 failures = 0
                 proxy = (random.choice(proxies) or {}).get("href") if proxies else None
-                timeout = aiohttp.ClientTimeout(total=config.request_timeout)
-                async with aiohttp.ClientSession(timeout=timeout, cookie_jar=aiohttp.DummyCookieJar()) as session:
-                    for repo in repos["repos"]:
-                        name = repo["reponame"]
-                        try:
-                            count = await self.sync_repository(session, repo, proxy)
-                        except Exception as exc:
-                            failures += 1
-                            reason = (
-                                f"HTTP {exc.status}"
-                                if isinstance(exc, aiohttp.ClientResponseError)
-                                else type(exc).__name__
-                            )
-                            logger_web_handler.error("Subscription %s failed (%s)", name, reason)
-                            await self.send_global_message(
-                                {"code": 0, "message": f"{name} 同步失败（{reason}），保留原缓存。"}
-                            )
-                        else:
-                            await self.send_global_message({"code": 1000, "message": f"{name} 更新了 {count} 个模板。"})
+                for repo in repos["repos"]:
+                    name = repo["reponame"]
+                    try:
+                        async with repository_reader(
+                            self.repository_url(repo), timeout=config.request_timeout, proxy=proxy
+                        ) as read:
+                            count = await self.sync_repository(read, repo)
+                    except Exception as exc:
+                        failures += 1
+                        reason = (
+                            f"HTTP {exc.status}"
+                            if isinstance(exc, aiohttp.ClientResponseError)
+                            else type(exc).__name__
+                        )
+                        logger_web_handler.error("Subscription %s failed (%s)", name, reason)
+                        await self.send_global_message(
+                            {"code": 0, "message": f"{name} 同步失败（{reason}），保留原缓存。"}
+                        )
+                    else:
+                        await self.send_global_message({"code": 1000, "message": f"{name} 更新了 {count} 个模板。"})
                 if failures:
                     await self.close_all(4001, f"{failures} repositories failed")
                     return
