@@ -364,6 +364,47 @@ class Device:
             raise _bad()
         return pkg + match[2] if match[2].startswith(".") else match[2]
 
+    async def _check_launch_crash(self, pkg, uid, sdk, translated):
+        if sdk < 30:
+            return
+        # Android 11+ records process exits. Ignore other UIDs, helper processes and non-crash exits.
+        try:
+            history = await self._cmd("shell", "dumpsys", "activity", "exit-info", pkg, timeout=3, limit=512 << 10)
+        except (TimeoutError, DeviceError):
+            return
+        for record in history.decode("utf-8", "replace").split("ApplicationExitInfo #")[1:]:
+            fields = dict(re.findall(r"\b(packageUid|process|reason)=([^\s]+)", record))
+            if fields.get("packageUid") == uid and fields.get("process") == pkg:
+                if fields.get("reason") in ("4", "5"):
+                    hint = "当前使用 ARM 转译，请在原生 ARM 仿真环境复测。" if translated else ""
+                    raise DeviceError("app_crashed", 422, f"Android 报告应用启动崩溃。{hint}")
+                return
+
+    async def _start_app(self, intent, pkg, uid, sdk, translated):
+        # am start -W can block until timeout even when Android has already reported a crash.
+        launch = asyncio.create_task(self._cmd("shell", "am", "start", "-W", "--user", "0", *intent, timeout=45))
+        try:
+            while True:
+                done, _ = await asyncio.wait({launch}, timeout=2)
+                if done:
+                    try:
+                        start = launch.result().decode("utf-8", "replace")
+                    except (TimeoutError, DeviceError) as exc:
+                        await self._check_launch_crash(pkg, uid, sdk, translated)
+                        if isinstance(exc, DeviceError):
+                            raise
+                        raise DeviceError("launch_timeout", 504, "应用启动超过 45 秒，已停止仿真") from None
+                    reported = re.search(r"^Activity: " + re.escape(pkg) + "/(" + _CLS + r")\s*$", start, re.M)
+                    if reported and re.search(r"^Status: ok\s*$", start, re.M):
+                        return _class_name(pkg, reported[1])
+                await self._check_launch_crash(pkg, uid, sdk, translated)
+                if done:
+                    raise DeviceError("launch_failed", 422, "Android 未能启动目标应用，请检查启动入口和系统版本")
+        finally:
+            if not launch.done():
+                launch.cancel()
+            await asyncio.gather(launch, return_exceptions=True)
+
     async def _install(self, sid, source, filename):
         identity = await self._identity()
         if await self._shell("am", "get-current-user") != "0":
@@ -385,7 +426,22 @@ class Device:
             available = set().union(*(a for _, a in parts))
             preferred = next((a for a in abis if a in available), None)
             if available and not preferred:
-                raise _bad()
+                known = {"armeabi", "armeabi-v7a", "arm64-v8a", "x86", "x86_64", "mips", "mips64", "riscv64"}
+                required = ", ".join(sorted(available & known)) or "未知"
+                supported = ", ".join(a for a in abis if a in known) or "未知"
+                raise DeviceError(
+                    "abi_mismatch", 422, f"安装包需要 {required}，当前仿真支持 {supported}。请切换到兼容的系统镜像。"
+                )
+            translated = abis[0] in ("x86", "x86_64") and preferred in ("arm64-v8a", "armeabi-v7a", "armeabi")
+            if translated:
+                bridge = await self._shell("getprop", "ro.dalvik.vm.native.bridge")
+                libdir = "lib64" if preferred == "arm64-v8a" else "lib"
+                if not re.fullmatch(r"[A-Za-z0-9_.+-]+\.so", bridge):
+                    raise DeviceError("bridge_missing", 422, "当前 x86 仿真未配置 ARM 转译库")
+                rc, _ = await _run([self.adb, "-s", self.serial, "shell", "test", "-r", f"/system/{libdir}/{bridge}"])
+                if rc:
+                    await self._identity()
+                    raise DeviceError("bridge_missing", 422, "当前 x86 仿真缺少对应位数的 ARM 转译库")
             for path, native in parts:
                 rc, raw = await _run([self.aapt, "dump", "badging", str(path)], timeout=10)
                 text = raw.decode("utf-8", "replace")
@@ -434,22 +490,19 @@ class Device:
                 if rc and b"INSTALL_" not in result:
                     raise _offline()
                 if rc or b"Success" not in result.splitlines():
-                    raise _bad()
+                    if b"INSTALL_FAILED_NO_MATCHING_ABIS" in result:
+                        raise DeviceError("abi_mismatch", 422, "Android 安装时未找到兼容的 CPU 架构")
+                    raise DeviceError("install_failed", 422, "Android 安装失败，请检查安装包、系统版本和剩余空间")
                 # Android 7 pm lacks -U. Match the UID only inside this exact
                 # installed Package record, never an unrelated resolver/shared UID.
                 dump = await self._shell("dumpsys", "package", pkg)
                 block = re.search(
                     r"^  Package \[" + re.escape(pkg) + r"\] \([^\n)]*\):\s*\n((?:    [^\n]*\n?)+)", dump, re.M
                 )
-                if not block or not re.search(r"^    (?:userId|appId)=1\d{4}(?:[ \t]|$)", block[1], re.M):
+                uid = block and re.search(r"^    (?:userId|appId)=(1\d{4})(?:[ \t]|$)", block[1], re.M)
+                if not uid:
                     raise _denied()
-                start = (await self._cmd("shell", "am", "start", "-W", "--user", "0", *intent, timeout=45)).decode(
-                    "utf-8", "replace"
-                )
-                reported = re.search(r"^Activity: " + re.escape(pkg) + "/(" + _CLS + r")\s*$", start, re.M)
-                if not reported or not re.search(r"^Status: ok\s*$", start, re.M):
-                    raise _bad()
-                actual = _class_name(pkg, reported[1])
+                actual = await self._start_app(intent, pkg, uid[1], int(sdk), translated)
                 if alias and actual not in alias:
                     raise _bad()
                 deadline = time.monotonic() + 4
@@ -463,7 +516,8 @@ class Device:
                         if exc.status != 422:
                             raise
                     if time.monotonic() >= deadline:
-                        raise _bad()
+                        await self._check_launch_crash(pkg, uid[1], int(sdk), translated)
+                        raise DeviceError("foreground_timeout", 422, "启动后未能确认目标应用进入前台")
                     await asyncio.sleep(0.2)
                 j.update(activity=actual, expires=time.time() + 300)
                 await asyncio.to_thread(self._save, j)

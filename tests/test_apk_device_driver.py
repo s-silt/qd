@@ -92,6 +92,8 @@ def guest(tmp_path, monkeypatch):
                 f"'{pkg}/{pkg}.Icon'",
             ]
             return 0, f"Status: ok\nActivity: {pkg}/{g.get('reported', '.Icon')}".encode()
+        if args == ["test", "-r", "/system/lib64/libndk_translation.so"]:
+            return 1, b""
         if args[0] == "input":
             g["inputs"].append(args[1:])
             return 0, b""
@@ -103,7 +105,8 @@ def guest(tmp_path, monkeypatch):
             ("cmd", "user", "list"): "Users:\n UserInfo{0:Owner:13} running",
             ("dumpsys", "package", pkg): f"Packages:\n  Package [{pkg}] (aabbcc):\n    userId=10123\n    pkg=Package",
             ("am", "get-current-user"): "0",
-            ("getprop", "ro.product.cpu.abilist"): "arm64-v8a",
+            ("getprop", "ro.product.cpu.abilist"): g.get("abis", "arm64-v8a"),
+            ("getprop", "ro.dalvik.vm.native.bridge"): g.get("bridge", "0"),
             ("cmd", "package", "list", "packages", "-u", "--user", "0", pkg): (
                 "package:" + pkg if g["installed"] else ""
             ),
@@ -456,6 +459,8 @@ async def test_builtin_preset(guest, monkeypatch, package, selectors):
 
     async def navigate(*args):
         result = await shell(*args)
+        if args == ["test", "-r", "/system/lib64/libndk_translation.so"]:
+            return 1, b""
         if args[0] == "input":
             g["xml"] = next(pages)
         return result
@@ -489,3 +494,54 @@ async def test_preset_rejects_ambiguous_login_and_missing_receipt(guest, monkeyp
     with pytest.raises(driver.DeviceError) as error:
         await device.preset("preset", pkg)
     assert error.value.code == "challenge_blocked" and len(g["inputs"]) == 1
+
+
+@pytest.mark.parametrize(
+    "abis,bridge,code",
+    [
+        ("x86_64", "0", "abi_mismatch"),
+        ("x86_64,arm64-v8a", "0", "bridge_missing"),
+        ("x86_64,arm64-v8a", "libndk_translation.so", "bridge_missing"),
+    ],
+)
+async def test_incompatible_emulator_rejected_before_install(guest, abis, bridge, code):
+    device, source, g = guest
+    g.update(abis=abis, bridge=bridge)
+    try:
+        with pytest.raises(driver.DeviceError) as error:
+            await device.install("abi", source, "app.apks")
+        assert error.value.code == code
+        assert g["installs"] == 0 and not device.state.exists()
+    finally:
+        device.watch.cancel()
+
+
+@pytest.mark.parametrize(
+    "uid,process,reason,code",
+    [
+        ("10123", "org.example.test", 4, "app_crashed"),
+        ("10123", "org.example.test", 5, "app_crashed"),
+        ("10223", "org.example.test", 4, "launch_failed"),
+        ("10123", "org.example.test:service", 4, "launch_failed"),
+        ("10123", "org.example.test", 10, "launch_failed"),
+    ],
+)
+async def test_failed_launch_checks_process_and_releases_lease(guest, monkeypatch, uid, process, reason, code):
+    device, source, g = guest
+    cmd = device._cmd
+
+    async def fail_launch(*args, **options):
+        if args[:3] == ("shell", "am", "start"):
+            return b"Status: ok\nActivity: launcher/.Home"
+        if args == ("shell", "dumpsys", "activity", "exit-info", "org.example.test"):
+            return f"ApplicationExitInfo #0:\n packageUid={uid}\n process={process}\n reason={reason} (reason)".encode()
+        return await cmd(*args, **options)
+
+    monkeypatch.setattr(device, "_cmd", fail_launch)
+    try:
+        with pytest.raises(driver.DeviceError) as error:
+            await device.install("crash", source, "app.apks")
+        assert error.value.code == code
+        assert not device.state.exists() and not g["installed"]
+    finally:
+        device.watch.cancel()
