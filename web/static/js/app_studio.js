@@ -507,7 +507,7 @@
       el.uploadTrigger.textContent = '正在导入…';
       if (name.endsWith('.har') || name.endsWith('.json')) {
         phase = 'har';
-        const parsed = JSON.parse(await file.text());
+        const parsed = JSON.parse((await file.text()).replace(/^\ufeff/, ''));
         const res = await apiJson('/app-studio/session', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

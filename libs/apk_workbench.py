@@ -335,6 +335,7 @@ def _normalize_traffic_entry(
         "path": parsed_u.path + (f"?{parsed_u.query}" if parsed_u.query else ""),
         "status": status,
         "duration_ms": round(duration_ms, 1),
+        "request_mime": raw.get("request_mime") or post_data.get("mimeType"),
         "kind": _format_kind(mime, body),
         "noise": is_noise,
         "blocked_reason": egress_blocked or "",
@@ -444,6 +445,10 @@ def synthesize_qd_template(entries: Sequence[Dict[str, Any]], site_name: str = "
             clean_headers.append({"name": hn, "value": val, "checked": True})
 
         body_tpl = _parameterize_body(redact_text(item.get('body') or ''), has_auth and item.get('ai_tag') != 'auth')
+        content_type = next((h["value"] for h in clean_headers if h["name"].lower() == "content-type"), None)
+        body_mime = str(content_type or item.get("request_mime") or "application/json")
+        if body_tpl and not content_type and body_mime.partition(";")[0].strip().lower() == "application/x-www-form-urlencoded":
+            clean_headers.append({"name": "Content-Type", "value": "application/x-www-form-urlencoded", "checked": True})
         extract_vars: List[Dict[str, str]] = []
         if item.get("ai_tag") == "auth":
             extract_vars.append({"name": "access_token", "re": '"access_token"\\s*:\\s*"([^"]+)"', "from": "content"})
@@ -465,6 +470,8 @@ def synthesize_qd_template(entries: Sequence[Dict[str, Any]], site_name: str = "
             "cookies": [],
             "data": body_tpl,
         }
+        if body_tpl:
+            req_obj["mimeType"] = body_mime
         tpl_rules.append({"request": req_obj, "rule": rule})
         har_entries.append({
             "comment": item.get("ai_label") or f"步骤 {idx}: {item['path']}",
@@ -476,7 +483,7 @@ def synthesize_qd_template(entries: Sequence[Dict[str, Any]], site_name: str = "
                 "headers": clean_headers,
                 "cookies": [],
                 "queryString": [{"name": k, "value": v} for k, v in parse_qsl(urlsplit(item["display_url"]).query)],
-                "postData": {"mimeType": "application/json", "text": body_tpl} if body_tpl else {},
+                "postData": {"mimeType": body_mime, "text": body_tpl} if body_tpl else {},
             },
             "response": {"content": {}, "headers": [], "cookies": []},
             **rule,

@@ -18,6 +18,10 @@
 {% block main %}
       <div id="te-status" class="te-status" role="status">正在加载模板…</div>
       <div id="te-error" class="te-error" role="alert"></div>
+      <div id="te-recovery" hidden>
+        <button class="button" type="button" id="te-retry">重新加载模板</button>
+        <a class="button" href="/subscribe/{{ owner }}/">返回公共市场</a>
+      </div>
       <noscript><p>编辑模板需要启用 JavaScript。也可以打开高级编辑器。</p></noscript>
       <form id="te-form" method="post" hidden>
         <section class="panel qd-panel" aria-labelledby="te-settings-title">

@@ -184,7 +184,7 @@
     }
     for (const entry of input.log.entries) {
       const body = entry.request.postData;
-      if (!body || body.text != null || !Array.isArray(body.params)) continue;
+      if (!body || body.text || !Array.isArray(body.params) || !body.params.length) continue;
       const mime = String(body.mimeType || '').split(';')[0].trim().toLowerCase();
       if (mime !== 'application/x-www-form-urlencoded') continue;
       const params = new URLSearchParams();
@@ -193,6 +193,13 @@
         params.append(param.name, param.value ?? '');
       }
       body.text = params.toString();
+      const headers = entry.request.headers ??= [];
+      const contentType = headers.find((header) => /^content-type$/i.test(header.name));
+      if (contentType) {
+        contentType.checked ??= true;
+      } else {
+        headers.push({ name: 'Content-Type', value: mime, checked: true });
+      }
     }
     return input;
   }
@@ -642,7 +649,8 @@
     if (response.status === 413) throw new Error('模板超过服务允许的大小。');
     const data = await response.json().catch(() => undefined);
     if (!response.ok || !isObject(data)) {
-      throw new Error(data?.message || 'QD 未能完成请求，请重试。');
+      if (response.status >= 500) throw new Error(`QD 服务处理请求失败（HTTP ${response.status}），请重试或查看服务日志。`);
+      throw new Error(data?.message || `QD 返回了无效响应（HTTP ${response.status}）。`);
     }
     return data;
   }
@@ -939,7 +947,10 @@
         : (app.dataset.workbench === '1' ? '已带入 AI 草稿，请检查请求和成功条件后试跑。' : '');
     } catch (cause) {
       showActionError(cause);
-      if (hasRemoteSource) return;
+      if (hasRemoteSource) {
+        byId('te-recovery').hidden = false;
+        return;
+      }
     }
     for (const name of ['sitename', 'siteurl', 'interval', 'note']) {
       form.elements[name].value = extraSettings[name] ?? '';
@@ -948,5 +959,6 @@
     updateReady();
   }
 
+  byId('te-retry').addEventListener('click', () => window.location.reload());
   initialize();
 })();

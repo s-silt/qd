@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 import tornado.web
 
+from libs.signin_har import request_text, response_text
 from web.handlers.base import BaseHandler, BaseWebSocketHandler, logger_web_handler
 
 
@@ -94,6 +95,11 @@ class AppStudioSessionHandler(BaseHandler):
                     return await self.finish({"ok": False, "error": "HAR 条目缺少有效的 HTTP 响应状态"})
                 post_data = req.get("postData") if isinstance(req.get("postData"), dict) else {}
                 resp_content = resp.get("content") if isinstance(resp.get("content"), dict) else {}
+                try:
+                    body_text = request_text(post_data)
+                except ValueError as exc:
+                    self.set_status(400)
+                    return await self.finish({"ok": False, "error": str(exc)})
                 flows.append({
                     "method": req.get("method", "GET"),
                     "url": req.get("url", ""),
@@ -102,8 +108,9 @@ class AppStudioSessionHandler(BaseHandler):
                     "mime": post_data.get("mimeType") or resp_content.get("mimeType") or "application/json",
                     "headers": req.get("headers") or [],
                     "response_headers": resp.get("headers") or [],
-                    "body": post_data.get("text") or "",
-                    "response_body": resp_content.get("text") or "",
+                    "body": body_text,
+                    "request_mime": post_data.get("mimeType"),
+                    "response_body": response_text(resp_content, 128 * 1024),
                 })
             sess = mgr.create(owner, "har_import", meta={"filename": "imported.har", "ssrf_guard": "active"}, initial_flows=flows)
             return await self.finish({"ok": True, "session": sess.id, "mode": sess.mode, "meta": sess.meta, "entries": sess.entries, "ui_actions": sess.ui_actions})

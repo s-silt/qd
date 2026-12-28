@@ -6,7 +6,7 @@ import base64
 import json
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlencode
 
 from libs.signin_validation import AUTH_FIELD, WorkbenchError, is_public_signin_query, json_object as _json_object
 
@@ -71,6 +71,22 @@ def _parse_har_input(har: Any) -> List[Dict[str, Any]]:
     if not all(isinstance(item, dict) for item in entries):
         raise WorkbenchError("HAR 条目格式无效")
     return entries
+
+
+def request_text(post_data):
+    """Recover form bodies from HAR exporters that only supply ordered params."""
+    text = post_data.get("text")
+    params = post_data.get("params")
+    mime = str(post_data.get("mimeType") or "").partition(";")[0].strip().lower()
+    if text is not None and not isinstance(text, str):
+        raise ValueError("HAR 请求正文格式无效")
+    if text or not params or mime != "application/x-www-form-urlencoded":
+        return text or ""
+    if not isinstance(params, list) or not all(
+        isinstance(pair, dict) and isinstance(pair.get("name"), str) for pair in params
+    ):
+        raise ValueError("HAR 表单参数缺少名称")
+    return urlencode([(pair["name"], pair["value"] if pair.get("value") is not None else "") for pair in params])
 
 
 def response_text(content, limit):

@@ -375,6 +375,34 @@ async def test_app_studio_routes_csp_ws_ssrf_and_synthesize(tmp_path, monkeypatc
             assert "Frida" not in html
             assert "Unpin" not in html
 
+            mime = "application/x-www-form-urlencoded"
+            receipt = '{"message":"签到成功"}'
+            entry = {
+                "request": {
+                    "method": "POST", "url": "https://example.com/checkin",
+                    "postData": {"mimeType": mime, "params": [
+                        {"name": "area", "value": "a b"}, {"name": "area", "value": "&"},
+                    ]},
+                },
+                "response": {"status": 200, "content": {
+                    "mimeType": "application/json", "encoding": "base64",
+                    "text": base64.b64encode(receipt.encode()).decode(),
+                }},
+            }
+            imported = await authed.post(f"{base}/app-studio/session", json={
+                "mode": "har", "har": {"log": {"entries": [entry]}},
+            })
+            assert imported.status == 200
+            session = await imported.json()
+            assert json.loads(session["entries"][0]["response_body"]) == json.loads(receipt)
+            built = await authed.post(f"{base}/app-studio/session/{session['session']}/synthesize", json={})
+            assert built.status == 200
+            draft = await built.json()
+            request = draft["task_tpl"][0]["request"]
+            assert request["data"] == "area=a+b&area=%26"
+            assert request["headers"] == [{"name": "Content-Type", "value": mime}]
+            assert draft["har"]["log"]["entries"][0]["request"]["postData"]["mimeType"] == mime
+
             # 3. Demo session creation + WS live broadcast
             sess_res = await authed.post(f"{base}/app-studio/session", json={"mode": "demo"})
             assert sess_res.status == 200

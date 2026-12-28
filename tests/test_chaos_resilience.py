@@ -5,10 +5,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import gzip
+import html
 import json
 import logging
 import pathlib
+import re
 import sqlite3
+import time
 import tracemalloc
 from contextlib import asynccontextmanager, closing
 
@@ -64,18 +67,25 @@ async def test_subscription_import_save_update_and_trial(isolated_sqlite_db, mon
         name="签到", filename="签到.har", reponame="default",
         content=base64.b64encode(json.dumps(steps).encode()).decode(),
     ))
+    await database.site.mod(1, repos=json.dumps({"lastupdate": time.time(), "repos": []}))
     app = Application(database)
     server = HTTPServer(app)
     sockets = bind_sockets(0, address="127.0.0.1")
     server.add_sockets(sockets)
     base = f"http://127.0.0.1:{sockets[0].getsockname()[1]}"
-    cookie = create_signed_value(config.cookie_secret, "user", umsgpack.packb({"id": uid})).decode()
+    cookie = create_signed_value(config.cookie_secret, "user", umsgpack.packb({"id": uid, "role": "user"})).decode()
     source = {"reponame": "default", "name": "签到.har"}
     try:
         async with aiohttp.ClientSession(cookies={"user": cookie}) as client:
-            page = await client.get(base + "/har/edit", params=source)
+            market = await client.get(f"{base}/subscribe/{uid}/")
+            assert market.status == 200
+            link = re.search(r'href="(/har/edit[?][^"]+)"', await market.text())
+            assert link
+            editor = base + html.unescape(link[1])
+            page = await client.get(editor)
             assert 'data-source-name="签到.har"' in await page.text()
-            response = await client.post(base + "/har/edit", params=source, json={})
+            response = await client.post(editor, json={})
+            assert response.status == 200
             draft = await response.json()
             assert draft["har"]["log"]["entries"][0]["comment"] == "签到"
             assert draft["env"] == {"expected": ""}
