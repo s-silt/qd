@@ -11,7 +11,9 @@ CATALOG = json.loads((Path(__file__).resolve().parents[1] / "templates/apk/signi
 
 def _matches(node, step, package):
     if "resource" in step:
-        return node.get("resource-id") == f"{package}:id/{step['resource']}"
+        if node.get("resource-id") != f"{package}:id/{step['resource']}":
+            return False
+        return "text" not in step or node.get("text") == step["text"]
     if "description" in step:
         return node.get("content-desc") == step["description"]
     return node.get("text") == step["text"]
@@ -31,19 +33,20 @@ async def run_preset(device, package, preset, expected=None):
             width, height = struct.unpack(">II", png[16:24])
             nodes = []
             await device._inspect(package, width, height, nodes=nodes)
-            receipts = {
+            control = preset.get("control_receipt")
+            receipts = [
                 node.get("text")
                 for node, _ in nodes
-                if node.get("text") in preset["receipts"]
+                if (node.get("text") in preset["receipts"] or (control and _matches(node, control, package)))
                 and node.get("class")
                 in ("android.widget.TextView", "android.widget.Button", "android.widget.CheckedTextView")
-            }
+            ]
             if receipts:
                 if not final:
                     raise ValueError("操作前已有签到回执，请核对今日状态，已停止点击")
                 if expected is not None and expected not in receipts:
                     raise ValueError("签到回执与保存的文本不一致")
-                return actions, expected or next(text for text in preset["receipts"] if text in receipts)
+                return actions, expected or receipts[0]
             if final:
                 continue
             step = steps[index]

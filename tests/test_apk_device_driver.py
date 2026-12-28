@@ -88,8 +88,8 @@ def guest(tmp_path, monkeypatch):
                 "android.intent.action.MAIN",
                 "-c",
                 "android.intent.category.LAUNCHER",
-                "-p",
-                pkg,
+                "-n",
+                f"'{pkg}/{pkg}.Icon'",
             ]
             return 0, f"Status: ok\nActivity: {pkg}/{g.get('reported', '.Icon')}".encode()
         if args[0] == "input":
@@ -174,7 +174,7 @@ def alias_tree(*, enabled="true", exported="true", separate=False, duplicate=Fal
 
 
 @pytest.mark.parametrize("aapt2", [False, True])
-async def test_public_launcher_alias_uses_android_resolver_and_actual_foreground(guest, aapt2):
+async def test_public_launcher_alias_uses_icon_and_checks_actual_foreground(guest, aapt2):
     device, source, g = guest
     g.update(
         aapt2=aapt2,
@@ -427,7 +427,7 @@ async def test_streamed_installed_package_digest_and_byte_limit():
             "com.byd.aeri.caranywhere",
             [
                 'resource-id="com.byd.aeri.caranywhere:id/btn_my"',
-                'resource-id="com.byd.aeri.caranywhere:id/signButton"',
+                'resource-id="com.byd.aeri.caranywhere:id/signButton" text="签到"',
             ],
         ),
         ("com.dianping.v1", ['text="我的"', 'text="每日福利"', 'text="签到领奖"']),
@@ -446,7 +446,12 @@ async def test_builtin_preset(guest, monkeypatch, package, selectors):
             f'{attrs} bounds="[20,10][110,40]"/></hierarchy>'
         )
 
-    pages = iter([page(attrs) for attrs in selectors] + [page('text="今日已签到"')])
+    expected = "今日已签到"
+    final = 'text="今日已签到"'
+    if package == "com.byd.aeri.caranywhere":
+        expected = "已签到"
+        final = 'resource-id="com.byd.aeri.caranywhere:id/signButton" text="已签到"'
+    pages = iter([page(attrs) for attrs in selectors] + [page(final)])
     shell = device._shell
 
     async def navigate(*args):
@@ -458,7 +463,7 @@ async def test_builtin_preset(guest, monkeypatch, package, selectors):
     monkeypatch.setattr(device, "_shell", navigate)
     g["xml"] = next(pages)
     actions, receipt = await run_preset(device, package, CATALOG[package])
-    assert receipt == "今日已签到" and len(actions) == len(selectors)
+    assert receipt == expected and len(actions) == len(selectors)
     with pytest.raises(ValueError, match="已有签到回执"):
         await run_preset(device, package, CATALOG[package])
     assert g["inputs"] == [["tap", "65", "25"]] * len(selectors)

@@ -3,9 +3,10 @@
     "name": "比亚迪汽车",
     "steps": [
       {"label": "我的", "resource": "btn_my"},
-      {"label": "签到", "resource": "signButton"}
+      {"label": "签到", "resource": "signButton", "text": "签到"}
     ],
-    "receipts": ["今日已签到", "今天已签到", "签到成功", "签到成功！"]
+    "receipts": ["今日已签到", "今天已签到", "签到成功", "签到成功！"],
+    "control_receipt": {"resource": "signButton", "text": "已签到"}
   },
   "com.dianping.v1": {
     "name": "大众点评",

@@ -417,8 +417,9 @@ class Device:
                 alias = await _base_launcher_alias(self.aapt, base, pkg)
                 if not alias:
                     raise _bad()
-                # Let Android select the public launcher. Never explicitly start its private target.
-                intent = ("-a", _LAUNCH_ACTION, "-c", _LAUNCH_CATEGORY, "-p", pkg)
+                # A launcher filter can omit CATEGORY_DEFAULT, so package-only
+                # am start may fail. Address the unique public icon, never its private target.
+                intent = ("-a", _LAUNCH_ACTION, "-c", _LAUNCH_CATEGORY, "-n", f"'{pkg}/{alias[0]}'")
             digests = [await asyncio.to_thread(_digest, path) for path in selected]
             j = dict(sid=sid, package=pkg, activity=activity, identity=identity, expires=0, digests=sorted(digests))
             await asyncio.to_thread(self._save, j)
