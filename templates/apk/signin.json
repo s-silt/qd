@@ -1,0 +1,27 @@
+{
+  "com.byd.aeri.caranywhere": {
+    "name": "比亚迪汽车",
+    "steps": [
+      {"label": "我的", "resource": "btn_my"},
+      {"label": "签到", "resource": "signButton"}
+    ],
+    "receipts": ["今日已签到", "今天已签到", "签到成功", "签到成功！"]
+  },
+  "com.dianping.v1": {
+    "name": "大众点评",
+    "steps": [
+      {"label": "我的", "text": "我的"},
+      {"label": "每日福利", "text": "每日福利"},
+      {"label": "签到领奖", "text": "签到领奖"}
+    ],
+    "receipts": ["今日已签到", "签到成功", "签到成功！"]
+  },
+  "com.netease.cloudmusic": {
+    "name": "网易云音乐",
+    "steps": [
+      {"label": "抽屉菜单", "description": "抽屉菜单"},
+      {"label": "签到", "text": "签到"}
+    ],
+    "receipts": ["今日已签到", "签到成功", "签到成功！"]
+  }
+}

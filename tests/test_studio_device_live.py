@@ -19,7 +19,8 @@ import pytest
 @pytest.mark.skipif(
     not os.getenv("QD_STUDIO_LIVE_APK"), reason="requires a dedicated Android test VM and signed fixture"
 )
-async def test_installed_app_button_save_replay_and_uninstall(tmp_path, monkeypatch):
+@pytest.mark.parametrize("preset", [False, True])
+async def test_installed_app_button_save_replay_and_uninstall(tmp_path, monkeypatch, preset):
     from playwright.async_api import async_playwright, expect
     from sqlalchemy.ext.asyncio import (
         AsyncSession,
@@ -33,6 +34,7 @@ async def test_installed_app_button_save_replay_and_uninstall(tmp_path, monkeypa
     import config
     from db import basedb
     from libs.apk_device import get_device
+    from libs.apk_presets import CATALOG
     from run import _init_database
     from web.app import Application
     from worker import BaseWorker
@@ -41,6 +43,16 @@ async def test_installed_app_button_save_replay_and_uninstall(tmp_path, monkeypa
     with apk.open("rb") as stream:
         assert hashlib.file_digest(stream, "sha256").hexdigest() == os.environ["QD_APK_ALLOWED_SHA256"]
     pkg = "org.qdtoday.studiofixture"
+    if preset:
+        monkeypatch.setitem(
+            CATALOG,
+            pkg,
+            {
+                "name": "Offline fixture",
+                "steps": [{"label": "签到", "text": "RUN CHECKIN"}],
+                "receipts": ["CHECKED IN"],
+            },
+        )
 
     async def installed():
         import subprocess
@@ -183,24 +195,32 @@ async def test_installed_app_button_save_replay_and_uninstall(tmp_path, monkeypa
                 assert (await paused.value).status == 409 and not live.ui_actions
                 await toggle.click()
                 await expect(toggle).to_have_attribute("aria-pressed", "true")
-                async with page.expect_response(lambda r: r.url.endswith("/action")) as action:
-                    await page.locator("#as-device-frame").click()
-                result = await action.value
-                action_body = await result.json()
-                assert result.status == 200 and action_body.get("macro_count") == 1, action_body
-                print("LIVE: device action accepted and recorded")
-                await page.locator("#as-receipt-text").fill("NOT A RECEIPT")
-                async with page.expect_response(lambda r: r.url.endswith("/save-macro")) as negative:
-                    await page.locator("#as-save-macro-btn").click()
-                assert (await negative.value).status == 400
-                await page.locator("#as-receipt-text").fill("CHECKED IN")
-                async with page.expect_response(lambda r: r.url.endswith("/save-macro")) as saved:
-                    await page.locator("#as-save-macro-btn").click()
+                if preset:
+                    async with page.expect_response(lambda r: r.url.endswith("/save-macro")) as saved:
+                        await page.locator("#as-presets button:visible").click()
+                else:
+                    async with page.expect_response(lambda r: r.url.endswith("/action")) as action:
+                        await page.locator("#as-device-frame").click()
+                    result = await action.value
+                    action_body = await result.json()
+                    assert result.status == 200 and action_body.get("macro_count") == 1, action_body
+                    print("LIVE: device action accepted and recorded")
+                    await page.locator("#as-receipt-text").fill("NOT A RECEIPT")
+                    async with page.expect_response(lambda r: r.url.endswith("/save-macro")) as negative:
+                        await page.locator("#as-save-macro-btn").click()
+                    assert (await negative.value).status == 400
+                    await page.locator("#as-receipt-text").fill("CHECKED IN")
+                    async with page.expect_response(lambda r: r.url.endswith("/save-macro")) as saved:
+                        await page.locator("#as-save-macro-btn").click()
                 response = await saved.value
                 body = await response.json()
                 assert response.status == 200, body
                 await expect(page.locator("#as-trial-status")).to_have_text("SAVED")
-                print("LIVE: terminal text confirmed, wrong text rejected, macro saved")
+                if preset:
+                    stored = await db.tpl.get(body["id"], fields=("tpl",))
+                    macro = await db.user.decrypt(uid, stored["tpl"])
+                    assert macro["device_apk"]["preset"] == pkg
+                    assert macro["device_apk"]["expected_text"] == "CHECKED IN"
                 await page.locator("#as-close-device").click()
                 await expect(page.locator("#as-close-device")).to_be_hidden(timeout=120000)
                 assert not await installed()
@@ -215,7 +235,7 @@ async def test_installed_app_button_save_replay_and_uninstall(tmp_path, monkeypa
         assert row["success_count"] == 1 and len(runtime["__screenshot_sha256__"]) == 64
         assert not await installed()
         print(
-            "LIVE: tapped, rejected wrong text, confirmed CHECKED IN; Worker replayed on fresh install; package removed after both sessions"
+            "LIVE: tapped, confirmed CHECKED IN; Worker replayed on fresh install; package removed after both sessions"
         )
     finally:
         if sid:

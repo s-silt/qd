@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 import tornado.web
 
+from libs.apk_presets import CATALOG
 from libs.signin_har import request_text, response_text
 from web.handlers.base import BaseHandler, BaseWebSocketHandler, logger_web_handler
 
@@ -55,6 +56,7 @@ class AppStudioPage(BaseHandler):
         return await self.render(
             "app_studio.html",
             owner=self.current_user["id"],
+            presets=CATALOG,
             max_apk_mb=_apk().APK_MAX_BYTES // (1024 * 1024),
         )
 
@@ -362,7 +364,9 @@ class AppStudioSaveMacroHandler(BaseHandler):
         steps = body.get("steps") or sess.ui_actions
         sitename = str(body.get("sitename") or sess.meta.get("filename") or "App UI 兜底任务")[:80]
         try:
-            macro_doc = _apk().build_apk_ui_macro(steps, site_name=sitename, meta=sess.meta)
+            preset = body.get("preset") is True
+            if preset and sess.mode != "apk_sandbox":
+                raise ValueError("请先上传对应的 Android 安装包")
             if sess.mode == "apk_sandbox":
                 from libs.apk_device import DeviceError, get_device
                 from web.handlers.app_device import device_failure, require_device_admin
@@ -370,20 +374,30 @@ class AppStudioSaveMacroHandler(BaseHandler):
                 await require_device_admin(self)
                 if "steps" in body or not sess.meta.get("replay_available"):
                     raise ValueError("Android 仿真宏仅保存已执行的动作，并需要管理员配置 QD_APK_ARTIFACT_DIR")
-                expected = body.get("expected_text")
-                if not isinstance(expected, str) or not 1 <= len(expected.strip()) <= 80:
-                    raise ValueError("请填写终态画面中应精确匹配的回执文本（最多 80 字）")
+                package = sess.meta.get("package")
                 try:
-                    confirmed = await get_device().confirm(sid, expected.strip())
+                    if preset:
+                        if package not in CATALOG or not sess.recording or sess.ui_actions:
+                            raise ValueError("请在匹配的 App 启动后、录制其他动作前运行内置模板")
+                        sitename = CATALOG[package]["name"] + " 签到"
+                        steps, expected = await get_device().preset(sid, package)
+                    else:
+                        expected = body.get("expected_text")
+                        if not isinstance(expected, str) or not 1 <= len(expected.strip()) <= 80:
+                            raise ValueError("请填写终态画面中应精确匹配的回执文本（最多 80 字）")
+                        if not await get_device().confirm(sid, expected.strip()):
+                            raise ValueError("当前设备画面没有指定回执，不保存未确认的宏")
                 except DeviceError as exc:
                     return await device_failure(self, exc)
-                if not confirmed:
-                    raise ValueError("当前设备画面没有指定回执，不保存未确认的宏")
+            macro_doc = _apk().build_apk_ui_macro(steps, site_name=sitename, meta=sess.meta)
+            if sess.mode == "apk_sandbox":
                 macro_doc["device_apk"] = {
                     "sha256": sess.meta["sha256"],
                     "bundle_kind": sess.meta["bundle_kind"],
                     "expected_text": expected.strip(),
                 }
+                if preset:
+                    macro_doc["device_apk"]["preset"] = package
         except ValueError as exc:
             self.set_status(400)
             return await self.finish({"ok": False, "error": str(exc)})

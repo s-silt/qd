@@ -472,7 +472,9 @@ body.as-body {
 .as-dyn-mark { background: rgba(245, 158, 11, 0.2); color: var(--as-amber); padding: 0 4px; border-radius: 4px; }
 
 /* Right Pane: AI Authoring & Pure-Protocol Trial */
-.as-author-pane { padding: 12px; gap: 12px; }
+.as-author-pane { padding: 12px; gap: 12px; overflow-y: auto; }
+#as-presets { flex: none; line-height: 1.65; font-size: 12px; }
+#as-presets summary { cursor: pointer; }
 .as-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .as-cards-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
 .as-step-card {

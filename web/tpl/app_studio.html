@@ -151,6 +151,16 @@
         <input id="as-sitename" class="as-input" type="text" value="DailyCheckin App 签到">
       </div>
 
+      <details id="as-presets" class="as-muted">
+        <summary>APK 签到模板（实验版）</summary>
+        上传已批准的安装包，启用安装包留存后可试跑。重装会清除登录态，遇到登录或验证时停止。
+        {% for package, preset in presets.items() %}
+        <div data-package="{{ package }}">
+          {{ preset["name"] }} · {{ preset["steps"] | join(" → ", attribute="label") }}
+          <button type="button" class="as-btn" hidden>试跑并保存</button>
+        </div>
+        {% endfor %}
+      </details>
       <div id="as-pipeline-cards" class="as-cards-scroll as-scroll">
         <div class="as-empty">勾选关键登录/签到请求或直接点击「AI 合成签到模板」，将自动提炼 Jinja2 签名变量与滚动凭证回写规则。</div>
       </div>

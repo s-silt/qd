@@ -59,15 +59,18 @@ async def replay_approved_package(macro: dict, env: dict | None) -> dict:
     dev = get_device()
     await dev.install(sid, path, path.name)
     try:
-        if await dev.confirm(sid, expected):
-            raise RuntimeError("执行前已有相同文本，不能确认本次操作产生回执")
-        for index, step in enumerate(steps):
-            if index:
-                # Preserve short recorded pauses without replaying long periods of user inactivity.
-                delay = min(step["ts"] - steps[index - 1]["ts"], 5.0)
-                if delay > 0:
-                    await asyncio.sleep(delay)
-            await dev.action(sid, step)
+        if "preset" in ref:
+            await dev.preset(sid, ref["preset"], expected)
+        else:
+            if await dev.confirm(sid, expected):
+                raise RuntimeError("执行前已有相同文本，不能确认本次操作产生回执")
+            for index, step in enumerate(steps):
+                if index:
+                    # Preserve short recorded pauses without replaying long periods of user inactivity.
+                    delay = min(step["ts"] - steps[index - 1]["ts"], 5.0)
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                await dev.action(sid, step)
         for attempt in range(3):
             if await dev.confirm(sid, expected):
                 frame = await dev.frame(sid)
