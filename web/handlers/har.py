@@ -20,8 +20,8 @@ from tornado import httpclient
 import config
 from libs import utils
 from libs.fetcher_har import subscription_har
-from libs.template_inputs import template_inputs
 from libs.parse_url import parse_url
+from libs.template_inputs import template_inputs
 from web.handlers.base import BaseHandler, logger_web_handler
 
 if TYPE_CHECKING:
@@ -48,8 +48,7 @@ class HAREditor(BaseHandler):
         self.set_header("Cache-Control", "no-store")
         self.set_header(
             "Content-Security-Policy",
-            "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; "
-            "base-uri 'none'; form-action 'self'",
+            "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; " "base-uri 'none'; form-action 'self'",
         )
         source_name, _, source_repo = ((tpl or {}).get("tplurl") or "").partition("|")
         return await self.render(
@@ -108,9 +107,7 @@ class HAREditor(BaseHandler):
                     raise tornado.web.HTTPError(400)
                 await self.load_subscription(filename, repo, sql_session=sql_session, settings=tpl)
                 return
-            tpl["har"] = await self.db.user.decrypt(
-                tpl["userid"], tpl["har"], sql_session=sql_session
-            )
+            tpl["har"] = await self.db.user.decrypt(tpl["userid"], tpl["har"], sql_session=sql_session)
             tpl["variables"] = json.loads(tpl["variables"])
             if not tpl["init_env"]:
                 tpl["init_env"] = "{}"
@@ -119,17 +116,13 @@ class HAREditor(BaseHandler):
                 if not user:
                     raise tornado.web.HTTPError(403)
                 task = self.check_permission(
-                    await self.db.task.get(
-                        taskid, fields=("userid", "tplid", "init_env"), sql_session=sql_session
-                    ),
+                    await self.db.task.get(taskid, fields=("userid", "tplid", "init_env"), sql_session=sql_session),
                     "w",
                 )
                 if str(task["tplid"]) != str(id):
                     raise tornado.web.HTTPError(404)
                 if task["init_env"]:
-                    task_envs = await self.db.user.decrypt(
-                        user["id"], task["init_env"], sql_session=sql_session
-                    )
+                    task_envs = await self.db.user.decrypt(user["id"], task["init_env"], sql_session=sql_session)
                     envs.update(task_envs)
 
             # await self.db.tpl.mod(id, atime=time.time(), sql_session=sql_session)
@@ -145,9 +138,7 @@ class HAREditor(BaseHandler):
                     banner=tpl["banner"],
                     interval=tpl["interval"] or "",
                 ),
-                readonly=not tpl["userid"]
-                or not self.permission(tpl, "w")
-                or tpl["lock"],
+                readonly=not tpl["userid"] or not self.permission(tpl, "w") or tpl["lock"],
             )
         )
 
@@ -155,9 +146,11 @@ class HAREditor(BaseHandler):
         if not (repo and filename):
             await self.finish(dict(filename="", har={}, env={}, setting={}, readonly=False))
             return
-        rows = await self.db.pubtpl.list(
-            filename=filename, reponame=repo, fields=("name", "content", "comments"),
-            limit=1, sql_session=sql_session,
+        rows = await self.db.pubtpl.latest(
+            filename=filename,
+            reponame=repo,
+            fields=("name", "content", "comments"),
+            sql_session=sql_session,
         )
         if not rows:
             raise tornado.web.HTTPError(404, reason="此模板不存在")
@@ -172,10 +165,15 @@ class HAREditor(BaseHandler):
         setting = dict(sitename=row["name"] or "", siteurl="", note=row["comments"] or "", banner="", interval="")
         if settings:
             setting.update({key: settings.get(key) for key in setting})
-        await self.finish(dict(
-            filename=setting["sitename"] or "未命名模板", har=har,
-            env={name: defaults.get(name, "") for name in sorted(variables)}, setting=setting, readonly=False,
-        ))
+        await self.finish(
+            dict(
+                filename=setting["sitename"] or "未命名模板",
+                har=har,
+                env={name: defaults.get(name, "") for name in sorted(variables)},
+                setting=setting,
+                readonly=False,
+            )
+        )
 
 
 class HARTest(BaseHandler):
@@ -189,15 +187,16 @@ class HARTest(BaseHandler):
         data: json_typing.HARTest = json.loads(self.request.body)
         # 限制URL长度，避免过长的URL导致正则匹配问题
         url = data["request"]["url"].strip()[:1200]
-        FOR_START = re.compile(
-            r"^{%\s*for\s+(\w+)\s+in\s+(\w+|list\([\s\S]*\)|range\([\s\S]*\))\s*%}"
-        ).match(url)  # pylint: disable=invalid-name
+        FOR_START = re.compile(r"^{%\s*for\s+(\w+)\s+in\s+(\w+|list\([\s\S]*\)|range\([\s\S]*\))\s*%}").match(
+            url
+        )  # pylint: disable=invalid-name
         WHILE_START = re.compile(r"^{%\s*while\s+([\s\S]*)\s*%}").match(url)  # pylint: disable=invalid-name
         IF_START = re.compile(r"^{%\s*if\s+(.+)\s*%}").match(url)  # pylint: disable=invalid-name
         ELSE_START = re.compile(r"^{%\s*else\s*%}").match(url)  # pylint: disable=invalid-name
         PARSE_END = re.compile(r"^{%\s*end(for|if)\s*%}").match(url)  # pylint: disable=invalid-name
         if FOR_START or WHILE_START or IF_START or ELSE_START or PARSE_END:
             from libs.safe_eval import safe_eval
+
             tmp = {"env": data["env"], "rule": data["rule"]}
             tmp["request"] = {
                 "method": "GET",
@@ -215,33 +214,17 @@ class HARTest(BaseHandler):
                         _from = safe_eval(_from_var, env["variables"])
                     if not isinstance(_from, Sequence):
                         raise Exception("for 循环只支持可迭代类型及变量")
-                    env["variables"]["loop_index0"] = str(
-                        env["variables"].get("loop_index0", 0)
-                    )
-                    env["variables"]["loop_index"] = str(
-                        env["variables"].get("loop_index", 1)
-                    )
-                    env["variables"]["loop_first"] = str(
-                        env["variables"].get("loop_first", True)
-                    )
-                    env["variables"]["loop_last"] = str(
-                        env["variables"].get("loop_last", False)
-                    )
-                    env["variables"]["loop_length"] = str(
-                        env["variables"].get("loop_length", len(_from))
-                    )
-                    env["variables"]["loop_revindex0"] = str(
-                        env["variables"].get("loop_revindex0", len(_from) - 1)
-                    )
-                    env["variables"]["loop_revindex"] = str(
-                        env["variables"].get("loop_revindex", len(_from))
-                    )
+                    env["variables"]["loop_index0"] = str(env["variables"].get("loop_index0", 0))
+                    env["variables"]["loop_index"] = str(env["variables"].get("loop_index", 1))
+                    env["variables"]["loop_first"] = str(env["variables"].get("loop_first", True))
+                    env["variables"]["loop_last"] = str(env["variables"].get("loop_last", False))
+                    env["variables"]["loop_length"] = str(env["variables"].get("loop_length", len(_from)))
+                    env["variables"]["loop_revindex0"] = str(env["variables"].get("loop_revindex0", len(_from) - 1))
+                    env["variables"]["loop_revindex"] = str(env["variables"].get("loop_revindex", len(_from)))
                     res = f"循环内赋值变量: {_target}, 循环列表变量: {_from_var}, 循环次数: {len(_from)}, \r\n循环列表内容: {list(_from)}."
                     code = 200
                 except NameError as e:
-                    logger_web_handler.debug(
-                        "for 循环变量错误: %s", e, exc_info=config.traceback_print
-                    )
+                    logger_web_handler.debug("for 循环变量错误: %s", e, exc_info=config.traceback_print)
                     res = f"循环变量错误: {e}"
                     code = 500
                 except ValueError as e:
@@ -256,34 +239,20 @@ class HARTest(BaseHandler):
                         res = f"循环变量错误: {e_str}"
                     else:
                         e_str = str(e).replace("<class 'ValueError'>", "ValueError")
-                        logger_web_handler.debug(
-                            "for 循环错误: %s", e_str, exc_info=config.traceback_print
-                        )
+                        logger_web_handler.debug("for 循环错误: %s", e_str, exc_info=config.traceback_print)
                         res = f"for 循环错误: {e_str}"
                 except Exception as e:
-                    logger_web_handler.debug(
-                        "for 循环错误: %s", e, exc_info=config.traceback_print
-                    )
+                    logger_web_handler.debug("for 循环错误: %s", e, exc_info=config.traceback_print)
                     res = f"for 循环错误: {e}"
                     code = 500
                 res += "\r\n此页面仅用于显示循环信息, 禁止在此页面提取变量"
-                response = httpclient.HTTPResponse(
-                    request=req, code=code, buffer=BytesIO(str(res).encode())
-                )
+                response = httpclient.HTTPResponse(request=req, code=code, buffer=BytesIO(str(res).encode()))
             elif WHILE_START:
                 try:
-                    env["variables"]["loop_index0"] = str(
-                        env["variables"].get("loop_index0", 0)
-                    )
-                    env["variables"]["loop_index"] = str(
-                        env["variables"].get("loop_index", 1)
-                    )
+                    env["variables"]["loop_index0"] = str(env["variables"].get("loop_index0", 0))
+                    env["variables"]["loop_index"] = str(env["variables"].get("loop_index", 1))
                     condition = safe_eval(WHILE_START.group(1), env["variables"])
-                    condition = (
-                        "while 循环判断结果: true"
-                        if condition
-                        else "while 循环判断结果: false"
-                    )
+                    condition = "while 循环判断结果: true" if condition else "while 循环判断结果: false"
                     code = 200
                 except NameError as e:
                     logger_web_handler.debug(
@@ -319,23 +288,17 @@ class HARTest(BaseHandler):
                         WHILE_START.group(1),
                         exc_info=config.traceback_print,
                     )
-                    condition = (
-                        f"while 循环条件错误: {e}\r\n条件表达式: {WHILE_START.group(1)}"
-                    )
+                    condition = f"while 循环条件错误: {e}\r\n条件表达式: {WHILE_START.group(1)}"
                     code = 500
                 condition += "\r\n此页面仅用于显示循环判断结果, 禁止在此页面提取变量"
-                response = httpclient.HTTPResponse(
-                    request=req, code=code, buffer=BytesIO(str(condition).encode())
-                )
+                response = httpclient.HTTPResponse(request=req, code=code, buffer=BytesIO(str(condition).encode()))
             elif IF_START:
                 try:
                     condition = safe_eval(IF_START.group(1), env["variables"])
                     condition = "判断结果: true" if condition else "判断结果: false"
                     code = 200
                 except NameError as e:
-                    logger_web_handler.debug(
-                        "判断结果: false, error: %s", e, exc_info=config.traceback_print
-                    )
+                    logger_web_handler.debug("判断结果: false, error: %s", e, exc_info=config.traceback_print)
                     condition = False
                 except ValueError as e:
                     if len(str(e)) > 20 and str(e)[:20] == "<class 'NameError'>:":
@@ -353,9 +316,7 @@ class HARTest(BaseHandler):
                             exc_info=config.traceback_print,
                         )
                         e_str = str(e).replace("<class 'ValueError'>", "ValueError")
-                        condition = (
-                            f"判断条件错误: {e_str}\r\n条件表达式: {IF_START.group(1)}"
-                        )
+                        condition = f"判断条件错误: {e_str}\r\n条件表达式: {IF_START.group(1)}"
                         code = 500
                 except Exception as e:
                     logger_web_handler.debug(
@@ -367,9 +328,7 @@ class HARTest(BaseHandler):
                     condition = f"判断条件错误: {e}\r\n条件表达式: {IF_START.group(1)}"
                     code = 500
                 condition += "\r\n此页面仅用于显示判断结果, 禁止在此页面提取变量"
-                response = httpclient.HTTPResponse(
-                    request=req, code=code, buffer=BytesIO(str(condition).encode())
-                )
+                response = httpclient.HTTPResponse(request=req, code=code, buffer=BytesIO(str(condition).encode()))
             else:
                 exc = httpclient.HTTPError(405, "结束等控制语句不支持在单条请求中测试")  # type: ignore
                 response = httpclient.HTTPResponse(
@@ -390,7 +349,7 @@ class HARTest(BaseHandler):
             }
         else:
             # 从环境变量中获取代理设置
-            data['env'].pop('allow_relogin', None)
+            data["env"].pop("allow_relogin", None)
             _proxy = parse_url(data["env"]["variables"].get("_proxy", ""))
             if _proxy:
                 proxy = {
@@ -434,27 +393,19 @@ class HARSave(BaseHandler):
             if "json" in self.request.headers["Content-Type"]:
                 self.request.body = self.request.body.replace(b"\xc2\xa0", b" ")
         except Exception as e:
-            logger_web_handler.debug(
-                "HARSave Replace error: %s", e, exc_info=config.traceback_print
-            )
+            logger_web_handler.debug("HARSave Replace error: %s", e, exc_info=config.traceback_print)
         data = json.loads(self.request.body)
 
         async with self.db.transaction() as sql_session:
-            har = await self.db.user.encrypt(
-                userid, data["har"], sql_session=sql_session
-            )
-            tpl = await self.db.user.encrypt(
-                userid, data["tpl"], sql_session=sql_session
-            )
+            har = await self.db.user.encrypt(userid, data["har"], sql_session=sql_session)
+            tpl = await self.db.user.encrypt(userid, data["tpl"], sql_session=sql_session)
             variables, defaults = template_inputs(self.env, data["tpl"])
             variables = json.dumps(sorted(variables))
             init_env = json.dumps(defaults)
             group_name = "None"
             if id:
                 _tmp = self.check_permission(
-                    await self.db.tpl.get(
-                        id, fields=("id", "userid", "lock", "browser"), sql_session=sql_session
-                    ),
+                    await self.db.tpl.get(id, fields=("id", "userid", "lock", "browser"), sql_session=sql_session),
                     "w",
                 )
                 if _tmp.get("browser"):
@@ -476,11 +427,7 @@ class HARSave(BaseHandler):
                     init_env=init_env,
                     sql_session=sql_session,
                 )
-                group_name = (
-                    await self.db.tpl.get(
-                        id, fields=("_groups",), sql_session=sql_session
-                    )
-                )["_groups"]
+                group_name = (await self.db.tpl.get(id, fields=("_groups",), sql_session=sql_session))["_groups"]
             else:
                 try:
                     id = await self.db.tpl.add(
@@ -493,9 +440,7 @@ class HARSave(BaseHandler):
                     )
                 except Exception as e:
                     if "max_allowed_packet" in str(e):
-                        raise Exception(
-                            "har大小超过MySQL max_allowed_packet 限制; \n" + str(e)
-                        ) from e
+                        raise Exception("har大小超过MySQL max_allowed_packet 限制; \n" + str(e)) from e
                 if not id:
                     raise Exception("create tpl error")
 
@@ -581,13 +526,9 @@ class GetCookiesAPI(BaseHandler):
         except Exception as e:
             from libs.ai.redact import redact_secrets
 
-            logger_web_handler.error(
-                "get_cookies 异常: %s", e, exc_info=config.traceback_print
-            )
+            logger_web_handler.error("get_cookies 异常: %s", e, exc_info=config.traceback_print)
             self.set_status(500)
-            await self.finish(
-                {"ok": False, "error": f"内部错误: {redact_secrets(str(e))}"}
-            )
+            await self.finish({"ok": False, "error": f"内部错误: {redact_secrets(str(e))}"})
             return
 
         await self.finish(result)
@@ -621,9 +562,7 @@ class GetCookiesExtension(BaseHandler):
                     zf.write(file_path, arc_name)
 
         self.set_header("Content-Type", "application/zip")
-        self.set_header(
-            "Content-Disposition", 'attachment; filename="get-cookies-extension.zip"'
-        )
+        self.set_header("Content-Disposition", 'attachment; filename="get-cookies-extension.zip"')
         await self.finish(buf.getvalue())
 
 

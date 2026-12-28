@@ -12,8 +12,11 @@
         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">通过 WebSocket 实时同步远程仓库变更</p>
       </div>
       <div class="flex items-center gap-2">
+        <a class="qd-btn qd-btn-secondary text-xs" href="/subscribe/{{ userid }}/?cached=1">使用本地缓存</a>
+        {% if adminflg %}
         <a data-method="POST" class="qd-btn qd-btn-secondary text-xs" href="/subscribe/refresh/{{ userid }}/?op=refresh">强制更新</a>
         <a data-method="POST" class="qd-btn qd-btn-ghost text-xs" href="/subscribe/refresh/{{ userid }}/?op=clear">重建缓存</a>
+        {% endif %}
       </div>
     </div>
     <div id="error-msg" class="qd-alert qd-alert-info text-xs max-h-44 overflow-auto space-y-1" hidden></div>

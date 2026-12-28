@@ -25,10 +25,9 @@ def _aiohttp():
     global _AIOHTTP_MOD, _DEFAULT_AIO_TIMEOUT
     if _AIOHTTP_MOD is None:
         import aiohttp as _aio
+
         _AIOHTTP_MOD = _aio
-        _DEFAULT_AIO_TIMEOUT = _aio.ClientTimeout(
-            connect=config.connect_timeout, total=config.request_timeout
-        )
+        _DEFAULT_AIO_TIMEOUT = _aio.ClientTimeout(connect=config.connect_timeout, total=config.request_timeout)
     return _AIOHTTP_MOD
 
 
@@ -37,9 +36,7 @@ class HttpTransport:
 
     def __init__(self, download_size_limit):
         if self._pycurl:
-            httpclient.AsyncHTTPClient.configure(
-                "tornado.curl_httpclient.CurlAsyncHTTPClient"
-            )
+            httpclient.AsyncHTTPClient.configure("tornado.curl_httpclient.CurlAsyncHTTPClient")
         else:
             httpclient.AsyncHTTPClient.configure(
                 "tornado.simple_httpclient.SimpleAsyncHTTPClient",
@@ -61,8 +58,8 @@ class HttpTransport:
             not self._pycurl
             and not proxy
             and isinstance(self.client, simple_httpclient.SimpleAsyncHTTPClient)
-            and 'fetch' not in self.client.__dict__
-            and str(req.url).startswith(('http://', 'https://'))
+            and "fetch" not in self.client.__dict__
+            and str(req.url).startswith(("http://", "https://"))
         )
 
     def _get_aio_session(self):
@@ -83,10 +80,7 @@ class HttpTransport:
         sess = self._get_aio_session()
 
         t0 = time.perf_counter()
-        if (
-            req.connect_timeout == config.connect_timeout
-            and req.request_timeout == config.request_timeout
-        ):
+        if req.connect_timeout == config.connect_timeout and req.request_timeout == config.request_timeout:
             timeout = _DEFAULT_AIO_TIMEOUT
         else:
             timeout = aio.ClientTimeout(connect=req.connect_timeout, total=req.request_timeout)
@@ -118,7 +112,11 @@ class HttpTransport:
                             raise httpclient.HTTPError(599, message="Response body exceeds download_size_limit")
                         chunks.append(chunk)
                     body = b"".join(chunks)
-                hdrs = HTTPHeaders(resp.raw_headers and ((k.decode('latin-1'), v.decode('latin-1')) for k, v in resp.raw_headers) or resp.headers.items())
+                hdrs = HTTPHeaders(
+                    resp.raw_headers
+                    and ((k.decode("latin-1"), v.decode("latin-1")) for k, v in resp.raw_headers)
+                    or resp.headers.items()
+                )
                 response = httpclient.HTTPResponse(
                     request=req,
                     code=resp.status,
@@ -156,7 +154,11 @@ class HttpTransport:
                 timeout=aio.ClientWSTimeout(ws_close=ws_timeout),
             ) as ws:
                 if req.body:
-                    payload = req.body.decode("utf-8", "replace") if isinstance(req.body, (bytes, bytearray)) else str(req.body)
+                    payload = (
+                        req.body.decode("utf-8", "replace")
+                        if isinstance(req.body, (bytes, bytearray))
+                        else str(req.body)
+                    )
                     await ws.send_str(payload)
                 first = await asyncio.wait_for(ws.receive(), timeout=ws_timeout)
                 if first.type == aio.WSMsgType.TEXT:
@@ -227,12 +229,7 @@ class HttpTransport:
                             curl_content_length=curl_content_length,
                         )
                         e.response = await self.client.fetch(req)
-                    elif (
-                        e.code == 400
-                        and e.message == "Bad Request"
-                        and req
-                        and req.headers.get("content-length")
-                    ):
+                    elif e.code == 400 and e.message == "Bad Request" and req and req.headers.get("content-length"):
                         logger_fetcher.warning(
                             "%s %s [Warning] %s -> Try to retry!",
                             req.method,
@@ -247,9 +244,7 @@ class HttpTransport:
                             curl_content_length=False,
                         )
                         e.response = await self.client.fetch(req)
-                    elif e.code not in self._no_retry_codes or (
-                        empty_retry and not e.response
-                    ):
+                    elif e.code not in self._no_retry_codes or (empty_retry and not e.response):
                         try:
                             logger_fetcher.warning(
                                 "%s %s [Warning] %s -> Try to retry!",
@@ -261,63 +256,52 @@ class HttpTransport:
                             e.response = await client.fetch(req)
                         except Exception as e0:
                             # [P2 #37] e.response 是 HTTPResponse 对象, 不能直接 .replace,
-                            # 否则 AttributeError 会被外层 finally 吞掉而丢失诊断日志; 先 str()。
+                            # 先转成字符串，保留诊断日志。
                             logger_fetcher.error(
                                 (e.message and str(e.message).replace("\\r\\n", "\r\n"))
-                                or (
-                                    e.response
-                                    and str(e.response).replace("\\r\\n", "\r\n")
-                                )
+                                or (e.response and str(e.response).replace("\\r\\n", "\r\n"))
                                 or e0,
                                 exc_info=config.traceback_print,
                             )
                     else:
                         try:
-                            logger_fetcher.warning(
-                                "%s %s [Warning] %s", req.method, req.url, e
-                            )
+                            logger_fetcher.warning("%s %s [Warning] %s", req.method, req.url, e)
                         except Exception as e0:
                             # [P2 #37] e.response 是 HTTPResponse 对象, 不能直接 .replace,
-                            # 否则 AttributeError 会被外层 finally 吞掉而丢失诊断日志; 先 str()。
+                            # 先转成字符串，保留诊断日志。
                             logger_fetcher.error(
                                 (e.message and str(e.message).replace("\\r\\n", "\r\n"))
-                                or (
-                                    e.response
-                                    and str(e.response).replace("\\r\\n", "\r\n")
-                                )
+                                or (e.response and str(e.response).replace("\\r\\n", "\r\n"))
                                 or e0,
                                 exc_info=config.traceback_print,
                             )
                 else:
                     logger_fetcher.warning("%s %s [Warning] %s", req.method, req.url, e)
-            finally:
-                if "req" not in locals().keys():
-                    tmp = {"env": obj["env"], "rule": obj["rule"]}
-                    tmp["request"] = {
-                        "method": "GET",
-                        "url": "api://util/unicode?content=",
-                        "headers": [],
-                        "cookies": [],
-                    }
-                    req, rule, env = self.build_request(tmp)
-                    e.response = httpclient.HTTPResponse(
-                        request=req,
-                        code=e.code,
-                        reason=e.message,
-                        buffer=BytesIO(str(e).encode()),
-                    )
-                if not e.response:
-                    if config.traceback_print:
-                        traceback.print_exc()
-                    e.response = httpclient.HTTPResponse(
-                        request=req,
-                        code=e.code,
-                        reason=e.message,
-                        buffer=BytesIO(str(e).encode()),
-                    )
-                return (
-                    rule,
-                    env,
-                    e.response,
-                )  # TODO # pylint: disable=return-in-finally,lost-exception
+            except httpclient.HTTPError as retry_error:
+                e = retry_error
+            if "req" not in locals().keys():
+                tmp = {"env": obj["env"], "rule": obj["rule"]}
+                tmp["request"] = {
+                    "method": "GET",
+                    "url": "api://util/unicode?content=",
+                    "headers": [],
+                    "cookies": [],
+                }
+                req, rule, env = self.build_request(tmp)
+                e.response = httpclient.HTTPResponse(
+                    request=req,
+                    code=e.code,
+                    reason=e.message,
+                    buffer=BytesIO(str(e).encode()),
+                )
+            if not e.response:
+                if config.traceback_print:
+                    traceback.print_exc()
+                e.response = httpclient.HTTPResponse(
+                    request=req,
+                    code=e.code,
+                    reason=e.message,
+                    buffer=BytesIO(str(e).encode()),
+                )
+            return rule, env, e.response
         return rule, env, response
