@@ -106,6 +106,33 @@ async def test_write_batcher_rollback_retry_with_concurrent_enqueue(isolated_sql
 
 
 @pytest.mark.asyncio
+async def test_log_cleanup_beyond_display_limit_and_task_rollback(isolated_sqlite_db):
+    database = await _init_database(logging.getLogger(__name__))
+    try:
+        tpl = await database.tpl.add(1, b"", b"", "", b"")
+        tid = await database.task.add(tpl, 1, b"")
+        other = await database.task.add(tpl, 1, b"")
+        with closing(sqlite3.connect(config.sqlite3.path)) as reader:
+            reader.executemany(
+                "INSERT INTO tasklog (taskid, success, ctime) VALUES (?, ?, ?)",
+                [(tid, 0, 100)] * 1001 + [(tid, 1, 99), (tid, 1, 101), (other, 0, 99)],
+            )
+            reader.commit()
+            assert await database.tasklog.delete_for_task(tid, before=100) == 1
+            assert await database.tasklog.delete_for_task(tid, success=0) == 1001
+            with pytest.raises(RuntimeError, match="rollback"):
+                async with database.transaction() as session:
+                    await database.task.delete(tid, sql_session=session)
+                    raise RuntimeError("rollback")
+            assert await database.task.get(tid, fields=("id",)) == {"id": tid}
+            assert await database.tasklog.list(taskid=tid, fields=("ctime",)) == [{"ctime": 101}]
+            assert await database.task.delete(tid) == 1
+            assert reader.execute("SELECT taskid FROM tasklog").fetchall() == [(other,)]
+    finally:
+        await isolated_sqlite_db.dispose()
+
+
+@pytest.mark.asyncio
 async def test_batched_log_cleanup_uses_each_tasks_cutoff(isolated_sqlite_db):
     database = await _init_database(logging.getLogger(__name__))
     try:

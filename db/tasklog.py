@@ -39,6 +39,15 @@ class Tasklog(BaseDB, AlchemyMixin):
             order_by=Tasklog.ctime.desc(), sql_session=sql_session, **kwargs,
         )
 
+    def delete_for_task(self, taskid, *, before=None, success=None, sql_session=None):
+        """Delete matching logs without applying the display limit."""
+        conditions = [Tasklog.taskid == taskid]
+        if before is not None:
+            conditions.append(Tasklog.ctime < before)
+        if success is not None:
+            conditions.append(Tasklog.success == success)
+        return self._crud_delete(Tasklog, *conditions, sql_session=sql_session)
+
     def delete(self, id, sql_session=None):
         if isinstance(id, (list, tuple, set)):
             ids = list(id)

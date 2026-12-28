@@ -21,14 +21,7 @@ class WorkerNotifications:
             ))['logDay']
         )
         cutoff = time.time() - log_day * 24 * 60 * 60
-        logs = await self.db.tasklog.list(
-            taskid=taskid,
-            fields=('id', 'ctime'),
-            sql_session=sql_session,
-        )
-        expired_ids = [log['id'] for log in logs if log['ctime'] < cutoff]
-        if expired_ids:
-            await self.db.tasklog.delete(expired_ids, sql_session=sql_session)
+        await self.db.tasklog.delete_for_task(taskid, before=cutoff, sql_session=sql_session)
 
     async def push_batch(self):
         """定期推送任务日志。

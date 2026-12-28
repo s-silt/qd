@@ -556,11 +556,9 @@ class TaskRunHandler(BaseHandler):
                             )
                         )["logDay"]
                     )
-                    for log in await self.db.tasklog.list(
-                        taskid=taskid, fields=("id", "ctime"), sql_session=sql_session
-                    ):
-                        if (time.time() - log["ctime"]) > (log_day * 24 * 60 * 60):
-                            await self.db.tasklog.delete(log["id"], sql_session=sql_session)
+                    await self.db.tasklog.delete_for_task(
+                        taskid, before=time.time() - log_day * 86400, sql_session=sql_session
+                    )
 
                 t = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 title = f"QD任务 {tpl['sitename']}-{task['note']} 成功"
@@ -654,21 +652,12 @@ class TaskLogDelHandler(BaseHandler):
             if "day" in body_arguments:
                 # 仅保留最近 N 天日志。
                 day = int(json.loads(body_arguments["day"][0]))
-                tasklog = await self.db.tasklog.list(
-                    taskid=taskid,
-                    fields=("id", "success", "ctime", "msg"),
-                    sql_session=sql_session,
+                await self.db.tasklog.delete_for_task(
+                    taskid, before=time.time() - day * 86400, sql_session=sql_session
                 )
-                for log in tasklog:
-                    if (time.time() - log["ctime"]) > (day * 24 * 60 * 60):
-                        await self.db.tasklog.delete(log["id"], sql_session=sql_session)
             else:
                 # 清空全部日志并重置计数 (原 GET "清空" 行为)。
-                tasklog = await self.db.tasklog.list(
-                    taskid=taskid, fields=("id",), sql_session=sql_session
-                )
-                for log in tasklog:
-                    await self.db.tasklog.delete(log["id"], sql_session=sql_session)
+                await self.db.tasklog.delete_for_task(taskid, sql_session=sql_session)
                 await self.db.task.mod(
                     taskid, success_count=0, failed_count=0, sql_session=sql_session
                 )
@@ -682,12 +671,9 @@ async def _clear_filtered_logs(handler, taskid, success_val: int, count_field: s
         handler.check_permission(
             await handler.db.task.get(taskid, fields=("userid",), sql_session=sql_session)
         )
-        tasklog = await handler.db.tasklog.list(
-            taskid=taskid, fields=("id", "success"), sql_session=sql_session
+        await handler.db.tasklog.delete_for_task(
+            taskid, success=success_val, sql_session=sql_session
         )
-        for log in tasklog:
-            if log["success"] == success_val:
-                await handler.db.tasklog.delete(log["id"], sql_session=sql_session)
         await handler.db.task.mod(taskid, **{count_field: 0, "sql_session": sql_session})
     handler.redirect("/my/")
 
@@ -716,11 +702,6 @@ class TaskDelHandler(BaseHandler):
                 ),
                 "w",
             )
-            logs = await self.db.tasklog.list(
-                taskid=taskid, fields=("id",), sql_session=sql_session
-            )
-            for log in logs:
-                await self.db.tasklog.delete(log["id"], sql_session=sql_session)
             await self.db.task.delete(taskid, sql_session=sql_session)
 
         self.redirect("/my/")
@@ -918,13 +899,6 @@ class TasksDelHandler(BaseHandler):
                                 ),
                                 "w",
                             )
-                            logs = await self.db.tasklog.list(
-                                taskid=taskid, fields=("id",), sql_session=sql_session
-                            )
-                            for log in logs:
-                                await self.db.tasklog.delete(
-                                    log["id"], sql_session=sql_session
-                                )
                             await self.db.task.delete(taskid, sql_session=sql_session)
                     elif body_arguments["func"][0] == "setGroup":
                         new_group = body_arguments["groupValue"][0].strip()

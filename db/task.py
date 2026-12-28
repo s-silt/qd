@@ -104,8 +104,12 @@ class Task(BaseDB, AlchemyMixin):
             extra_where=extra, sql_session=sql_session, **kwargs,
         )
 
-    def delete(self, id, sql_session=None):
-        return self._crud_delete(Task, Task.id == id, sql_session=sql_session)
+    async def delete(self, id, sql_session=None):
+        from db.tasklog import Tasklog
+
+        async with self.transaction(sql_session) as session:
+            await Tasklog().delete_for_task(id, sql_session=session)
+            return await self._crud_delete(Task, Task.id == id, sql_session=session)
 
     async def scan(self, now=None, fields=None, sql_session=None):
         if now is None:
